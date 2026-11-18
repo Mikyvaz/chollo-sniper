@@ -419,15 +419,7 @@ class VintedClient:
 
             # Reputación del vendedor desde el bloque de datos de la ficha (comillas escapadas en el payload RSC)
             fb_count, fb_rep, fb_business = parse_vinted_seller_feedback(r.text)
-            if fb_count is not None:
-                seller_info["sales"] = fb_count
-                seller_info["feedback_count"] = fb_count
-            if fb_rep is not None:
-                seller_info["feedback_reputation"] = fb_rep
-                if fb_rep > 0:
-                    seller_info["rating"] = round(fb_rep * 5.0, 1)
-                elif fb_count == 0:
-                    seller_info["rating"] = 0.0
+            seller_info.update(vinted_seller_fields_from_feedback(fb_count, fb_rep))
             if fb_business is not None:
                 seller_info["is_business"] = fb_business
 
@@ -511,6 +503,24 @@ def parse_vinted_seller_feedback(page):
     return (int(m.group(1)),
             float(m_rep.group(1)) if m_rep else None,
             (m_bus.group(1) == "true") if m_bus else None)
+
+
+def vinted_seller_fields_from_feedback(fb_count, fb_rep):
+    """Campos del vendedor a partir del bloque de valoraciones de la ficha.
+
+    `rating` queda en escala 0-5 (reputación 0-1 × 5, con dos decimales: 0,19 -> 0,95). `feedback_reputation`
+    conserva el valor original 0-1. A12-01: enrich_seller_profile no debe volver a multiplicar `rating`."""
+    fields = {}
+    if fb_count is not None:
+        fields["sales"] = fb_count
+        fields["feedback_count"] = fb_count
+    if fb_rep is not None:
+        fields["feedback_reputation"] = fb_rep
+        if fb_rep > 0:
+            fields["rating"] = round(fb_rep * 5.0, 2)
+        elif fb_count == 0:
+            fields["rating"] = 0.0
+    return fields
 
 
 def parse_vinted_zero_reviews(page):

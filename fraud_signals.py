@@ -672,7 +672,16 @@ def enrich_seller_profile(item_data: dict, http_session=None, platform: str = No
         return None
 
     reviews_count = _pick("seller_reviews_count", "reviews_count", "sales", "feedback_count")
-    rating = _pick("seller_rating", "rating", "scoring", "feedback_reputation")
+    rating = _pick("seller_rating", "rating", "scoring")
+    if rating is None:
+        # A12-01: la escala se decide por la procedencia del dato, no por su tamaño. `feedback_reputation` es el
+        # valor crudo 0-1 de Vinted; los demás campos ya vienen en 0-5 (o en 0-100 de Wallapop, que se divide abajo).
+        raw_rep = _pick("feedback_reputation")
+        if raw_rep is not None:
+            try:
+                rating = round(float(raw_rep) * 5.0, 2)
+            except (TypeError, ValueError):
+                rating = None
     joined_days = _pick("seller_joined_days", "joined_days", "age_days", "account_age_days")
     if joined_days is None:
         raw_created_ts = _pick("created_ts")
@@ -930,12 +939,10 @@ def enrich_seller_profile(item_data: dict, http_session=None, platform: str = No
     except Exception:
         joined_days = None
 
-    # Normalización de escala preventiva (Regla v5.2)
-    if rating is not None:
-        if 0.0 < rating <= 1.0 or (platform and platform.upper() == "VINTED" and rating <= 1.0):
-            rating = round(rating * 5.0, 2)
-        elif rating > 5.0:
-            rating = round(rating / 20.0, 2)
+    # Normalización de escala (Regla v5.2). A12-01: ya no se multiplica por 5 todo valor <= 1; eso convertía una
+    # reputación Vinted de 0,2 (1/5, ya convertida) en 5/5. Solo queda la escala 0-100 de Wallapop.
+    if rating is not None and rating > 5.0:
+        rating = round(rating / 20.0, 2)
 
     if not reviews_count:
         rating = None
@@ -1057,6 +1064,8 @@ def evaluate_seller_risk(seller_or_item, price=None, platform=""):
         if k in seller and seller[k] is not None:
             try:
                 rating = float(seller[k])
+                if k == "feedback_reputation":  # A12-01: valor crudo 0-1 de Vinted
+                    rating = round(rating * 5.0, 2)
                 break
             except Exception:
                 pass

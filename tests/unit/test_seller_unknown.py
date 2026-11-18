@@ -144,6 +144,56 @@ class TestSellerUnknown(unittest.TestCase):
         self.assertIsNone(prof["seller_reviews_count"])
         self.assertEqual(prof["seller_profile_status"], "unavailable")
 
+    # --- A12-01: la reputación de Vinted se convierte una sola vez (0-1 -> 0-5) ---
+    CASES = ((0.19, 0.95, True), (0.2, 1.0, True), (0.98, 4.9, False))
+
+    def _check_rating(self, prof, expected, low):
+        self.assertEqual(prof["seller_reviews_count"], 20)
+        self.assertAlmostEqual(prof["seller_rating"], expected, places=2)
+        codes = _codes(fs.evaluate_seller_risk(prof, price=120, platform="VINTED"))
+        self.assertEqual("SELLER_LOW_RATING" in codes, low, (expected, codes))
+        self.assertEqual(bool(prof.get("seller_trust_badge")), not low)
+
+    def test_vinted_ssr_rating_is_not_multiplied_twice(self):
+        import vinted_sniper as vs
+        for i, (rep, expected, low) in enumerate(self.CASES):
+            seller = {"id": f"ssr{i}", "name": "v", "rating": None, "sales": None}
+            seller.update(vs.vinted_seller_fields_from_feedback(20, rep))  # lo que la ficha deja en el vendedor
+            item = {"platform": "VINTED", "seller": seller}
+            sess = mock.Mock()
+            sess.get.side_effect = AssertionError("con valoraciones y nota no debe consultar el perfil")
+            with mock.patch("builtins.print"):
+                prof = fs.enrich_seller_profile(item, http_session=sess)
+            self._check_rating(prof, expected, low)
+
+    def test_vinted_api_rating_is_not_multiplied_twice(self):
+        for i, (rep, expected, low) in enumerate(self.CASES):
+            item = {"platform": "VINTED", "seller": {"id": f"api{i}", "name": "v"}}
+            sess = mock.Mock()
+            sess.get.return_value = _resp({"user": {"feedback_count": 20, "feedback_reputation": rep}})
+            with mock.patch("builtins.print"):
+                prof = fs.enrich_seller_profile(item, http_session=sess)
+            self._check_rating(prof, expected, low)
+
+    def test_raw_feedback_reputation_alone_is_converted_once(self):
+        item = {"platform": "VINTED", "seller": {"id": "555", "feedback_count": 20, "feedback_reputation": 0.2}}
+        with mock.patch("builtins.print"):
+            prof = fs.enrich_seller_profile(item, http_session=mock.Mock())
+        self.assertAlmostEqual(prof["seller_rating"], 1.0)
+
+    def test_risk_reads_raw_vinted_reputation_in_its_scale(self):
+        for rep, low in ((0.98, False), (0.2, True)):
+            codes = _codes(fs.evaluate_seller_risk({"seller_reviews_count": 20, "seller_profile_status": "ok",
+                                                    "feedback_reputation": rep}, price=120, platform="VINTED"))
+            self.assertEqual("SELLER_LOW_RATING" in codes, low, (rep, codes))
+
+    def test_wallapop_scale_and_already_normalised_ratings_are_kept(self):
+        for i, (raw, expected) in enumerate(((96, 4.8), (4.7, 4.7), (1.0, 1.0))):
+            item = {"platform": "WALLAPOP", "seller": {"id": f"w{i}", "rating": raw, "sales": 20}}
+            with mock.patch("builtins.print"):
+                prof = fs.enrich_seller_profile(item, http_session=mock.Mock())
+            self.assertAlmostEqual(prof["seller_rating"], expected, msg=raw)
+
     # --- evaluate_fraud_risk (6.5) ---
     def test_unknown_reviews_do_not_hard_block_below_cex(self):
         seller = {"id": "abc123xyz", "name": "pepe", "seller_reviews_count": None,
