@@ -151,5 +151,94 @@ class TestCexLookup(unittest.TestCase):
         self.assertEqual(disc_with_code["cash"], 437)
 
 
+
+class TestCameraGenerations(unittest.TestCase):
+    """A12-06 (S1.4): una consulta RX100 M4 no puede quedarse con la ficha de CeX de la M5."""
+
+    CAM = {t["id"]: t for t in ce.load_config()["targets"]}["digicams_premium"]
+    # Nombres reales del espejo de CeX (18/11): la generación va pegada al modelo
+    M4 = "Sony DSC-RX100M4 20M WiFi NFC, B"
+    M5 = "Sony DSC-RX100M5 20M 4K WiFi NFC, B"
+
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        self.conn = sqlite3.connect(self.path)
+        with mock.patch("core_engine.threading.Thread"):
+            ce.init_db(self.conn)
+        self.conn.execute("DELETE FROM cex_catalog_mirror")
+        self.conn.commit()
+
+    def tearDown(self):
+        self.conn.close()
+        os.unlink(self.path)
+
+    def mirror(self, box_id, name, cash, sell):
+        self.conn.execute(
+            "INSERT OR REPLACE INTO cex_catalog_mirror (box_id, box_name, category_name, cash_price, voucher_price,"
+            " sell_price, last_synced) VALUES (?, ?, 'Camaras Digitales Compactas', ?, ?, ?, datetime('now'))",
+            (box_id, name, cash, cash + 20, sell))
+        self.conn.commit()
+
+    def hit(self, box_id, name, cash, sell):
+        return {"boxId": box_id, "boxName": name, "categoryFriendlyName": "Camaras Digitales Compactas",
+                "cashPriceCalculated": cash, "exchangePriceCalculated": cash + 20, "sellPrice": sell}
+
+    def fetch(self, query="Sony RX100 M4", algolia=()):
+        with mock.patch("core_engine.requests.post", return_value=_resp(list(algolia))):
+            return ce.fetch_cex_live(self.conn, query, reference_price=300, target=self.CAM,
+                                     title_context=query + " como nueva", desc_context="")
+
+    def test_the_right_box_is_accepted(self):
+        # Control: si el resto de tests rechazan, es por la generación y no por otro filtro
+        self.mirror("M4", self.M4, 176, 300)
+        self.assertEqual(self.fetch()["box_name"], self.M4)
+
+    def test_m4_query_never_returns_the_m5_box(self):
+        self.mirror("M5", self.M5, 360, 480)
+        self.assertIsNone(self.fetch())
+
+    def test_algolia_fallback_also_rejects_other_generations(self):
+        self.mirror("M5", self.M5, 360, 480)
+        self.assertIsNone(self.fetch(algolia=[self.hit("M5", self.M5, 360, 480)]))
+        self.conn.execute("DELETE FROM cex_query_hits")  # los hits de Algolia se cachean por consulta 24 h
+        self.conn.commit()
+        res = self.fetch(algolia=[self.hit("M5", self.M5, 360, 480), self.hit("M4", self.M4, 260, 360)])
+        self.assertEqual(res["box_name"], self.M4)
+
+    def test_with_both_boxes_the_m4_is_chosen(self):
+        self.mirror("M5", self.M5, 360, 480)
+        self.mirror("M4", self.M4, 260, 360)
+        self.assertEqual(self.fetch()["box_name"], self.M4)
+        self.assertEqual(self.fetch("Sony RX100 Mark IV")["box_name"], self.M4)
+
+    def test_mark_in_the_query_does_not_hide_the_box_named_without_it(self):
+        self.mirror("G1", "Canon PowerShot G7X 20M, B", 123, 250)
+        self.mirror("G2", "Canon PowerShot G7X II 20M, B", 242, 550)
+        self.mirror("G3", "Canon Powershot G7X MARK III 20.1MP, B", 206, 450)
+        self.assertEqual(self.fetch("Canon G7X Mark II")["box_name"], "Canon PowerShot G7X II 20M, B")
+        self.assertEqual(self.fetch("Canon G7X Mark III")["box_name"], "Canon Powershot G7X MARK III 20.1MP, B")
+        self.assertEqual(self.fetch("Canon G7X")["box_name"], "Canon PowerShot G7X 20M, B")
+
+    def test_generation_forms_are_equivalent(self):
+        g = ce._camera_generation
+        for text, gen in (("sony rx100 m4", 4), ("sony dsc rx100m4 20m wifi nfc, b", 4), ("sony dsc rx100 iv", 4),
+                          ("rx100 mark iv", 4), ("rx100 mk4", 4), ("rx100 m5a", 5), ("sony rx100 va", 5),
+                          ("sony dsc rx100m5 20m 4k wifi nfc", 5), ("canon powershot g7x ii 20m", 2),
+                          ("canon powershot g7x mark iii 20.1mp", 3), ("x t30 ii", 2), ("sony dsc rx100 20m", None),
+                          ("sony rx100 20m 2 baterias", None), ("olympus om d e m10 mark iv", 4),
+                          ("lumix g80 micro 4 3", None)):
+            self.assertEqual(g(text), gen, text)
+
+    def test_base_model_query_does_not_take_a_later_generation(self):
+        self.mirror("M5", self.M5, 360, 480)
+        self.assertIsNone(self.fetch("Sony RX100"))
+
+    def test_non_camera_radars_keep_their_rules(self):
+        apple = {t["id"]: t for t in ce.load_config()["targets"]}["apple_high_liquidity"]
+        self.assertTrue(ce._box_matches_query_and_radar("Apple Mac mini M2 8GB 256GB", "Apple Mac", "Mac mini M2",
+                                                        target=apple, context_text="Mac mini M2 8GB"))
+
+
 if __name__ == "__main__":
     unittest.main()

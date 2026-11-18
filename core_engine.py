@@ -2769,6 +2769,25 @@ def _normalize_cex_text(s):
     return s
 
 
+_ROMAN_GENERATIONS = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7}
+_CAMERA_GENERATION_RE = re.compile(
+    r"\b(?:mark|mk)\s?([2-7]|vii|vi|iv|iii|ii|v)a?\b"   # Mark IV, Mk2, mark ii
+    r"|(?:\b|(?<=\d))m([2-7])a?\b"                      # M4, M5A y pegado al modelo: RX100M4 (no «20M 4K»)
+    r"|\b(vii|vi|iv|iii|ii)a?\b"                        # RX100 IV, G7X II (la «v» suelta es ambigua)
+    r"|\b(v)a\b"                                        # RX100 VA
+)
+_CAMERA_QUERY_RE = re.compile(r"\b(?:rx ?100|g[579] ?x|zv ?e10|zv ?1|sx ?7[0-9]0|x ?t[1-5]0|a6[0-9]00)")
+
+
+def _camera_generation(text_norm):
+    """Generación de una cámara en un texto ya normalizado (2-7), o None si no se indica (primera generación)."""
+    m = _CAMERA_GENERATION_RE.search(text_norm or "")
+    if not m:
+        return None
+    g = next(x for x in m.groups() if x)
+    return int(g) if g.isdigit() else _ROMAN_GENERATIONS[g]
+
+
 def _box_matches_query_and_radar(bname=None, cat="", clean_q=None, target=None, context_text="", includes_lens=True, **kwargs):
     # Compatibilidad de firmas (bidireccional y kwargs):
     # Firma 1 estándar: (bname, cat, clean_q, target=target_dict, context_text="", includes_lens=True)
@@ -2945,14 +2964,13 @@ def _box_matches_query_and_radar(bname=None, cat="", clean_q=None, target=None, 
             if "256gb" in bname_l and "256" not in ctx_norm and "512" not in ctx_norm:
                 return False
 
-    if radar_id in ("digicams_premium", "mirrorless_cameras"):
-        gen_markers_ii = ("mk ii", "mark ii", "mark 2", "m2", " ii ")
-        gen_markers_iii = ("mk iii", "mark iii", "mark 3", "m3", " iii ")
-        b_pad = f" {bname_norm} "
-        c_pad = f" {ctx_norm} "
-        if any(g in b_pad for g in gen_markers_iii) and not any(g in c_pad for g in gen_markers_iii):
-            return False
-        if any(g in b_pad for g in gen_markers_ii) and not any(g in c_pad for g in gen_markers_ii):
+    if radar_id in ("digicams_premium", "mirrorless_cameras") or _CAMERA_QUERY_RE.search(q_norm):
+        # A12-06: la ficha tiene que ser de la MISMA generación (M2-M7, Mark/Mk II-VII, II-VII sueltos). Antes solo
+        # se miraban II y III: una consulta «RX100 M4» se quedaba con la ficha de la M5 (360 € frente a 176 €).
+        q_gen = _camera_generation(q_norm)
+        if q_gen is None:
+            q_gen = _camera_generation(ctx_norm)
+        if (q_gen or 1) != (_camera_generation(bname_norm) or 1):
             return False
         if radar_id == "mirrorless_cameras" and not includes_lens:
             if any(lk in bname_l for lk in ("16-50", "18-55", "15-45", "+ obj", "con obj")):
@@ -3209,7 +3227,9 @@ CEX_QUERY_HITS_NEGATIVE_TTL_HOURS = 6
 _CEX_SQL_STOP_WORDS = {
     "de", "la", "el", "los", "las", "un", "una", "uno", "del", "con", "sin", "para", "por", "en",
     "consola", "tarjeta", "grafica", "videojuego", "reproductor", "volante", "portatil", "ordenador",
-    "cargador", "funda", "cables", "caja"
+    "cargador", "funda", "cables", "caja",
+    # A12-06: la generación la compara _camera_generation; exigir «mark» en el nombre perdía «Canon PowerShot G7X II»
+    "mark", "mk",
 }
 
 
