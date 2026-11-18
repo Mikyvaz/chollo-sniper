@@ -342,7 +342,8 @@ def main():
                         print(f"[{plat} BREAKER] Tienda recuperada, breaker cerrado.")
                         health_monitor.send_health_embed(
                             f"✅ [RECUPERADA] {plat}",
-                            f"**{plat}** vuelve a responder sin bloqueo WAF; breaker cerrado.",
+                            f"**{plat}** lleva {store_breaker.MEMORY_S // 3600} h respondiendo sin bloqueo WAF; "
+                            f"breaker cerrado (el próximo bloqueo vuelve a empezar en 15 min).",
                             0x2ECC71
                         )
 

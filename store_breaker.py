@@ -21,6 +21,7 @@ def store_enabled(config, key):
 
 class StoreBreaker:
     BASE, CAP = 900, 12 * 3600
+    MEMORY_S = 6 * 3600  # horas sin bloqueos para dar la racha por cerrada (S1.2)
 
     def __init__(self, path, clock=time.time):
         self.path = path
@@ -62,22 +63,32 @@ class StoreBreaker:
         return self._clock() >= self.open_until(store)
 
     def record_block(self, store):
-        """Devuelve (cooldown_s, notify). notify: primer bloqueo o primera vez que se alcanza CAP."""
+        """Devuelve (cooldown_s, notify). notify: primer bloqueo de la racha o primera vez que se alcanza CAP."""
         with self._lock:
             st = self._state.setdefault(store, {"failures": 0, "open_until": 0})
             st["failures"] = int(st.get("failures", 0)) + 1
             n = st["failures"]
             cd = min(self.BASE * 2 ** (n - 1), self.CAP)
             prev = min(self.BASE * 2 ** (n - 2), self.CAP) if n > 1 else 0
-            st["open_until"] = self._clock() + cd
+            now = self._clock()
+            st["open_until"] = now + cd
+            st["last_block_at"] = now
             self._save()
             return cd, (n == 1 or (cd == self.CAP and prev < self.CAP))
 
     def record_success(self, store):
-        """True si la tienda se recupera de un estado abierto (hay que notificar)."""
+        """True si la tienda se da por recuperada (hay que notificar).
+
+        S1.2 (N-03): un éxito entre bloqueos no borra la racha; solo se cierra tras MEMORY_S sin bloqueos. Antes, un
+        WAF intermitente devolvía la pausa a 15 min y repetía el aviso de bloqueo y el de «recuperada»."""
         with self._lock:
             st = self._state.get(store)
             if not st or not (st.get("failures") or st.get("open_until")):
+                return False
+            # Las MEMORY_S cuentan desde que se volvió a consultar (fin de la pausa), no desde el bloqueo: estar en
+            # pausa no demuestra que la tienda se haya recuperado. Sirve también para el estado anterior a S1.2.
+            quiet_since = max(float(st.get("last_block_at") or 0), float(st.get("open_until") or 0))
+            if self._clock() - quiet_since < self.MEMORY_S:
                 return False
             del self._state[store]
             self._save()

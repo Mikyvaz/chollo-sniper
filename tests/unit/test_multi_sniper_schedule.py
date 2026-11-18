@@ -18,17 +18,18 @@ class TestMultiSniperSchedule(unittest.TestCase):
             cfg = json.load(f)
 
         stores_cfg = cfg.get("stores", {})
-        self.assertTrue(stores_cfg["milanuncios"]["enabled"])
+        # S1.2 (18/11): Milanuncios en pausa dos semanas; Cash Converters cada 30 min y TodoColección cada hora
+        self.assertFalse(stores_cfg["milanuncios"]["enabled"])
         self.assertTrue(stores_cfg["cashconverters"]["enabled"])
-        self.assertEqual(stores_cfg["cashconverters"]["interval_s"], 600)
+        self.assertEqual(stores_cfg["cashconverters"]["interval_s"], 1800)
         self.assertTrue(stores_cfg["todocoleccion"]["enabled"])
-        self.assertEqual(stores_cfg["todocoleccion"]["interval_s"], 1800)
+        self.assertEqual(stores_cfg["todocoleccion"]["interval_s"], 3600)
         self.assertTrue(stores_cfg["ebay"]["enabled"])
         self.assertEqual(stores_cfg["ebay"]["interval_s"], 300)
 
         by_key = {st["key"]: st for st in multi_sniper.STORE_PIPELINE}
-        self.assertEqual(multi_sniper.get_store_interval_s(cfg, by_key["cashconverters"]), 600.0)
-        self.assertEqual(multi_sniper.get_store_interval_s(cfg, by_key["todocoleccion"]), 1800.0)
+        self.assertEqual(multi_sniper.get_store_interval_s(cfg, by_key["cashconverters"]), 1800.0)
+        self.assertEqual(multi_sniper.get_store_interval_s(cfg, by_key["todocoleccion"]), 3600.0)
         self.assertEqual(multi_sniper.get_store_interval_s(cfg, by_key["ebay"]), 300.0)
         self.assertEqual(
             multi_sniper.get_store_interval_s(cfg, by_key["milanuncios"]),

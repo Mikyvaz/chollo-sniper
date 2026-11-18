@@ -29,10 +29,11 @@
     }
   },
   "stores": {
-    "milanuncios": {"enabled": true},
-    "cashconverters": {"enabled": true, "interval_s": 600},
+    "milanuncios": {"enabled": false,
+      "paused_note": "S1.2: pausa de dos semanas decidida el 18/11/2026 (0 alertas útiles, 44 bloqueos en 16 h); revisar el 02/12/2026"},
+    "cashconverters": {"enabled": true, "interval_s": 1800},
     "ebay": {"enabled": true, "interval_s": 300},
-    "todocoleccion": {"enabled": true, "interval_s": 1800}
+    "todocoleccion": {"enabled": true, "interval_s": 3600}
   },
   "vinted_shipping_eur": {
     "ES": 3.29,
