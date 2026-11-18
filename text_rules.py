@@ -137,3 +137,38 @@ _SECRET_RE = re.compile(r"(key=|Bearer\s+|Bot\s+|/webhooks/\d+/)[A-Za-z0-9._\-]+
 def redact_secrets(s):
     """Oculta API keys (`key=`), tokens Bearer/Bot y tokens de webhook de un texto antes de imprimirlo."""
     return _SECRET_RE.sub(r"\1***", str(s))
+
+
+# ==================== PREFIJOS DE TÍTULO QUE DELATAN UN ACCESORIO O UN JUEGO (A12-09) ====================
+# Definición única: la usan core_engine.passes_filters y fraud_signals (antes había dos copias distintas y
+# la de core_engine tapaba a la importada). Los prefijos de juego no se aplican en los radares que buscan juegos.
+ACCESSORY_TITLE_PREFIXES = (
+    "funda ", "funda para ", "carcasa ", "protector ", "caja ", "caja vacia", "caja vacía",
+    "cargador ", "cable ", "soporte ", "adaptador ", "correa ", "bateria ", "batería ",
+    "manual ", "instrucciones ", "estuche ", "bolsa ", "maletin ", "maletín ", "mochila ",
+    "cristal ", "juego ", "juegos ", "videojuego ", "lote de juegos", "pack de juegos",
+    "coque ", "housse ", "boite ", "boîte ", "chargeur ", "etui ", "étui ", "verre ",
+    "sacoche ", "pochette ", "casque ", "manette ", "jeu ", "jeux ", "lot de jeux",
+    "custodia ", "scatola ", "caricatore ", "pellicola ", "borsa ", "zaino ", "cuffie ",
+    "gioco ", "giochi ", "lotto giochi", "capa ", "caixa ", "auriculares ",
+    "case for ", "cover for ", "box for ", "charger for ", "bag for ", "game for ",
+    "placa base ", "placa madre ", "motherboard ", "pantalla ", "display ", "repuesto ", "recambio ",
+    "despiece ", "piezas ", "stickers ", "pegatinas ", "skin ", "vinilo "
+)
+
+GAME_TITLE_PREFIXES = (
+    "juego ", "juegos ", "videojuego ", "lote de juegos", "pack de juegos",
+    "jeu ", "jeux ", "lot de jeux", "gioco ", "giochi ", "lotto giochi", "game for ",
+)
+
+
+def is_game_radar(target) -> bool:
+    """Radar cuyo producto buscado es un juego: config.json -> targets[].product_kind = "game"."""
+    return isinstance(target, dict) and str(target.get("product_kind") or "").strip().lower() == "game"
+
+
+def excluded_title_prefixes(target) -> tuple:
+    """Prefijos que descartan un anuncio en este radar: sin los de juego si el radar busca juegos."""
+    if is_game_radar(target):
+        return tuple(p for p in ACCESSORY_TITLE_PREFIXES if p not in GAME_TITLE_PREFIXES)
+    return ACCESSORY_TITLE_PREFIXES

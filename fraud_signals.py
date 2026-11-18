@@ -119,19 +119,7 @@ DEFECT_CONTEXT_PATTERNS = tuple(re.compile(p) for p in (
 ))
 
 # 5. Prefijos y títulos que delatan accesorios o cajas vacías
-ACCESSORY_TITLE_PREFIXES = (
-    "funda ", "carcasa ", "protector ", "mando ", "caja ", "bolsa ", "mochila ",
-    "cargador ", "cable ", "soporte ", "adaptador ", "correa ", "bateria ", "batería ",
-    "manual ", "instrucciones ", "estuche ", "maletin ", "maletín ",
-    "cristal ", "juego ", "juegos ", "videojuego ", "lote de juegos", "pack de juegos",
-    "coque ", "housse ", "boite ", "boîte ", "chargeur ", "etui ", "étui ", "verre ",
-    "sacoche ", "pochette ", "casque ", "manette ", "jeu ", "jeux ", "lot de jeux",
-    "custodia ", "scatola ", "caricatore ", "pellicola ", "borsa ", "zaino ", "cuffie ",
-    "gioco ", "giochi ", "lotto giochi", "capa ", "caixa ", "auriculares ",
-    "case for ", "cover for ", "box for ", "charger for ", "bag for ", "game for ",
-    "placa base ", "placa madre ", "motherboard ", "pantalla ", "display ", "repuesto ", "recambio ",
-    "despiece ", "piezas "
-)
+from text_rules import ACCESSORY_TITLE_PREFIXES  # noqa: E402  (definición única, A12-09)
 
 
 # ==================== DETECCIÓN DE TELÉFONOS (P2-1) ====================

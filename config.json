@@ -850,6 +850,7 @@
     {
       "id": "pokemon_ds_gba",
       "name": "🐉 Joyas Pokémon DS/GBA (HeartGold/SoulSilver/Platino/Blanco 2/Esmeralda)",
+      "product_kind": "game",
       "enabled": true,
       "mode": "resale",
       "tier": "standard",

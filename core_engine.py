@@ -37,12 +37,13 @@ HTTP_SESSION.mount("https://", _adapter)
 HTTP_SESSION.mount("http://", _adapter)
 
 from text_rules import norm as _norm_text, has_token as _has_token, first_token as _first_token, classify_console_listing, redact_secrets as _redact_secrets
+from text_rules import ACCESSORY_TITLE_PREFIXES, GAME_TITLE_PREFIXES, is_game_radar, excluded_title_prefixes
 from fraud_signals import (
     evaluate_fraud_risk, log_fraud_event, detect_phone_number,
     calculate_dhash, check_and_record_image_hash,
     enrich_seller_profile, evaluate_seller_risk, migrate_seller_reputation,
     EXTERNAL_PAYMENT_TOKENS, CONTACT_EXTERNAL_PATTERNS,
-    URGENCY_SCAM_TOKENS, DEFECT_TOKENS, ACCESSORY_TITLE_PREFIXES
+    URGENCY_SCAM_TOKENS, DEFECT_TOKENS
 )
 from antiban import default_parser_tracker, default_rate_limiter
 from http_client import cex_client, image_client
@@ -2504,19 +2505,7 @@ def generate_multilingual_haggle_msg(title, description_or_price="", country_tag
 
 # ==================== FILTRADO ALGORÍTMICO PREVIO A LA IA (0 TOKENS) ====================
 
-ACCESSORY_TITLE_PREFIXES = (
-    "funda ", "funda para ", "carcasa ", "protector ", "caja ", "caja vacia", "caja vacía",
-    "cargador ", "cable ", "soporte ", "adaptador ", "correa ", "bateria ", "batería ",
-    "manual ", "instrucciones ", "estuche ", "bolsa ", "maletin ", "maletín ", "mochila ",
-    "cristal ", "juego ", "juegos ", "videojuego ", "lote de juegos", "pack de juegos",
-    "coque ", "housse ", "boite ", "boîte ", "chargeur ", "etui ", "étui ", "verre ",
-    "sacoche ", "pochette ", "casque ", "manette ", "jeu ", "jeux ", "lot de jeux",
-    "custodia ", "scatola ", "caricatore ", "pellicola ", "borsa ", "zaino ", "cuffie ",
-    "gioco ", "giochi ", "lotto giochi", "capa ", "caixa ", "auriculares ",
-    "case for ", "cover for ", "box for ", "charger for ", "bag for ", "game for ",
-    "placa base ", "placa madre ", "motherboard ", "pantalla ", "display ", "repuesto ", "recambio ",
-    "despiece ", "piezas ", "stickers ", "pegatinas ", "skin ", "vinilo "
-)
+# ACCESSORY_TITLE_PREFIXES: definición única en text_rules.py (A12-09)
 
 SPARE_PARTS_AND_COMPONENTS = (
     # Placas base y circuitería
@@ -2624,7 +2613,7 @@ def passes_filters(title, description, price, target, global_blacklist, extra_te
     clean_title = html.unescape(title or "").strip()
     clean_desc = html.unescape(description or "").strip()
     title_l = clean_title.lower()
-    if title_l.startswith(ACCESSORY_TITLE_PREFIXES):
+    if title_l.startswith(excluded_title_prefixes(target)):
         return False
 
     text = f"{clean_title} {clean_desc} {extra_text}".lower()
@@ -4202,6 +4191,24 @@ def enhance_and_clean_image(img_bytes):
 
 # ==================== PUERTA 1: CRIBA POR TEXTO (FLASH-LITE) ====================
 
+def _prescreen_not_product_examples(target):
+    """Ejemplos de «no es el producto» para la Puerta 1. A12-09: en un radar de juegos, el juego es el producto.
+    Fuera de esos radares el texto no cambia (la clave de caché de la IA es el hash del prompt)."""
+    if is_game_radar(target):
+        return ("caja vacía sin el juego, solo manual, reproducción o copia no original, funda, cables; "
+                "un juego original es el producto buscado")
+    return "caja vacía, funda, manual, cables, juego suelto"
+
+
+def _vision_photo_rule(target):
+    """Regla 1 de la Puerta 2 (fotos). A12-09: en un radar de juegos no se rechaza el juego por ser un juego."""
+    if is_game_radar(target):
+        return ("1. FOTOS: Radar de JUEGOS: un cartucho o juego original es el producto buscado. Si es reproducción o "
+                "copia, caja vacía sin el juego, o solo manual/funda -> is_valid_deal=false, has_defect_or_missing_parts=true.\n")
+    return ("1. FOTOS: Si solo hay juego/funda/caja vacía o consola incompleta (ej: Switch sin Joy-Cons) "
+            "-> is_valid_deal=false, has_defect_or_missing_parts=true.\n")
+
+
 def prescreen_item_text(platform, title, description, price, landed_cost, target, conn=None, health_monitor=None):
     """
     PUERTA 1: Criba ultra-ligera solo por texto con Gemini 2.5 Flash-Lite (0 fotos, thinkingBudget 0).
@@ -4238,8 +4245,8 @@ def prescreen_item_text(platform, title, description, price, landed_cost, target
         f"Radar: {target_name} | Título: {clean_title_str} | Precio: {price:.0f}€ (Total casa: {landed_cost:.0f}€)\n"
         f"Desc: {clean_desc or 'Sin descripción'}\n"
         f"Guía: {guide}\n\n"
-        f"INSTRUCCIONES: Si el texto indica que NO es el producto buscado (caja vacía, funda, manual, cables, "
-        f"juego suelto, pantalla rota, para reparar/piezas/bloqueo iCloud/drift, pago externo bizum/transferencia/wasap), "
+        f"INSTRUCCIONES: Si el texto indica que NO es el producto buscado ({_prescreen_not_product_examples(target)}, "
+        f"pantalla rota, para reparar/piezas/bloqueo iCloud/drift, pago externo bizum/transferencia/wasap), "
         f"pon decision='reject'. Si es funcional y completo, pon decision='proceed'. Ante duda, 'unsure'.\n"
         f"IMPORTANTE: Cero texto conversacional ni explicaciones. Responde ÚNICAMENTE un JSON válido:\n"
         f'{{"decision": "reject"|"proceed"|"unsure", "reject_reason": "", "confidence": "alta"|"media"|"baja"}}'
@@ -4816,7 +4823,7 @@ def analyze_and_generate_kit(
             f"Guía: {valuation_rules}\n\n"
             f"{cex_reference}"
             f"REGLAS INSPECCIÓN:\n"
-            f"1. FOTOS: Si solo hay juego/funda/caja vacía o consola incompleta (ej: Switch sin Joy-Cons) -> is_valid_deal=false, has_defect_or_missing_parts=true.\n"
+            f"{_vision_photo_rule(target)}"
             f"2. DEFECTOS/ESTAFAS: Pago externo (bizum, virement, wasap), iCloud, drift, avería -> is_valid_deal=false.\n"
             f"3. 3 NIVELES: Pon is_valid_deal=true si es auténtico, funcional y completo (Nivel 1 CeX, Nivel 2 Colchón CeX o Nivel 3 P2P).\n"
             f"4. CEX: 'cex_search_query' con nombre canónico del modelo en fotos.\n"

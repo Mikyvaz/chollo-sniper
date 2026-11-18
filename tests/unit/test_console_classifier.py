@@ -66,5 +66,65 @@ class TestIntegracion(unittest.TestCase):
         self.assertTrue(self._p("ps5_consoles_gta6", "PS5 Slim digital", "Con 2 mandos y 3 juegos ps5. No acepto bizum", 215))
 
 
+
+class TestGameRadars(unittest.TestCase):
+    """A12-09 (S1.4): en un radar que busca juegos, empezar por «Juego» no es motivo de descarte."""
+
+    def ok(self, title, desc, price, radar):
+        return ce.passes_filters(title, desc, price, TARGETS[radar], GB)
+
+    def test_pokemon_radar_is_marked_as_a_game_radar(self):
+        import text_rules
+        self.assertTrue(text_rules.is_game_radar(TARGETS["pokemon_ds_gba"]))
+        self.assertFalse(text_rules.is_game_radar(TARGETS["switch_std_lite"]))
+
+    def test_original_pokemon_game_passes_the_filters(self):
+        self.assertTrue(self.ok("Juego Pokémon Platino Nintendo DS ESP", "Original con caja y manual", 45, "pokemon_ds_gba"))
+        self.assertTrue(self.ok("Pokemon HeartGold DS completo", "Original PAL España", 55, "pokemon_ds_gba"))
+
+    def test_pokemon_negatives_are_still_rejected(self):
+        for title in ("Juego Pokémon Platino DS repro", "Caja vacía Pokémon Platino DS",
+                      "Funda Pokémon Platino DS", "Manual Pokémon Platino DS"):
+            self.assertFalse(self.ok(title, "", 30, "pokemon_ds_gba"), title)
+
+    def test_loose_games_are_still_rejected_in_console_radars(self):
+        self.assertFalse(self.ok("Juego Mario Kart 8 Deluxe Nintendo Switch", "", 30, "switch_std_lite"))
+        self.assertFalse(self.ok("Mario Kart 8 Deluxe Nintendo Switch", "", 30, "switch_std_lite"))
+
+    def test_single_definition_of_title_prefixes(self):
+        import fraud_signals
+        import text_rules
+        self.assertIs(ce.ACCESSORY_TITLE_PREFIXES, text_rules.ACCESSORY_TITLE_PREFIXES)
+        self.assertIs(fraud_signals.ACCESSORY_TITLE_PREFIXES, text_rules.ACCESSORY_TITLE_PREFIXES)
+
+    def capture_prescreen_prompt(self, radar):
+        from unittest import mock
+        seen = {}
+
+        def fake_gateway(**kw):
+            seen["prompt"] = kw["prompt"]
+            return {"text": '{"decision": "proceed", "reject_reason": "", "confidence": "alta"}', "model": "x"}
+
+        # Sin clave, prescreen_item_text devuelve «proceed» antes de construir el prompt; la llamada sigue simulada
+        with mock.patch.object(ce, "GEMINI_API_KEY", "clave-de-test"), \
+             mock.patch.object(ce, "ai_gateway_call", side_effect=fake_gateway), mock.patch("builtins.print"):
+            ce.prescreen_item_text("WALLAPOP", "Juego Pokémon Platino", "original", 45, 50, TARGETS[radar], conn=None)
+        return seen["prompt"]
+
+    def test_prescreen_prompt_does_not_reject_the_searched_game(self):
+        self.assertNotIn("juego suelto", self.capture_prescreen_prompt("pokemon_ds_gba"))
+        self.assertIn("juego suelto", self.capture_prescreen_prompt("switch_std_lite"))
+
+    def test_vision_rule_accepts_the_game_but_not_repros(self):
+        game_rule = ce._vision_photo_rule(TARGETS["pokemon_ds_gba"])
+        self.assertNotIn("Si solo hay juego", game_rule)
+        self.assertIn("reproducción", game_rule)
+        self.assertIn("caja vacía", game_rule)
+        console_rule = ce._vision_photo_rule(TARGETS["switch_std_lite"])
+        # Los radares de consola mantienen el texto exacto: así no cambia su clave de caché de IA
+        self.assertEqual(console_rule, "1. FOTOS: Si solo hay juego/funda/caja vacía o consola incompleta "
+                                       "(ej: Switch sin Joy-Cons) -> is_valid_deal=false, has_defect_or_missing_parts=true.\n")
+
+
 if __name__ == "__main__":
     unittest.main()
