@@ -359,5 +359,65 @@ class TestRecentDealDuplicate(unittest.TestCase):
                                                           item_id="a1", seller_id="vendedor1"))
 
 
+
+class TestLocalEmbeddingCollisions(unittest.TestCase):
+    """A12-04 (S1.4): con crc32 & 1, «m4» y «m5» daban exactamente el mismo vector."""
+
+    M4 = "Sony RX100 M4 cámara compacta en perfecto estado con caja"
+    M5 = "Sony RX100 M5 cámara compacta en perfecto estado con caja"
+
+    def setUp(self):
+        import core_engine
+        self.ce = core_engine
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.conn = sqlite3.connect(os.path.join(self.tmpdir.name, "emb.db"))
+        self.addCleanup(self.conn.close)
+        core_engine.init_db(self.conn)
+
+    @staticmethod
+    def cos(a, b):
+        return sum(x * y for x, y in zip(a, b))
+
+    def test_real_embeddings_of_two_generations_are_below_the_dedup_threshold(self):
+        v4, v5 = self.ce.generate_text_embedding(self.M4), self.ce.generate_text_embedding(self.M5)
+        self.assertNotEqual(v4, v5)
+        self.assertLess(self.cos(v4, v5), 0.92)
+
+    def test_vectors_stay_deterministic_64_dims_and_normalised(self):
+        v = self.ce.generate_text_embedding(self.M4)
+        self.assertEqual(v, self.ce.generate_text_embedding(self.M4))
+        self.assertEqual(len(v), 64)
+        self.assertAlmostEqual(sum(x * x for x in v), 1.0, places=4)
+        # Mismas palabras con otra caja, puntuación y orden: mismo vector (bolsa de palabras)
+        self.assertEqual(v, self.ce.generate_text_embedding("SONY rx100 M4, cámara compacta en perfecto estado; con caja!"))
+        self.assertEqual(v, self.ce.generate_text_embedding("Cámara compacta Sony RX100 M4 con caja en perfecto estado"))
+
+    def test_same_seller_with_two_generations_does_not_inherit_the_model(self):
+        v4 = self.ce.generate_text_embedding(self.M4)
+        verdict = {"is_valid_deal": True, "identified_model": "Sony RX100 M4", "cex_search_query": "Sony RX100 M4"}
+        self.ce.save_item_embedding(self.conn, "WALLAPOP:m4", "digicams_premium", vector_or_text=v4,
+                                    verdict_json=json.dumps(verdict), title=self.M4, price=300.0,
+                                    seller_id="vendedor_A", precomputed_vec=v4)
+        analyze_mock = MagicMock(return_value={"is_valid_deal": True, "identified_model": "Sony RX100 M5"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            outcome, ai = _simulate_pipeline_step(
+                self.conn, analyze_mock, platform="WALLAPOP", item_id="m5", title=self.M5, desc="",
+                price=290.0, radar_id="digicams_premium", seller_id="vendedor_A",  # ≤ precio previo: reutilizable si coincide
+                vector=self.ce.generate_text_embedding(self.M5))
+        self.assertEqual(outcome, "evaluated_by_vision")
+        self.assertEqual(ai["identified_model"], "Sony RX100 M5")
+
+    def test_vectors_from_the_old_hashing_are_not_compared(self):
+        v = self.ce.generate_text_embedding(self.M4)
+        self.conn.execute(
+            "INSERT INTO item_embeddings (item_key, radar_id, embedding, model, verdict_json, title, price, seller_id)"
+            " VALUES ('WALLAPOP:viejo', 'digicams_premium', ?, 'models/gemini-embedding-2', '{}', ?, 300, 'vendedor_A')",
+            (self.ce.pack_embedding(v), self.M4))
+        self.conn.commit()
+        match, _ = self.ce.find_semantic_duplicate(self.conn, self.M4, radar_id="digicams_premium", vector=v)
+        self.assertIsNone(match)
+
+
 if __name__ == "__main__":
     unittest.main()

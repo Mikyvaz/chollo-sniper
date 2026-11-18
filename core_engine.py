@@ -18,7 +18,6 @@ import struct
 import base64
 import shutil
 import hashlib
-import zlib
 import sqlite3
 import urllib.parse
 import concurrent.futures
@@ -1482,6 +1481,17 @@ _EMBED_KEY_TOKENS = {
 }
 
 
+# A12-04: versión de los vectores locales. Con crc32 & 1 por dimensión, dos palabras de igual longitud que difieren
+# en un bit (m4/m5) daban el mismo signo en las 64 dimensiones (el CRC es lineal). Ahora cada palabra aporta los 64
+# bits de un blake2b. Los vectores antiguos se guardaron con el modelo «models/gemini-embedding-2» y no se comparan.
+EMBEDDING_VERSION = "local-blake2b-v2"
+
+
+def _embedding_token_bits(token, person):
+    """64 bits deterministas e independientes por token (un solo hash en vez de 64 crc32)."""
+    return int.from_bytes(hashlib.blake2b(token.encode("utf-8"), digest_size=8, person=person).digest(), "little")
+
+
 def generate_text_embedding(text, *args, **kwargs):
     """
     Generador determinista local de embeddings semánticos (TASK-02).
@@ -1504,18 +1514,15 @@ def generate_text_embedding(text, *args, **kwargs):
         is_key = (w in _EMBED_KEY_TOKENS) or any(c.isdigit() for c in w)
         weight = 2.5 if is_key else 1.0
 
+        bits = _embedding_token_bits(w, b"emb-word-v2")
         for dim in range(64):
-            h = zlib.crc32(f"{dim}_{w}".encode("utf-8"))
-            sign = 1.0 if (h & 1) else -1.0
-            vec[dim] += weight * sign
+            vec[dim] += weight if (bits >> dim) & 1 else -weight
 
         if len(w) >= 4:
             for i in range(len(w) - 2):
-                tri = w[i:i+3]
+                bits_t = _embedding_token_bits(w[i:i+3], b"emb-tri-v2")
                 for dim in range(64):
-                    h = zlib.crc32(f"{dim}_t_{tri}".encode("utf-8"))
-                    sign = 1.0 if (h & 1) else -1.0
-                    vec[dim] += (0.5 * weight) * sign
+                    vec[dim] += (0.5 * weight) if (bits_t >> dim) & 1 else -(0.5 * weight)
 
     norm = math.sqrt(sum(x * x for x in vec))
     if norm <= 0.0:
@@ -1576,7 +1583,7 @@ def save_item_embedding(conn, item_key, radar_id, vector_or_text=None, model="mo
                 str(item_key),
                 str(radar_id or ""),
                 blob,
-                str(model),
+                EMBEDDING_VERSION,  # A12-04: todos los vectores son locales; el modelo indica la versión del hash
                 str(verdict_json or ""),
                 str(title or "")[:200],
                 float(price or 0.0),
@@ -1611,8 +1618,9 @@ def find_semantic_duplicate(conn, text, radar_id="", threshold=0.92, hours=720, 
 
     try:
         c = conn.cursor()
-        query = "SELECT item_key, radar_id, embedding, verdict_json, title, price, seller_id, created_at FROM item_embeddings WHERE created_at >= datetime('now', ?)"
-        params = [f"-{int(hours)} hours"]
+        query = ("SELECT item_key, radar_id, embedding, verdict_json, title, price, seller_id, created_at FROM item_embeddings "
+                 "WHERE created_at >= datetime('now', ?) AND model = ?")  # A12-04: solo vectores de la misma versión
+        params = [f"-{int(hours)} hours", EMBEDDING_VERSION]
         if radar_id:
             query += " AND radar_id = ?"
             params.append(str(radar_id))
