@@ -202,5 +202,79 @@ class TestFlash(DiscordTestBase):
         self.assertNotIn("components", post.call_args_list[1].kwargs["json"])
 
 
+
+class TestDiscordIdleConnections(unittest.TestCase):
+    """S1.3 (N-04): tras un rato sin enviar, la conexión keep-alive que Discord ya cerró provocaba
+    RemoteDisconnected, el reintento publicaba y quedaba un «Posible duplicado» (7 el 17-18/11)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import threading
+
+        cls.ports = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # keep-alive, como Discord
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                cls.ports.append(self.client_address[1])
+                body = b'{"id": "123"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}/webhook"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.ports.clear()
+        for ad in ce.HTTP_SESSION.adapters.values():
+            ad.poolmanager.clear()
+
+    def send(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok, status, mid = ce._discord_send("POST", self.url, json_payload={"content": "x"})
+        return ok, mid, out.getvalue()
+
+    def test_sends_close_together_reuse_the_connection(self):
+        self.send()
+        self.send()
+        self.assertEqual(len(self.ports), 2)
+        self.assertEqual(len(set(self.ports)), 1)
+
+    def test_after_idle_a_fresh_connection_is_used(self):
+        self.send()
+        with mock.patch.object(ce, "_discord_last_use", ce.time.monotonic() - ce._DISCORD_IDLE_RESET_S - 1):
+            ok, mid, out = self.send()
+        self.assertTrue(ok)
+        self.assertEqual(mid, "123")
+        self.assertEqual(len(self.ports), 2)
+        self.assertEqual(len(set(self.ports)), 2)  # conexión nueva: la vieja no se reutiliza
+        self.assertNotIn("Posible duplicado", out)
+
+    def test_mocked_session_is_left_alone(self):
+        # Los tests que sustituyen HTTP_SESSION por un mock no deben romperse con la limpieza
+        fake = mock.Mock()
+        fake.post.return_value = FakeResp(200, {"id": "9"})
+        with mock.patch.object(ce, "HTTP_SESSION", fake), \
+             mock.patch.object(ce, "_discord_last_use", ce.time.monotonic() - 999):
+            self.assertEqual(ce._discord_send("POST", self.url, json_payload={"content": "x"})[:2], (True, 200))
+
+
 if __name__ == "__main__":
     unittest.main()

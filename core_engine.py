@@ -6234,6 +6234,32 @@ def _discord_retry_after(resp):
     return 1.0
 
 
+# S1.3 (N-04): Discord cierra las conexiones keep-alive inactivas. Si la siguiente petición sale por una de ellas,
+# falla con RemoteDisconnected y el reintento publica un «posible duplicado». Tras un rato sin enviar se descartan
+# las conexiones guardadas de HTTP_SESSION y se abre una nueva (cuesta un saludo TLS, no un mensaje repetido).
+_DISCORD_IDLE_RESET_S = 30.0
+_discord_idle_lock = threading.Lock()
+_discord_last_use = 0.0
+
+
+def _fresh_connections_if_idle(session):
+    """Vacía las conexiones guardadas de `session` si no se usó para Discord en _DISCORD_IDLE_RESET_S. True si lo hizo."""
+    global _discord_last_use
+    with _discord_idle_lock:
+        now = time.monotonic()
+        idle = (now - _discord_last_use) if _discord_last_use else 0.0
+        _discord_last_use = now
+    if idle <= _DISCORD_IDLE_RESET_S:
+        return False
+    adapters = getattr(session, "adapters", None)
+    if not isinstance(adapters, dict):  # sesión simulada en tests
+        return False
+    for adapter in adapters.values():
+        if isinstance(adapter, HTTPAdapter):
+            adapter.poolmanager.clear()  # solo cierra las inactivas; las que están en uso se descartan al devolverse
+    return True
+
+
 def _discord_send(method, url, *, headers=None, json_payload=None, multipart=None, timeout=10, attempts=3,
                   state=None):
     """Envía una petición a Discord sin perder la alerta en silencio.
@@ -6262,6 +6288,7 @@ def _discord_send(method, url, *, headers=None, json_payload=None, multipart=Non
                 kwargs = {"headers": headers, "timeout": timeout}
                 if json_payload is not None:
                     kwargs["json"] = json_payload
+                _fresh_connections_if_idle(HTTP_SESSION)
                 resp = getattr(HTTP_SESSION, method.lower())(url, **kwargs)
         except Exception as e:
             status, last_err = None, f"{type(e).__name__}: {e}"
