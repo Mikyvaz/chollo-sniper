@@ -1,12 +1,25 @@
 # 🚨 Entorno Remoto (Samba + SSH) — LECTURA OBLIGATORIA
 
-El proyecto reside en el servidor Linux `miky-p6657es` (`100.114.8.117`). Desde el portátil se accede mediante un montaje en red (Samba SMB); dentro del propio servidor también está disponible como bind local en `/home/miky/opt_servidor`. Comprueba primero en qué entorno estás.
+El proyecto reside en el servidor Linux `miky-p6657es` (`100.114.8.117`). Desde el portátil se accede mediante un montaje en red (Samba SMB). Comprueba primero en qué entorno estás.
+
+## Desarrollo y producción están separados (desde el 18/11/2026, S0.1)
+
+| | Desarrollo | Producción |
+|---|---|---|
+| Linux | `/home/miky/wallapop-sniper-dev` (git worktree, rama de trabajo) | `/opt/wallapop-sniper` (también bind en `/home/miky/opt_servidor`) |
+| Windows | `Z:\wallapop-sniper-dev` | `Z:\opt_servidor` |
+| Qué es | Donde se edita, se prueba y se hace commit | Una **etiqueta** desplegada (`git describe`), sin cambios locales |
+| Datos | Sin `data/`, sin `.env`, sin `kits/` | `data/` (BD, `config.json` en vivo, copias), `.env`, `kits/` |
+
+- **Nunca edites archivos en producción.** Todo cambio de código o del `config.json` del repositorio se hace en desarrollo, se prueba con `tools/run_isolated.sh` (prueba el código de desarrollo con una copia de la BD de producción) y se lleva a producción con `tools/deploy.sh <etiqueta>` (tests sobre la etiqueta, copia previa de la BD, checkout, recreación y espera a *healthy*). Desplegar es decisión del usuario.
+- **La configuración en vivo es `data/config.json`** (estado, no versionado). La edita el bot (`/radares`); cada guardado deja una versión en `data/config_history/`. Para llevar un cambio del repositorio a producción: `python3 -I tools/config_diff.py` (diferencias) y `--apply` (exige que `config.json` esté en un commit). Para traer al repositorio lo que cambió el bot: `--pull` y commit.
+- **Copias:** `tools/backup_db.py` a las 04:00 (cron del host) en `data/backups/{daily,weekly,manual}`; el portátil se las trae con `tools/pull_backups.ps1`.
 
 ## Reglas Obligatorias de Operación
 
 0. **Comprobar el entorno antes de ejecutar:**
    - Antes de recurrir a SSH, comprueba si estás en el portátil o dentro del servidor. No lo deduzcas solo por la ruta de trabajo: puede ser un montaje Samba.
-   - Comprueba el sistema operativo, el hostname y la disponibilidad de la ruta canónica `/opt/wallapop-sniper`. Si el entorno es Linux y el hostname es `miky-p6657es`, ejecuta directamente en `/opt/wallapop-sniper`.
+   - Comprueba el sistema operativo, el hostname y la disponibilidad de la ruta canónica `/opt/wallapop-sniper`. Si el entorno es Linux y el hostname es `miky-p6657es`, ejecuta directamente en el servidor: tests y herramientas desde `/home/miky/wallapop-sniper-dev`, y `docker compose` solo desde `/opt/wallapop-sniper`.
    - Si estás en el portátil (Windows o cualquier otro sistema), ejecuta en el servidor por SSH con el alias `servidor`. Si no puedes determinar el entorno, no ejecutes runtimes ni builds localmente hasta aclararlo.
 
 1. **PROHIBIDO ejecutar herramientas de ejecución/build en Windows local:**
@@ -14,17 +27,17 @@ El proyecto reside en el servidor Linux `miky-p6657es` (`100.114.8.117`). Desde 
 
 2. **Ejecución en el servidor, directa o vía SSH según el entorno:**
    - Desde el portátil, cualquier comando de consola (instalar paquetes, correr tests, compilar, arrancar scripts o contenedores) debe ejecutarse a través de SSH con el alias `servidor`:
-     `ssh servidor "cd /opt/wallapop-sniper && <comando>"`
-   - Si ya estás dentro de `miky-p6657es` en Linux, ejecuta directamente desde `/opt/wallapop-sniper`; no es necesario conectar por SSH al mismo servidor.
+     `ssh servidor "cd /home/miky/wallapop-sniper-dev && tools/run_isolated.sh -m unittest discover -s tests/unit -p 'test_*.py'"`
+   - Si ya estás dentro de `miky-p6657es` en Linux, ejecuta directamente; no es necesario conectar por SSH al mismo servidor.
 
 3. **Traducción de Rutas (Path Translation):**
-   - Windows `\\100.114.8.117\Descargas_Servidor\opt_servidor` (o `Z:\opt_servidor`) --> Linux `/opt/wallapop-sniper` (también montado como bind en `/home/miky/opt_servidor`).
-   - La ruta canónica para Docker y ejecución es: `/opt/wallapop-sniper`.
-   - *Ejemplo:* Para gestionar el stack de contenedores:
-     `ssh servidor "cd /opt/wallapop-sniper && docker compose ps"`
+   - Desarrollo: Windows `\\100.114.8.117\Descargas_Servidor\wallapop-sniper-dev` (o `Z:\wallapop-sniper-dev`) --> Linux `/home/miky/wallapop-sniper-dev`.
+   - Producción: Windows `\\100.114.8.117\Descargas_Servidor\opt_servidor` (o `Z:\opt_servidor`) --> Linux `/opt/wallapop-sniper` (también montado como bind en `/home/miky/opt_servidor`). Solo lectura por norma.
+   - La ruta canónica para Docker es `/opt/wallapop-sniper` (el `docker-compose.yml` fija `name: wallapop-sniper`). Consultas sin efectos (`docker compose ps`, `docker logs`) se pueden lanzar ahí; recrear contenedores, solo con `tools/deploy.sh`.
+   - *Ejemplo:* `ssh servidor "cd /opt/wallapop-sniper && docker compose ps"`
 
 4. **Edición de archivos:**
-   - La lectura y edición de archivos (`read_file`, `edit_file`, `write_file`) sí se realiza directamente sobre las rutas Samba de Windows.
+   - La lectura y edición de archivos (`read_file`, `edit_file`, `write_file`) sí se realiza directamente sobre las rutas Samba de Windows, siempre en la de **desarrollo**.
 
 ---
 
@@ -129,5 +142,6 @@ Antes de dar por terminada cualquier modificación, verifica:
    `python3 -m py_compile core_engine.py bot.py multi_sniper.py fraud_signals.py antiban.py sniper.py vinted_sniper.py`
 2. **Integridad de `config.json`:**
    `python3 -c "import json; cfg=json.load(open('config.json', encoding='utf-8')); print('Targets OK:', len(cfg.get('targets', cfg.get('searches', []))))"`
-3. **Reinicio de contenedores en producción (si aplica):**
-   `docker compose restart` (o `docker compose up -d --build`)
+3. **Suite aislada sobre el código de desarrollo:**
+   `tools/run_isolated.sh -m unittest discover -s tests/unit -p 'test_*.py'`
+4. **Despliegue (solo si el usuario lo decide):** commit, etiqueta y `tools/deploy.sh <etiqueta>` (primero `--dry-run`). Nunca `docker compose restart` a mano: se saltaría los tests, la copia de la BD y el registro en `data/deploys.log`. Para volver atrás, `tools/deploy.sh <etiqueta anterior> --skip-tests`.

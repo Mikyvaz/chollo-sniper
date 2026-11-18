@@ -14,12 +14,14 @@ services:
       - SCAN_INTERVAL_SECONDS=8
       - TZ=Europe/Madrid
       - PYTHONIOENCODING=utf-8
+      # S0.1: configuración en vivo en data/ (editable por el bot, sin versionar; ver tools/config_diff.py)
+      - CONFIG_PATH=/app/data/config.json
+      - CONFIG_HISTORY_DIR=/app/data/config_history
       # Tope mensual de IA decidido por el usuario el 17/11/2026 (prevalece sobre .env)
       - AI_MONTHLY_BUDGET_USD=3
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
-      - ./config.json:/app/config.json:ro
       - ./antiban.py:/app/antiban.py:ro
       - ./http_client.py:/app/http_client.py:ro
       - ./core_engine.py:/app/core_engine.py:ro
@@ -48,11 +50,13 @@ services:
       - VINTED_SCAN_INTERVAL_SECONDS=45
       - TZ=Europe/Madrid
       - PYTHONIOENCODING=utf-8
+      # S0.1: configuración en vivo en data/ (editable por el bot, sin versionar; ver tools/config_diff.py)
+      - CONFIG_PATH=/app/data/config.json
+      - CONFIG_HISTORY_DIR=/app/data/config_history
       - AI_MONTHLY_BUDGET_USD=3
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
-      - ./config.json:/app/config.json:ro
       - ./antiban.py:/app/antiban.py:ro
       - ./http_client.py:/app/http_client.py:ro
       - ./core_engine.py:/app/core_engine.py:ro
@@ -80,11 +84,13 @@ services:
       - MULTI_SCAN_INTERVAL_SECONDS=45
       - TZ=Europe/Madrid
       - PYTHONIOENCODING=utf-8
+      # S0.1: configuración en vivo en data/ (editable por el bot, sin versionar; ver tools/config_diff.py)
+      - CONFIG_PATH=/app/data/config.json
+      - CONFIG_HISTORY_DIR=/app/data/config_history
       - AI_MONTHLY_BUDGET_USD=3
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
-      - ./config.json:/app/config.json:ro
       - ./antiban.py:/app/antiban.py:ro
       - ./http_client.py:/app/http_client.py:ro
       - ./core_engine.py:/app/core_engine.py:ro
@@ -112,13 +118,15 @@ services:
     environment:
       - TZ=Europe/Madrid
       - PYTHONIOENCODING=utf-8
+      # S0.1: configuración en vivo en data/ (editable por el bot, sin versionar; ver tools/config_diff.py)
+      - CONFIG_PATH=/app/data/config.json
+      - CONFIG_HISTORY_DIR=/app/data/config_history
       - LANG=C.UTF-8
       - LC_ALL=C.UTF-8
       - AI_MONTHLY_BUDGET_USD=3
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
-      - ./config.json:/app/config.json
       - ./antiban.py:/app/antiban.py:ro
       - ./http_client.py:/app/http_client.py:ro
       - ./core_engine.py:/app/core_engine.py:ro
@@ -147,11 +155,13 @@ services:
     environment:
       - TZ=Europe/Madrid
       - PYTHONIOENCODING=utf-8
+      # S0.1: configuración en vivo en data/ (editable por el bot, sin versionar; ver tools/config_diff.py)
+      - CONFIG_PATH=/app/data/config.json
+      - CONFIG_HISTORY_DIR=/app/data/config_history
       - OUTCOME_BACKFILL_DAYS=14
       - AI_MONTHLY_BUDGET_USD=3
     volumes:
       - ./data:/app/data
-      - ./config.json:/app/config.json:ro
       - ./antiban.py:/app/antiban.py:ro
       - ./http_client.py:/app/http_client.py:ro
       - ./core_engine.py:/app/core_engine.py:ro

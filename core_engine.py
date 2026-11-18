@@ -1991,6 +1991,36 @@ def save_config(cfg, config_path=CONFIG_PATH):
                     os.remove(tmp_path)
             except OSError:
                 pass
+        _archive_config_version(data_str)
+
+
+# S0.1: cada guardado de la configuración en vivo (bot /radares) deja una versión con fecha y hash.
+# Vacío = desactivado (desarrollo y tests). En producción, compose fija CONFIG_HISTORY_DIR=/app/data/config_history.
+CONFIG_HISTORY_DIR = os.getenv("CONFIG_HISTORY_DIR", "").strip()
+CONFIG_HISTORY_KEEP = 300
+
+
+def _archive_config_version(data_str):
+    """Guarda data_str como config_<UTC>_<sha256[:12]>.json y poda las más antiguas. Nunca impide el guardado."""
+    hist = CONFIG_HISTORY_DIR
+    if not hist:
+        return None
+    try:
+        os.makedirs(hist, exist_ok=True)
+        digest = hashlib.sha256(data_str.encode("utf-8")).hexdigest()[:12]
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        path = os.path.join(hist, f"config_{stamp}_{digest}.json")
+        tmp = f"{path}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(data_str)
+        os.replace(tmp, path)
+        names = sorted(n for n in os.listdir(hist) if n.startswith("config_") and n.endswith(".json"))
+        for old in names[:-CONFIG_HISTORY_KEEP] if CONFIG_HISTORY_KEEP > 0 else []:
+            os.remove(os.path.join(hist, old))
+        return path
+    except OSError as e:
+        print(f"[WARN] No se pudo guardar la versión de la configuración en {hist}: {e}")
+        return None
 
 
 def load_config(expand_for_offers=True):
