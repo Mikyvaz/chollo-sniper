@@ -1,12 +1,21 @@
 # Nombre fijo: evita que compose derive "opt_servidor" al lanzarse desde el bind /home/miky/opt_servidor
 name: wallapop-sniper
 
+# S0.5: tope a los logs de Docker (antes crecían sin límite: wallapop-sniper escribía unos 6,7 MB al día).
+# 5 archivos de 20 MB por contenedor ≈ 15 días de wallapop-sniper; tools/deploy.sh guarda los anteriores en data/logs/docker/.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   wallapop-sniper:
     build: .
     image: boti-sniper:v4.1
     container_name: wallapop-sniper
     restart: unless-stopped
+    logging: *default-logging
     command: ["python", "-u", "sniper.py"]
     env_file:
       - .env
@@ -43,6 +52,7 @@ services:
     image: boti-sniper:v4.1
     container_name: vinted-sniper
     restart: unless-stopped
+    logging: *default-logging
     command: ["python", "-u", "vinted_sniper.py"]
     env_file:
       - .env
@@ -77,6 +87,7 @@ services:
     image: boti-sniper:v4.1
     container_name: multi-sniper
     restart: unless-stopped
+    logging: *default-logging
     command: ["python", "-u", "multi_sniper.py"]
     env_file:
       - .env
@@ -112,6 +123,7 @@ services:
     image: boti-sniper:v4.1
     container_name: relister-bot
     restart: unless-stopped
+    logging: *default-logging
     command: ["python", "-u", "bot.py"]
     env_file:
       - .env
@@ -149,6 +161,7 @@ services:
     image: boti-sniper:v4.1
     container_name: outcome-tracker
     restart: unless-stopped
+    logging: *default-logging
     command: ["python", "-u", "outcome_tracker.py"]
     env_file:
       - .env
