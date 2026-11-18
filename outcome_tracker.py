@@ -367,14 +367,29 @@ def check_seller(plat, seller_id):
     return "unknown"
 
 
+def _backoff_platforms():
+    """Plataformas en pausa ahora mismo (en mayúsculas)."""
+    now_ts = time.time()
+    return sorted({str(p).upper() for p, until in _backoff_until.items() if p and until and now_ts < until})
+
+
+def _without_backoff(sql, params, column="platform"):
+    """A12-13: excluye en el propio SELECT las plataformas en pausa, antes del ORDER BY/LIMIT que se añada después.
+    Si no, un LIMIT lleno de filas de una plataforma en pausa deja sin comprobar a las demás."""
+    plats = _backoff_platforms()
+    if not plats:
+        return sql, list(params)
+    placeholders = ", ".join("?" for _ in plats)
+    return sql + f"\n          AND COALESCE(UPPER({column}), '') NOT IN ({placeholders})", list(params) + plats
+
+
 def run_seller_checks(conn, limit=5):
     """Revisa vendedores de alertas de hace >= 24 h (una vez por alerta)."""
-    rows = conn.execute("""
+    sql, params = _without_backoff("""
         SELECT deal_id, platform, seller_id FROM alert_outcomes
         WHERE seller_checked_at IS NULL AND seller_id != '' AND platform IN ('WALLAPOP', 'VINTED')
-          AND alert_at <= datetime('now', '-24 hours')
-        ORDER BY alert_at LIMIT ?
-    """, (limit,)).fetchall()
+          AND alert_at <= datetime('now', '-24 hours')""", [])
+    rows = conn.execute(sql + "\n        ORDER BY alert_at LIMIT ?", (*params, limit)).fetchall()
     n = 0
     for deal_id, plat, seller_id in rows:
         if time.time() < _backoff_until.get(plat, 0):
@@ -397,22 +412,11 @@ def run_seller_checks(conn, limit=5):
 
 def check_pending_fraud_samples(conn, limit=10):
     """Comprueba a las 24 h anuncio y vendedor de la muestra del 10 % de bloqueos (T3.9)."""
-    now_ts = time.time()
-    backoff_plats = sorted({
-        str(p).upper() for p, until in _backoff_until.items()
-        if p and until and now_ts < until
-    })
-    sql = """
+    sql, params = _without_backoff("""
         SELECT id, platform, item_id, seller_id
         FROM fraud_samples
         WHERE checked_at IS NULL
-          AND created_at <= datetime('now', '-24 hours')
-    """
-    params = []
-    if backoff_plats:
-        placeholders = ", ".join("?" for _ in backoff_plats)
-        sql += f"\n          AND COALESCE(UPPER(platform), '') NOT IN ({placeholders})"
-        params.extend(backoff_plats)
+          AND created_at <= datetime('now', '-24 hours')""", [])
     sql += "\n        ORDER BY created_at ASC\n        LIMIT ?"
     params.append(int(limit))
     try:
@@ -530,11 +534,11 @@ def _wait_pace(plat):
 
 def run_cycle(conn):
     added = register_new_alerts(conn)
-    rows = conn.execute("""
+    sql, params = _without_backoff("""
         SELECT deal_id, platform, item_id, alert_at, last_price, price_changes, reserved_seen_at,
                first_unavailable_at, last_available_at, checks_done, unknown_checks
-        FROM alert_outcomes WHERE done = 0 AND next_check_at <= ? ORDER BY next_check_at LIMIT ?
-    """, (_fmt(_now()), BATCH)).fetchall()
+        FROM alert_outcomes WHERE done = 0 AND next_check_at <= ?""", [_fmt(_now())])
+    rows = conn.execute(sql + "\n        ORDER BY next_check_at LIMIT ?", (*params, BATCH)).fetchall()
     stats = {"added": added, "checked": 0, "throttled": 0}
     for row in rows:
         plat = row[1]

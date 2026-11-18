@@ -178,5 +178,60 @@ class TestFraudSampling(unittest.TestCase):
         self.assertIsNotNone(wal_chk[2])
 
 
+
+class TestBackoffIsolation(unittest.TestCase):
+    """A12-13 (S1.4): la pausa de una plataforma no debe dejar sin comprobar a las demás (LIMIT antes del filtro)."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.conn = sqlite3.connect(os.path.join(self.tmpdir.name, "outcomes.db"))
+        self.addCleanup(self.conn.close)
+        ce.init_db(self.conn)
+        ot.ensure_outcome_tables(self.conn)
+        ot._backoff_until.clear()
+        ot._backoff_until["VINTED"] = ot.time.time() + 1800
+        self.addCleanup(ot._backoff_until.clear)
+
+    def add(self, deal_id, plat, minutes_ago, **extra):
+        cols = {"deal_id": deal_id, "platform": plat, "item_id": deal_id, "done": 0,
+                "alert_at": f"-{minutes_ago} minutes", "next_check_at": f"-{minutes_ago} minutes"}
+        cols.update(extra)
+        names = ", ".join(cols)
+        vals = ", ".join("datetime('now', ?)" if k in ("alert_at", "next_check_at") else "?" for k in cols)
+        self.conn.execute(f"INSERT INTO alert_outcomes ({names}) VALUES ({vals})", tuple(cols.values()))
+        self.conn.commit()
+
+    def test_outcome_checks_reach_wallapop_behind_25_blocked_vinted(self):
+        for i in range(25):
+            self.add(f"v{i}", "VINTED", 120 - i)
+        self.add("w1", "WALLAPOP", 10)  # vence después de las 25 de Vinted
+        checked = []
+        checkers = {"WALLAPOP": lambda item: checked.append(item) or ot._result("available", 200),
+                    "VINTED": lambda item: self.fail("Vinted está en pausa")}
+        with mock.patch.object(ot, "register_new_alerts", return_value=0), \
+             mock.patch.object(ot, "CHECKERS", checkers), \
+             mock.patch.object(ot, "_wait_pace"), \
+             mock.patch.object(ot, "run_seller_checks", return_value=0), \
+             mock.patch.object(ot, "check_pending_fraud_samples", return_value=0), \
+             mock.patch("builtins.print"):
+            stats = ot.run_cycle(self.conn)
+        self.assertEqual(checked, ["w1"])
+        self.assertEqual(stats["checked"], 1)
+
+    def test_seller_checks_reach_wallapop_behind_5_blocked_vinted(self):
+        for i in range(5):
+            self.add(f"v{i}", "VINTED", 3000 - i, seller_id=f"sv{i}")
+        self.add("w1", "WALLAPOP", 1500, seller_id="sw1")
+        seen = []
+        with mock.patch.object(ot, "check_seller", side_effect=lambda plat, sid: seen.append((plat, sid)) or "active"), \
+             mock.patch.object(ot, "_wait_pace"):
+            n = ot.run_seller_checks(self.conn, limit=5)
+        self.assertEqual(seen, [("WALLAPOP", "sw1")])
+        self.assertEqual(n, 1)
+        status = self.conn.execute("SELECT seller_status FROM alert_outcomes WHERE deal_id = 'w1'").fetchone()[0]
+        self.assertEqual(status, "active")
+
+
 if __name__ == "__main__":
     unittest.main()
