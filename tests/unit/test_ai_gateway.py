@@ -130,5 +130,52 @@ class TestAiGateway(unittest.TestCase):
         self.assertEqual(off.gemini_model, "gemini-3.5-flash-lite")
 
 
+
+class TestCacheKeysKeepNegations(unittest.TestCase):
+    """A12-02 (S1.4): la clave de caché quitaba «no», «sin», «ni» y «con»; dos anuncios opuestos compartían decisión."""
+
+    NEG = "No incluye consola. Incluye dos mandos."
+    POS = "Incluye consola. Incluye dos mandos."
+    TARGET = {"id": "switch_std_lite", "name": "Switch"}
+
+    def key(self, desc, title="Nintendo Switch"):
+        return ce.build_robust_cache_key("switch_std_lite", title, desc, 120, prefix="prescreen_v2")
+
+    def test_negation_and_relations_change_the_key(self):
+        self.assertNotEqual(self.key(self.NEG), self.key(self.POS))
+        self.assertNotEqual(self.key("Con caja original"), self.key("Sin caja original"))
+        self.assertNotEqual(self.key("Ni cargador ni caja"), self.key("Cargador y caja"))
+
+    def test_words_beyond_120_normalised_chars_still_count(self):
+        # El prompt de la Puerta 1 ve 250 caracteres de descripción; la clave debe cubrir al menos eso
+        filler = "consola en perfecto estado funcionando todo correctamente con su embalaje " * 2
+        self.assertNotEqual(self.key(filler + "y su cargador"), self.key(filler + "pero no su cargador"))
+
+    def test_preloaded_rejection_is_not_inherited_by_the_opposite_listing(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        with mock.patch.object(ce.threading, "Thread"):
+            ce.init_db(conn)
+        neg_key = ce.build_robust_cache_key("switch_std_lite", "Nintendo Switch", self.NEG, 120, prefix="prescreen_v2")
+        conn.execute("INSERT INTO ai_prescreen_cache (cache_key, decision, reject_reason, confidence) "
+                     "VALUES (?, 'reject', 'no incluye la consola', 'alta')", (neg_key,))
+        conn.commit()
+        calls = []
+
+        def fake_gateway(**kw):
+            calls.append(kw["prompt"])
+            return {"text": '{"decision": "proceed", "reject_reason": "", "confidence": "alta"}', "model": "x"}
+
+        with mock.patch.object(ce, "GEMINI_API_KEY", "clave-de-test"), \
+             mock.patch.object(ce, "ai_gateway_call", side_effect=fake_gateway), redirect_stdout(io.StringIO()):
+            neg = ce.prescreen_item_text("WALLAPOP", "Nintendo Switch", self.NEG, 120, 125, self.TARGET, conn=conn)
+            pos = ce.prescreen_item_text("WALLAPOP", "Nintendo Switch", self.POS, 120, 125, self.TARGET, conn=conn)
+        self.assertEqual(neg[0], "reject")
+        self.assertTrue(neg[3])  # el negativo sí sale de su propia caché
+        self.assertEqual(pos[0], "proceed")
+        self.assertFalse(pos[3])  # el positivo va a la IA
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

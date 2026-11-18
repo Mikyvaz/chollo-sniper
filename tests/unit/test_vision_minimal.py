@@ -40,7 +40,8 @@ class TestVisionPrompt(unittest.TestCase):
             p = _capture_prompt(mode=mode)["prompt"]
             self.assertNotIn("fast_buy_message", p, mode)
 
-    def test_cache_prefix_v46(self):
+    def test_cache_prefix_v48(self):
+        # A12-02/A12-03: espacio de nombres nuevo; las entradas v46/v47 firmaban solo la primera foto
         keys = []
         real = ce.build_robust_cache_key
 
@@ -50,8 +51,8 @@ class TestVisionPrompt(unittest.TestCase):
 
         with mock.patch.object(ce, "build_robust_cache_key", side_effect=spy):
             _capture_prompt()
-        self.assertIn("v46", keys)
-        self.assertNotIn("v45", keys)
+        self.assertIn("v48", keys)
+        self.assertFalse({"v45", "v46"} & set(keys))
 
 
 class TestTokensByModality(unittest.TestCase):
@@ -92,6 +93,94 @@ class TestTokensByModality(unittest.TestCase):
         ce.log_ai_cost(conn, "X", "r", "gemini-3.5-flash-lite", "vision", 100, 10)
         row = conn.execute("SELECT tokens_img, tokens_text FROM ai_cost_log").fetchone()
         self.assertEqual(row, (0, 0))
+
+
+
+def _jpeg(color):
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), color).save(buf, format="JPEG", quality=80)
+    return buf.getvalue()
+
+
+class TestVisionRetry(unittest.TestCase):
+    """A12-03 (S1.4): el reintento con más fotos debe llegar a la IA, no devolver la evaluación de la primera."""
+
+    PRE_CEX = {"confidence": "baja", "cash": 0, "sell": 0, "box_name": ""}
+
+    def setUp(self):
+        self.conn = sqlite3.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        with mock.patch.object(ce.threading, "Thread"):
+            ce.init_db(self.conn)
+        ce._today_cost_cache.clear()
+        ce._month_cost_cache.clear()
+        self.imgs = [_jpeg((200, 30, 30)), _jpeg((30, 200, 30)), _jpeg((30, 30, 200))]
+        self.sent = []
+
+    def gateway(self, **kw):
+        n = len(kw.get("images_b64") or [])
+        self.sent.append(n)
+        return {"is_valid_deal": True, "visual_confidence": "baja" if n < 2 else "alta",
+                "identified_model": f"Switch Lite ({n} fotos)", "cex_search_query": "switch lite",
+                "estimated_resale_price": 120}
+
+    def kit(self, images, call_type="vision", price=45.0, budget=None):
+        patches = [mock.patch.object(ce, "GEMINI_API_KEY", "test-key"),
+                   mock.patch.object(ce, "ai_gateway_call", side_effect=self.gateway)]
+        if budget:
+            patches.append(mock.patch.object(ce, "check_ai_budget_status", return_value=(budget, 0.9)))
+        with contextlib_exit(patches), redirect_stdout(io.StringIO()):
+            return ce.analyze_and_generate_kit("WALLAPOP", "Switch Lite turquesa", "buen estado", price, price, False,
+                                               TARGET, conn=self.conn, raw_images=images, call_type=call_type,
+                                               pre_cex=self.PRE_CEX)
+
+    def test_retry_with_more_photos_reaches_the_gateway_and_changes_the_verdict(self):
+        first = self.kit(self.imgs[:1])
+        self.assertEqual(first["visual_confidence"], "baja")
+        retry = self.kit(self.imgs[:3], call_type="vision_retry")
+        self.assertEqual(len(self.sent), 2)  # la segunda llamada no salió de la caché
+        self.assertGreaterEqual(self.sent[1], 2)
+        self.assertEqual(retry["visual_confidence"], "alta")
+
+    def test_identical_repeat_uses_the_cache(self):
+        self.kit(self.imgs[:1])
+        self.kit(self.imgs[:1])
+        self.assertEqual(self.sent, [1])
+
+    def test_cheap_lite_listing_retry_sends_more_than_one_photo(self):
+        self.kit(self.imgs[:3])  # < 60 € y sin lote: la primera evaluación sigue enviando 1 foto
+        self.kit(self.imgs[:3], call_type="vision_retry")
+        self.assertEqual(self.sent[0], 1)
+        self.assertGreaterEqual(self.sent[1], 2)
+
+    def test_degraded_mode_keeps_one_photo_and_skips_a_retry_without_new_evidence(self):
+        self.kit(self.imgs[:3], budget="DEGRADED")
+        self.assertIsNone(self.kit(self.imgs[:3], call_type="vision_retry", budget="DEGRADED"))
+        self.assertEqual(self.sent, [1])
+
+    def test_signature_covers_every_photo_sent(self):
+        other = [self.imgs[0], _jpeg((90, 90, 90))]
+        self.kit(self.imgs[:2], call_type="vision_retry")
+        self.kit(other, call_type="vision_retry")
+        self.assertEqual(len(self.sent), 2)  # misma primera foto, segunda distinta: no comparten entrada
+
+
+class contextlib_exit:
+    """Entra en varios mocks a la vez (como ExitStack) sin depender del orden de los with."""
+
+    def __init__(self, patches):
+        import contextlib
+        self.stack = contextlib.ExitStack()
+        self.patches = patches
+
+    def __enter__(self):
+        for p in self.patches:
+            self.stack.enter_context(p)
+        return self
+
+    def __exit__(self, *exc):
+        return self.stack.__exit__(*exc)
 
 
 if __name__ == "__main__":

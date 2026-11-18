@@ -1358,12 +1358,14 @@ def _budget_pause_verdict(title):
 
 # ==================== GENERACIÓN DE CLAVE DE CACHÉ ROBUSTA ====================
 
+# A12-02: «no», «sin», «ni» y «con» ya no están: deciden si el producto está completo o existe
+# («No incluye consola» frente a «Incluye consola», «sin caja» frente a «con caja»).
 STOP_WORDS_CACHE = {
-    "de", "la", "el", "en", "y", "a", "los", "se", "del", "las", "un", "por", "con", "no", "una",
+    "de", "la", "el", "en", "y", "a", "los", "se", "del", "las", "un", "por", "una",
     "su", "para", "es", "al", "lo", "como", "mas", "más", "pero", "sus", "le", "ya", "o", "fue",
-    "este", "ha", "si", "porque", "esta", "son", "entre", "cuando", "muy", "sin", "sobre",
+    "este", "ha", "si", "porque", "esta", "son", "entre", "cuando", "muy", "sobre",
     "ser", "tiene", "tambien", "también", "me", "hasta", "hay", "donde", "quien", "desde", "todo",
-    "nos", "durante", "todos", "uno", "les", "ni", "contra", "otros", "ese", "eso", "ante", "ellos",
+    "nos", "durante", "todos", "uno", "les", "contra", "otros", "ese", "eso", "ante", "ellos",
     "e", "esto", "mi", "antes", "algunos", "que", "qué"
 }
 
@@ -1379,8 +1381,9 @@ def normalize_text_for_cache(text):
 
 def build_robust_cache_key(radar_id, title, desc, price, img_sig=None, prefix="v44"):
     price_bucket = int(round(float(price or 0) / 5.0) * 5)
-    norm_title = normalize_text_for_cache(title)[:80]
-    norm_desc = normalize_text_for_cache(desc)[:120]
+    # A12-02: la clave cubre al menos lo que ven los prompts (título 90 y descripción 250 caracteres en la Puerta 1)
+    norm_title = normalize_text_for_cache(title)[:120]
+    norm_desc = normalize_text_for_cache(desc)[:400]
     sig = img_sig or "nosig"
     seed = f"{prefix}_{radar_id}_{norm_title}_{price_bucket}_{norm_desc}_{sig}"
     return hashlib.sha256(seed.encode("utf-8", errors="ignore")).hexdigest()
@@ -4220,7 +4223,7 @@ def prescreen_item_text(platform, title, description, price, landed_cost, target
         return "proceed", "", "alta", False
 
     radar_id = target.get("id", target.get("name", "")) if isinstance(target, dict) else ""
-    cache_key = build_robust_cache_key(radar_id, title, description, price, prefix="prescreen_v1")
+    cache_key = build_robust_cache_key(radar_id, title, description, price, prefix="prescreen_v2")  # A12-02
 
     if conn:
         try:
@@ -4722,6 +4725,29 @@ def select_multimodal_model(item_or_price=None, target_or_title=None, desc="", t
     return ModelPair(primary_gemini, primary_openrouter)
 
 
+def _vision_image_limit(budget_status, is_lite, has_bundle_words, price, call_type="vision"):
+    """Fotos que se envían a la Puerta 2. A12-03: el reintento visual («vision_retry») puede usar hasta 3 aunque el
+    anuncio sea barato y con modelo lite; en modo DEGRADED se mantiene una sola."""
+    if budget_status == "DEGRADED":
+        return 1
+    if call_type == "vision_retry":
+        return 3
+    if is_lite:
+        return 1 if (not has_bundle_words and float(price or 0) < 60.0) else 2
+    return 3
+
+
+def _images_signature(images):
+    """Firma del conjunto ORDENADO de fotos enviadas, con su contenido completo (A12-03). Antes se firmaban los
+    primeros 4 KB de la primera foto: un reintento con más fotos reutilizaba la evaluación de una sola."""
+    if not images:
+        return "noimg"
+    h = hashlib.sha256()
+    for img in images:
+        h.update(hashlib.sha256(img).digest())
+    return f"{h.hexdigest()[:16]}x{len(images)}"
+
+
 def analyze_and_generate_kit(
     platform, title, description, price, landed_cost, is_foreign, target,
     conn=None, health_monitor=None, extra_meta="", raw_images=None, call_type="vision", pre_cex=None
@@ -4743,17 +4769,33 @@ def analyze_and_generate_kit(
 
     radar_id = target.get('id', target.get('name', ''))
 
-    img_sig = "noimg"
-    if raw_images and len(raw_images) > 0 and raw_images[0]:
-        img_sig = hashlib.sha256(raw_images[0][:4096]).hexdigest()[:16]
-
     pre_cex = pre_cex if pre_cex is not None else estimate_cex_from_title(conn, title, description, target)
     cex_reference = ""
-    cache_prefix = "v46"
+    # A12-02/A12-03: espacio de nombres v48. Las entradas v46/v47 firmaban solo la primera foto y su clave
+    # descartaba negaciones («no incluye», «sin caja»); no se reutilizan.
+    cache_prefix = "v48"
     if pre_cex.get("confidence") in ("media", "alta"):
         cex_reference = (f"Referencia CeX: efectivo {pre_cex['cash']:.0f} €, PVP {pre_cex['sell']:.0f} € "
                          f"(ficha {pre_cex['box_name']}). Referencia por título; confirma el modelo en fotos.\n")
-        cache_prefix = "v47:" + hashlib.sha256(cex_reference.encode()).hexdigest()[:16]
+        cache_prefix = "v48c:" + hashlib.sha256(cex_reference.encode()).hexdigest()[:16]
+
+    # Control de Presupuesto Diario (P1-4). Se calcula antes de la caché para saber qué fotos se enviarían (A12-03);
+    # la pausa se aplica después, así una evaluación ya guardada sigue sirviendo con el presupuesto agotado.
+    budget_status, budget_ratio = check_ai_budget_status(conn, health_monitor=health_monitor)
+    preferred_gemini, preferred_openrouter = select_multimodal_model(
+        price, clean_title_str, clean_desc, target=target, budget_status=budget_status
+    )
+    is_lite = "lite" in str(preferred_gemini).lower()
+    text_low = f"{clean_title_str} {clean_desc}".lower()
+    has_bundle_words = any(w in text_low for w in ("lote", "pack", "bundle", "juegos", "mandos", "+"))
+
+    target_img_dim = resolve_image_max_dim(is_lite=is_lite, budget_status=budget_status)
+    max_imgs_allowed = _vision_image_limit(budget_status, is_lite, has_bundle_words, price, call_type)
+    if call_type == "vision_retry" and max_imgs_allowed <= 1:
+        # Con una sola foto permitida, el reintento repetiría la primera evaluación: no añade evidencia
+        return None
+    sent_raw = [img for img in (raw_images or [])[:max_imgs_allowed] if img]
+    img_sig = _images_signature(sent_raw)
     cache_key = build_robust_cache_key(radar_id, clean_title_str, clean_desc, price, img_sig=img_sig, prefix=cache_prefix)
 
     if conn:
@@ -4766,29 +4808,12 @@ def analyze_and_generate_kit(
         except Exception:
             pass
 
-    # Control de Presupuesto Diario (P1-4)
-    budget_status, budget_ratio = check_ai_budget_status(conn, health_monitor=health_monitor)
     if budget_status == "PAUSED":
         print(f"[BUDGET PAUSA] Presupuesto IA alcanzado ({budget_ratio*100:.0f}%). Análisis aplazado para '{clean_title_str}'")
         return _budget_pause_verdict(clean_title_str)
 
-    preferred_gemini, preferred_openrouter = select_multimodal_model(
-        price, clean_title_str, clean_desc, target=target, budget_status=budget_status
-    )
-    is_lite = "lite" in str(preferred_gemini).lower()
-    text_low = f"{clean_title_str} {clean_desc}".lower()
-    has_bundle_words = any(w in text_low for w in ("lote", "pack", "bundle", "juegos", "mandos", "+"))
-
-    target_img_dim = resolve_image_max_dim(is_lite=is_lite, budget_status=budget_status)
-    if budget_status == "DEGRADED":
-        max_imgs_allowed = 1
-    elif is_lite:
-        max_imgs_allowed = 1 if (not has_bundle_words and price < 60.0) else 2
-    else:
-        max_imgs_allowed = 3
-
     b64_images = []
-    for img_b in (raw_images or [])[:max_imgs_allowed]:
+    for img_b in sent_raw:
         b64_str = prepare_image_for_ai(img_b, max_dim=target_img_dim)
         if b64_str:
             b64_images.append(b64_str)
