@@ -63,8 +63,71 @@ SELLER_CITY = os.environ.get("SELLER_CITY", "Sevilla").strip()
 
 intents = discord.Intents.default()
 intents.message_content = True
-bot = commands.Bot(command_prefix="!", intents=intents)
+
+
+# ==================== AUTORIZACIÓN (S0.4): SOLO EL PROPIETARIO ====================
+# Autorizados: los ids de DISCORD_OWNER_IDS (separados por comas) y, si no está, el dueño de la aplicación de
+# Discord (o los miembros de su equipo), que discord.py consulta una vez y guarda. Si no se puede comprobar, se deniega.
+def parse_owner_ids(raw):
+    return frozenset(int(x) for x in re.findall(r"\d{15,25}", raw or ""))
+
+
+OWNER_IDS = parse_owner_ids(os.environ.get("DISCORD_OWNER_IDS", ""))
+
+
+class OwnerOnlyTree(app_commands.CommandTree):
+    """Árbol de comandos slash que rechaza a cualquiera que no sea el propietario antes de ejecutar nada."""
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await reject_unauthorized(interaction)
+
+
+bot = commands.Bot(command_prefix="!", intents=intents, tree_cls=OwnerOnlyTree)
 logger = setup_logger("RELISTER-BOT")
+
+
+async def is_authorized_user(user) -> bool:
+    if user is None:
+        return False
+    if user.id in OWNER_IDS:
+        return True
+    try:
+        return bool(await bot.is_owner(user))
+    except Exception as e:
+        print(f"[AUTH] No se pudo comprobar el propietario de la aplicación ({e}): se deniega")
+        return False
+
+
+async def reject_unauthorized(interaction: discord.Interaction) -> bool:
+    """True si la interacción es del propietario. Si no, responde en privado, lo registra y no ejecuta nada."""
+    if await is_authorized_user(interaction.user):
+        return True
+    uid = getattr(interaction.user, "id", None)
+    print(f"[AUTH] Interacción rechazada de {uid} ({interaction.type}, {(interaction.data or {}).get('custom_id', '')})")
+    msg = f"⛔ No autorizado: este bot solo lo usa su propietario. (Tu id: {uid})"
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True)
+        else:
+            await interaction.response.send_message(msg, ephemeral=True)
+    except Exception:
+        pass
+    return False
+
+
+class OwnerOnlyView(discord.ui.View):
+    """Base de todas las vistas: botones y menús solo para el propietario."""
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await reject_unauthorized(interaction)
+
+
+class OwnerOnlyModal(discord.ui.Modal):
+    """Base de todos los formularios: solo los envía el propietario."""
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await reject_unauthorized(interaction)
+
 
 active_sessions = {}
 
@@ -616,7 +679,7 @@ def _new_listing_session(kit_info, channel_id, product="", extras="", notes="", 
     }
 
 
-class ExtrasModal(discord.ui.Modal, title="Personalizar Anuncio y Extras"):
+class ExtrasModal(OwnerOnlyModal, title="Personalizar Anuncio y Extras"):
     product_input = discord.ui.TextInput(
         label="Producto exacto (corrígelo si no es correcto)",
         style=discord.TextStyle.short,
@@ -678,7 +741,7 @@ class ExtrasModal(discord.ui.Modal, title="Personalizar Anuncio y Extras"):
         await interaction.response.send_message(embed=embed, view=view)
 
 
-class PhotoChoiceView(discord.ui.View):
+class PhotoChoiceView(OwnerOnlyView):
     def __init__(self, user_id):
         super().__init__(timeout=300)
         self.user_id = user_id
@@ -726,7 +789,7 @@ class PhotoChoiceView(discord.ui.View):
         await interaction.response.edit_message(content="❌ Sesión cancelada.", embed=None, view=None)
 
 
-class PhotoUploadReadyView(discord.ui.View):
+class PhotoUploadReadyView(OwnerOnlyView):
     def __init__(self, user_id):
         super().__init__(timeout=600)
         self.user_id = user_id
@@ -755,7 +818,7 @@ class PhotoUploadReadyView(discord.ui.View):
         await finalize_listing(interaction, self.user_id, use_original_photos=True)
 
 
-class KitSelectView(discord.ui.View):
+class KitSelectView(OwnerOnlyView):
     def __init__(self, kits):
         super().__init__(timeout=180)
         self.kits = kits
@@ -808,7 +871,7 @@ class KitSelectView(discord.ui.View):
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
 
-class KitActionsView(discord.ui.View):
+class KitActionsView(OwnerOnlyView):
     def __init__(self, kit_info):
         super().__init__(timeout=180)
         self.kit_info = kit_info
@@ -1018,7 +1081,7 @@ async def finalize_listing(interaction_or_channel, user_id, use_original_photos=
     )
 
 
-class RevisionModal(discord.ui.Modal, title="Corregir o añadir al anuncio"):
+class RevisionModal(OwnerOnlyModal, title="Corregir o añadir al anuncio"):
     change_input = discord.ui.TextInput(
         label="¿Qué cambio o añado?",
         style=discord.TextStyle.paragraph,
@@ -1058,12 +1121,15 @@ class RevisionModal(discord.ui.Modal, title="Corregir o añadir al anuncio"):
         await finalize_listing(interaction, self.user_id, photos_already_sent=True)
 
 
-class ListingRevisionView(discord.ui.View):
+class ListingRevisionView(OwnerOnlyView):
     def __init__(self, user_id):
         super().__init__(timeout=3600)
         self.user_id = user_id
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        # Primero, la regla común (S0.4): solo el propietario; después, que la sesión sea suya y siga abierta
+        if not await reject_unauthorized(interaction):
+            return False
         if interaction.user.id != self.user_id:
             await interaction.response.send_message("Esta sesión pertenece a otro usuario.", ephemeral=True)
             return False
@@ -1091,7 +1157,7 @@ class ListingRevisionView(discord.ui.View):
 
 # ==================== GESTIÓN DE RADARES EN VIVO (/radares) ====================
 
-class RadarEditModal(discord.ui.Modal):
+class RadarEditModal(OwnerOnlyModal):
     def __init__(self, target_idx, target_data):
         super().__init__(title=f"Editar: {target_data['name'][:32]}")
         self.target_idx = target_idx
@@ -1159,7 +1225,7 @@ class RadarEditModal(discord.ui.Modal):
             await interaction.response.send_message(f"❌ Error guardando configuración: {e}", ephemeral=True)
 
 
-class RadarActionView(discord.ui.View):
+class RadarActionView(OwnerOnlyView):
     def __init__(self, target_idx):
         super().__init__(timeout=180)
         self.target_idx = target_idx
@@ -1180,7 +1246,7 @@ class RadarActionView(discord.ui.View):
         await interaction.response.send_modal(RadarEditModal(self.target_idx, t))
 
 
-class RadarSelectView(discord.ui.View):
+class RadarSelectView(OwnerOnlyView):
     def __init__(self, targets):
         super().__init__(timeout=240)
         options = []
@@ -1321,7 +1387,7 @@ def build_deal_embed(deal, title=None, color=None):
     return embed
 
 
-class DealActionsView(discord.ui.View):
+class DealActionsView(OwnerOnlyView):
     """Botones de la ficha según su estado. Sin callbacks: los atiende on_interaction por custom_id."""
     def __init__(self, deal):
         super().__init__(timeout=None)
@@ -1348,19 +1414,19 @@ class DealActionsView(discord.ui.View):
             self.add_item(discord.ui.Button(label=label, emoji=emoji, style=style, custom_id=f"deal:{action}:{did}"))
 
 
-class UndoOnlyView(discord.ui.View):
+class UndoOnlyView(OwnerOnlyView):
     def __init__(self, deal_id, label="Deshacer"):
         super().__init__(timeout=None)
         self.add_item(discord.ui.Button(label=label, emoji="⏪", style=discord.ButtonStyle.secondary, custom_id=f"deal:undo:{deal_id}"))
 
 
-class ConfirmDeleteView(discord.ui.View):
+class ConfirmDeleteView(OwnerOnlyView):
     def __init__(self, deal_id):
         super().__init__(timeout=None)
         self.add_item(discord.ui.Button(label="Sí, eliminar", emoji="🗑️", style=discord.ButtonStyle.danger, custom_id=f"deal:delete_ok:{deal_id}"))
 
 
-class BuyModal(discord.ui.Modal, title="Registrar compra"):
+class BuyModal(OwnerOnlyModal, title="Registrar compra"):
     def __init__(self, deal):
         super().__init__()
         self.deal_id = deal["deal_id"]
@@ -1387,7 +1453,7 @@ class BuyModal(discord.ui.Modal, title="Registrar compra"):
         schedule_kit_preparation(deal)
 
 
-class SoldModal(discord.ui.Modal, title="Registrar venta"):
+class SoldModal(OwnerOnlyModal, title="Registrar venta"):
     def __init__(self, deal):
         super().__init__()
         self.deal_id = deal["deal_id"]
@@ -1416,7 +1482,7 @@ class SoldModal(discord.ui.Modal, title="Registrar venta"):
         await interaction.response.send_message(embed=build_sale_embed(deal, summary), view=DealActionsView(deal))
 
 
-class EditDealModal(discord.ui.Modal, title="Editar datos"):
+class EditDealModal(OwnerOnlyModal, title="Editar datos"):
     def __init__(self, deal):
         super().__init__()
         self.deal_id = deal["deal_id"]
@@ -1467,7 +1533,7 @@ class EditDealModal(discord.ui.Modal, title="Editar datos"):
         )
 
 
-class CancelPurchaseModal(discord.ui.Modal, title="La compra no se hizo"):
+class CancelPurchaseModal(OwnerOnlyModal, title="La compra no se hizo"):
     reason_in = discord.ui.TextInput(
         label="Motivo (opcional)", required=False, max_length=200,
         placeholder="Ej: el vendedor no contestó / ya estaba vendido"
@@ -1539,7 +1605,7 @@ async def _mark_alert_message_rated(message, verdict, reasons):
         print(f"[WARN] No se pudo marcar la alerta como calificada: {e}")
 
 
-class FeedbackNoteModal(discord.ui.Modal):
+class FeedbackNoteModal(OwnerOnlyModal):
     def __init__(self, panel, verdict):
         super().__init__(title=f"Calificar: {FEEDBACK_VERDICTS[verdict]}"[:45])
         self.panel = panel
@@ -1569,7 +1635,7 @@ class FeedbackNoteModal(discord.ui.Modal):
             await interaction.response.send_message(done[:2000], ephemeral=True)
 
 
-class FeedbackView(discord.ui.View):
+class FeedbackView(OwnerOnlyView):
     def __init__(self, deal, alert_message=None, previous=None):
         super().__init__(timeout=900)
         self.deal = deal
@@ -1761,6 +1827,9 @@ async def on_interaction(interaction: discord.Interaction):
         return
     custom_id = interaction.data.get("custom_id", "")
     if not custom_id.startswith("deal:"):
+        return
+    # Botones persistentes de las fichas: no tienen vista registrada, así que se comprueba aquí (S0.4)
+    if not await reject_unauthorized(interaction):
         return
     parts = custom_id.split(":", 2)
     if len(parts) < 3:
@@ -1979,6 +2048,16 @@ async def on_ready():
         daily_silent_digest_loop.start()
     print(f"[BOT ONLINE] Conectado como {bot.user} (ID: {bot.user.id})")
     try:
+        app_info = await bot.application_info()
+        if app_info.team:
+            owner_desc = f"equipo de {len(app_info.team.members)} miembros"
+        else:
+            owner_desc = f"id {app_info.owner.id}"
+        print(f"[AUTH] Solo el propietario usa el bot: aplicación de {owner_desc}; "
+              f"DISCORD_OWNER_IDS={sorted(OWNER_IDS) or 'sin definir'}")
+    except Exception as e:
+        print(f"[AUTH] No se pudo leer el propietario de la aplicación ({e}): solo valdrá DISCORD_OWNER_IDS")
+    try:
         guild = discord.Object(id=GUILD_ID)
         bot.tree.copy_global_to(guild=guild)
         await bot.tree.sync(guild=guild)
@@ -2063,6 +2142,7 @@ async def slash_tasar(interaction: discord.Interaction, producto: str, precio_co
 
 
 @bot.tree.command(name="radares", description="Panel de control en vivo de config.json (Activar/Pausar y Editar precios)")
+@app_commands.default_permissions(administrator=True)  # S0.4: oculto a quien no sea administrador
 async def slash_radares(interaction: discord.Interaction):
     cfg = load_config()
     targets = cfg.get("targets", [])
@@ -2241,6 +2321,7 @@ async def slash_cancelar_compra(interaction: discord.Interaction, anuncio: str, 
 
 
 @bot.tree.command(name="editar", description="Corrige el precio de compra, de venta, el objetivo o las notas de un artículo")
+@app_commands.default_permissions(administrator=True)  # S0.4: oculto a quien no sea administrador
 @app_commands.describe(
     anuncio="Artículo (autocompletado)",
     precio_compra="Nuevo precio de compra (€)",
@@ -2270,6 +2351,7 @@ async def slash_editar(interaction: discord.Interaction, anuncio: str, precio_co
 
 
 @bot.tree.command(name="eliminar", description="Elimina un anuncio o compra de la base de datos (se puede deshacer)")
+@app_commands.default_permissions(administrator=True)  # S0.4: oculto a quien no sea administrador
 @app_commands.describe(anuncio="Anuncio o compra (autocompletado)")
 @app_commands.autocomplete(anuncio=_ac_any)
 async def slash_eliminar(interaction: discord.Interaction, anuncio: str):
@@ -2284,6 +2366,7 @@ async def slash_eliminar(interaction: discord.Interaction, anuncio: str):
 
 
 @bot.tree.command(name="deshacer", description="Deshace el último cambio de cartera (compra, venta, cancelación, edición o borrado)")
+@app_commands.default_permissions(administrator=True)  # S0.4: oculto a quien no sea administrador
 @app_commands.describe(anuncio="Opcional: deshacer el último cambio de este artículo concreto")
 @app_commands.autocomplete(anuncio=_ac_any)
 async def slash_deshacer(interaction: discord.Interaction, anuncio: str = None):
@@ -2351,7 +2434,7 @@ def _history_embed(rows, total, page, estado, texto):
     return embed
 
 
-class HistoryView(discord.ui.View):
+class HistoryView(OwnerOnlyView):
     def __init__(self, estado, texto, total, page=0):
         super().__init__(timeout=600)
         self.estado, self.texto, self.total, self.page = estado, texto, total, page
@@ -2557,6 +2640,7 @@ async def slash_resultados(interaction: discord.Interaction, dias: int = 0):
 
 
 @bot.tree.command(name="limpiar_alertas", description="Borra alertas antiguas que nunca compraste (conserva compras y ventas)")
+@app_commands.default_permissions(administrator=True)  # S0.4: oculto a quien no sea administrador
 @app_commands.describe(dias="Antigüedad mínima en días (por defecto 30)")
 async def slash_limpiar_alertas(interaction: discord.Interaction, dias: int = 30):
     if dias < 7 or dias > 365:
@@ -2576,7 +2660,7 @@ async def slash_limpiar_alertas(interaction: discord.Interaction, dias: int = 30
     )
 
 
-class PortfolioView(discord.ui.View):
+class PortfolioView(OwnerOnlyView):
     """Selector del stock: abre la ficha del artículo con todos sus botones."""
     def __init__(self, stock):
         super().__init__(timeout=600)
@@ -2789,6 +2873,7 @@ def _run_purgar_vistas(horas: int):
 
 
 @bot.tree.command(name="purgar_vistas", description="Elimina el historial de anuncios vistos y caché reciente para forzar re-escaneo")
+@app_commands.default_permissions(administrator=True)  # S0.4: oculto a quien no sea administrador
 @app_commands.describe(horas="Número de horas hacia atrás a purgar (por defecto: 24)")
 async def slash_purgar_vistas(interaction: discord.Interaction, horas: int = 24):
     if horas <= 0 or horas > 720:
