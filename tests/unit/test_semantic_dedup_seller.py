@@ -307,5 +307,57 @@ class TestSemanticDedupSeller(unittest.TestCase):
             self.assertIn("make_image_hash_prefetcher(", src, f"{fname} must call make_image_hash_prefetcher")
 
 
+
+class TestRecentDealDuplicate(unittest.TestCase):
+    """A12-05 (S1.4): igual título y precio ±10 € no prueban que sea el mismo producto."""
+
+    def setUp(self):
+        import core_engine
+        self.ce = core_engine
+        self.conn = sqlite3.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        from unittest import mock
+        with mock.patch.object(core_engine.threading, "Thread"):
+            core_engine.init_db(self.conn)
+        self.conn.execute(
+            "INSERT INTO deals (deal_id, platform, item_id, title, price, created_at, alert_context_json) "
+            "VALUES ('WALLAPOP_a1', 'WALLAPOP', 'a1', 'Nintendo Switch OLED blanca', 95, CURRENT_TIMESTAMP, ?)",
+            (json.dumps({"seller_id": "vendedor1"}),))
+        self.conn.commit()
+
+    def dup(self, **kw):
+        args = {"title": "Nintendo Switch OLED blanca", "price": 90}
+        args.update(kw)
+        return self.ce.is_duplicate_recent_deal(self.conn, "WALLAPOP", args.pop("title"), args.pop("price"), **args)
+
+    def test_other_listing_and_seller_with_same_title_and_price_continues(self):
+        self.assertFalse(self.dup(item_id="b2", seller_id="vendedor2"))
+
+    def test_title_and_price_alone_continue(self):
+        self.assertFalse(self.dup())
+        self.assertFalse(self.dup(item_id="b2", seller_id=""))
+
+    def test_same_seller_reposting_the_same_item_is_a_duplicate(self):
+        self.assertTrue(self.dup(item_id="b2", seller_id="vendedor1"))
+
+    def test_same_seller_with_a_clearly_different_price_is_not(self):
+        self.assertFalse(self.dup(item_id="b2", seller_id="vendedor1", price=60))
+
+    def test_same_listing_id_is_still_a_duplicate(self):
+        self.assertTrue(self.dup(item_id="a1", seller_id="vendedor2", title="Otro título", price=10))
+
+    def test_seller_id_helper_is_defensive(self):
+        f = self.ce.listing_seller_id
+        self.assertEqual(f({"seller": {"id": 123}}), "123")
+        self.assertEqual(f({"user_id": "kp61"}), "kp61")
+        self.assertEqual(f({"seller": "Tienda"}), "")
+        self.assertEqual(f({"seller": None}), "")
+        self.assertEqual(f(None), "")
+
+    def test_other_platform_is_not_compared(self):
+        self.assertFalse(self.ce.is_duplicate_recent_deal(self.conn, "VINTED", "Nintendo Switch OLED blanca", 95,
+                                                          item_id="a1", seller_id="vendedor1"))
+
+
 if __name__ == "__main__":
     unittest.main()

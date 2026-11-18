@@ -209,17 +209,20 @@ def test_is_duplicate_recent_deal_integration():
 
     # Insert a deal into deals
     conn.execute(
-        """INSERT INTO deals (deal_id, platform, item_id, radar_id, title, price, created_at)
-           VALUES ('d1', 'WALLAPOP', '100', 'switch_oled', 'Nintendo Switch OLED Blanca 64GB', 190.0, CURRENT_TIMESTAMP)"""
+        """INSERT INTO deals (deal_id, platform, item_id, radar_id, title, price, created_at, alert_context_json)
+           VALUES ('d1', 'WALLAPOP', '100', 'switch_oled', 'Nintendo Switch OLED Blanca 64GB', 190.0, CURRENT_TIMESTAMP,
+                   '{"seller_id": "vend1"}')"""
     )
     conn.commit()
 
-    # Exact title match within +-10 eur
-    assert is_duplicate_recent_deal(conn, "WALLAPOP", "nintendo switch oled blanca 64gb", 195.0) is True
+    # A12-05: el mismo vendedor repite título (±10 €) -> duplicado; solo título y precio -> se evalúa
+    assert is_duplicate_recent_deal(conn, "WALLAPOP", "nintendo switch oled blanca 64gb", 195.0, seller_id="vend1") is True
+    assert is_duplicate_recent_deal(conn, "WALLAPOP", "nintendo switch oled blanca 64gb", 195.0) is False
+    assert is_duplicate_recent_deal(conn, "WALLAPOP", "nintendo switch oled blanca 64gb", 195.0, seller_id="otro") is False
     # Price difference > 10 eur -> not duplicate
-    assert is_duplicate_recent_deal(conn, "WALLAPOP", "Nintendo Switch OLED Blanca 64GB", 220.0) is False
+    assert is_duplicate_recent_deal(conn, "WALLAPOP", "Nintendo Switch OLED Blanca 64GB", 220.0, seller_id="vend1") is False
     # Different platform -> not duplicate
-    assert is_duplicate_recent_deal(conn, "VINTED", "Nintendo Switch OLED Blanca 64GB", 190.0) is False
+    assert is_duplicate_recent_deal(conn, "VINTED", "Nintendo Switch OLED Blanca 64GB", 190.0, seller_id="vend1") is False
 
     # Semantic check with embedding
     mock_vec = [0.03] * 768
@@ -227,7 +230,8 @@ def test_is_duplicate_recent_deal_integration():
 
     # Rewritten title with same vector and similar price (192 eur)
     assert is_duplicate_recent_deal(
-        conn, "WALLAPOP", "Switch OLED 64 blanca", 192.0, radar_id="switch_oled", semantic_check=True, vector=mock_vec
+        conn, "WALLAPOP", "Switch OLED 64 blanca", 192.0, radar_id="switch_oled", semantic_check=True, vector=mock_vec,
+        seller_id="vend1"
     ) is True
 
     print("  [OK] is_duplicate_recent_deal exacto y semántico verificado.")

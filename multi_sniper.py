@@ -27,7 +27,7 @@ from logger import setup_logger, log_metric, compute_pipeline_ms
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL,
     init_db, load_config, run_db_maintenance,
-    check_item_seen_or_dropped, is_duplicate_recent_deal, mark_item_seen, count_platform_seen,
+    check_item_seen_or_dropped, is_duplicate_recent_deal, listing_seller_id, mark_item_seen, count_platform_seen,
     passes_filters, fetch_cex_live, download_item_images,
     analyze_and_generate_kit, evaluate_deal_math_and_score,
     build_kit_folder_name, send_discord_alert, send_flash_discord_alert, resolve_flash_discord_alert,
@@ -412,7 +412,8 @@ def main():
                             mark_item_seen(conn, plat, item_id, title, price)
                             continue
 
-                        if is_duplicate_recent_deal(conn, plat, title, price):
+                        if is_duplicate_recent_deal(conn, plat, title, price, item_id=item_id,
+                                                    seller_id=listing_seller_id(item)):
                             mark_item_seen(conn, plat, item_id, title, price)
                             continue
 

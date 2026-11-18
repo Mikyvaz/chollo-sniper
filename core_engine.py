@@ -1879,26 +1879,49 @@ def evaluate_semantic_duplicate(
     return "vision", None, "", item_vec, sem_dup
 
 
-def is_duplicate_recent_deal(conn, platform, title, price, hours=48, radar_id="", semantic_check=False, vector=None):
+def listing_seller_id(item):
+    """Id del vendedor que trae el anuncio al capturarlo (Wallapop `seller.id`/`user_id`, Vinted `seller.id`), o ''."""
+    if not isinstance(item, dict):
+        return ""
+    seller = item.get("seller") if isinstance(item.get("seller"), dict) else {}
+    return str(seller.get("id") or item.get("user_id") or "").strip()
+
+
+def is_duplicate_recent_deal(conn, platform, title, price, hours=48, radar_id="", semantic_check=False, vector=None,
+                             item_id=None, seller_id=None):
+    """¿Ya se alertó este anuncio (o el mismo vendedor lo ha republicado) en las últimas `hours` horas?
+
+    A12-05: un título igual y un precio a ±10 € no bastan; en un mercado hay muchos anuncios así de vendedores
+    distintos. Es duplicado si coincide el id del anuncio o si el MISMO vendedor repite título y precio.
+    Sin vendedor conocido, solo vale el id. La deduplicación por id ya la hace market_seen_items."""
     if not conn or not title:
         return False
     norm_t = re.sub(r"[^a-z0-9]", "", html.unescape(title).lower())
     if len(norm_t) < 4:
         return False
+    item_id = str(item_id or "").strip()
+    seller_id = str(seller_id or "").strip()
     try:
         c = conn.cursor()
         c.execute(
-            "SELECT title, price FROM deals WHERE platform = ? AND created_at >= datetime('now', ?)",
+            "SELECT title, price, item_id, json_extract(alert_context_json, '$.seller_id') FROM deals "
+            "WHERE platform = ? AND created_at >= datetime('now', ?)",
             (platform.upper(), f"-{int(hours)} hours")
         )
         recent_deals = c.fetchall()
-        for r_title, r_price in recent_deals:
+        same_seller = []
+        for r_title, r_price, r_item, r_seller in recent_deals:
+            if item_id and str(r_item or "").strip() == item_id:
+                return True
+            if seller_id and str(r_seller or "").strip() == seller_id:
+                same_seller.append((r_title, r_price))
+        for r_title, r_price in same_seller:
             r_norm = re.sub(r"[^a-z0-9]", "", html.unescape(r_title or "").lower())
             if r_norm == norm_t and abs(float(r_price or 0) - float(price or 0)) <= 10.0:
                 return True
 
-        if semantic_check and recent_deals:
-            price_matches = [r for r in recent_deals if abs(float(r[1] or 0) - float(price or 0)) <= 10.0]
+        if semantic_check and same_seller:
+            price_matches = [r for r in same_seller if abs(float(r[1] or 0) - float(price or 0)) <= 10.0]
             if price_matches:
                 dup_match, _ = find_semantic_duplicate(
                     conn, title, radar_id=radar_id, threshold=0.92, hours=hours, vector=vector
