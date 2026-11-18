@@ -63,7 +63,7 @@ class TestIntegracion(unittest.TestCase):
     def test_consola_que_dice_incluye_juegos_en_descripcion_pasa(self):
         # Antes: la descripción con «juegos» descartaba consolas sin «hardware» en el título.
         self.assertTrue(self._p("switch_oled", "Nintendo Switch OLED blanca", "Incluye 2 juegos y funda", 95))
-        self.assertTrue(self._p("ps5_consoles_gta6", "PS5 Slim digital", "Con 2 mandos y 3 juegos ps5. No acepto bizum", 280))
+        self.assertTrue(self._p("ps5_consoles_gta6", "PS5 Slim digital", "Con 2 mandos y 3 juegos ps5. No acepto bizum", 215))
 
 
 if __name__ == "__main__":

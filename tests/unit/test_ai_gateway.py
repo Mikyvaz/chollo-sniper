@@ -120,7 +120,9 @@ class TestAiGateway(unittest.TestCase):
 
     def test_pro_model_switch_off_uses_lite(self):
         kw = dict(price=200.0, title="Lote PS5 con mandos", desc="", target={})
-        on = ce.select_multimodal_model(config={}, **kw)
+        # Sin "ai" en la config se lee config.json; se simula uno sin la clave para probar el valor por defecto
+        with mock.patch.object(ce, "load_raw_config", return_value={}):
+            on = ce.select_multimodal_model(config={}, **kw)
         self.assertEqual(on.gemini_model, "gemini-3.5-flash")
         on2 = ce.select_multimodal_model(config={"ai": {"pro_model_enabled": True}}, **kw)
         self.assertEqual(on2.gemini_model, "gemini-3.5-flash")

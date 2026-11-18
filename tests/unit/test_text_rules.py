@@ -58,9 +58,9 @@ class TestLegitimos(unittest.TestCase):
         ("switch_std_lite", "Switch neón 32gb", "Sin golpes ni rayadas, con caja", 60),
         ("new_3ds_family", "New 3DS XL azul", "Pantalla superior e inferior sin rayadas, funciona perfecta", 95),
         ("new_3ds_family", "Nintendo 3DS XL", "Se vende sin caja, no cargador. Funciona.", 70),
-        # 160 € de la sonda supera el tope de submodelo de iPad 9 (118 € x 1,3 = 153 €): se prueba dentro del tope.
-        ("apple_high_liquidity", "iPad 9 64GB wifi", "Sin bloqueo iCloud, desvinculado. Batería 90%", 120),
-        ("ps5_consoles_gta6", "PS5 Slim digital", "Con 2 mandos y 3 juegos ps5. No acepto bizum, solo envío por la app", 280),
+        # Sin regateo (fase A, 17/11): el tope de submodelo es el límite duro (iPad 9: 118 €; PS5 Digital: 220 €).
+        ("apple_high_liquidity", "iPad 9 64GB wifi", "Sin bloqueo iCloud, desvinculado. Batería 90%", 110),
+        ("ps5_consoles_gta6", "PS5 Slim digital", "Con 2 mandos y 3 juegos ps5. No acepto bizum, solo envío por la app", 215),
         ("ps5_consoles_gta6", "PS5 slim lector", "Regalo mando de ps4. Perfecta", 290),
         ("switch_oled", "Nintendo Switch OLED", "Joy-con sin problemas con drift, como nueva", 95),
         ("steam_deck_handhelds", "Steam Deck 512GB", "Funciona perfecto, luz azul de carga ok", 240),
@@ -75,7 +75,7 @@ class TestLegitimos(unittest.TestCase):
         """Alertas reales que una primera versión del matcher bloqueaba por error."""
         self.assertTrue(passes("ps5_consoles_gta6", "Ps5 + manettes", "Bon état acheté en 2025. Pas de bug", 250))
         self.assertTrue(passes("ps5_consoles_gta6", "Play Station 5 Slim con lector",
-                               "En perfecto estado. Se compró nueva en el Corte Inglés hace un año", 330))
+                               "En perfecto estado. Se compró nueva en el Corte Inglés hace un año", 295))
         self.assertTrue(passes("apple_high_liquidity", "Ipad 9th génération 64go", "Modèle : iPad (9ème génération). État neuf", 110))
 
     def test_pagos_negados_pasan(self):
@@ -91,8 +91,9 @@ class TestSiguenBloqueando(unittest.TestCase):
         ("switch_oled", "Nintendo Switch OLED", "Joycon drift", 95),
         ("switch_oled", "Nintendo Switch OLED", "No enciende", 95),
         ("steam_deck_handhelds", "Steam Deck 512GB", "Luz azul parpadeando", 240),
-        ("apple_high_liquidity", "iPad 9 64GB wifi", "iCloud bloqueado", 120),
-        ("apple_high_liquidity", "iPad 9 64GB wifi", "Cuenta iCloud activa", 120),
+        # Dentro del tope de iPad 9 (118 €) para que lo bloquee el texto y no el precio
+        ("apple_high_liquidity", "iPad 9 64GB wifi", "iCloud bloqueado", 110),
+        ("apple_high_liquidity", "iPad 9 64GB wifi", "Cuenta iCloud activa", 110),
         ("switch_oled", "Nintendo Switch OLED", "Se vende para piezas", 95),
         ("ps5_consoles_gta6", "Busco PS5", "", 280),
     ]

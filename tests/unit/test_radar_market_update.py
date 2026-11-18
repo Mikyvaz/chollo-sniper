@@ -25,6 +25,14 @@ class TestReloadKeepsOfferZone(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "config.json")
             shutil.copyfile(os.path.join(ROOT, "config.json"), path)
+            # El repo tiene el regateo apagado (fase A); se reactiva en la copia para probar la ampliación ×1,30
+            with open(path, encoding="utf-8") as f:
+                cfg0 = json.load(f)
+            for t in cfg0["targets"]:
+                if t["id"] == "ps5_consoles_gta6":
+                    t["offer_sniping"] = True
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(cfg0, f, ensure_ascii=False, indent=2)
             os.utime(path, (1000, 1000))
             with mock.patch.object(ce, "CONFIG_PATH", path):
                 clock = [0.0]
@@ -74,6 +82,22 @@ class TestRepoConfig(unittest.TestCase):
         self.assertIn("psp_consoles", ce.CONSOLE_RADAR_IDS)
         self.assertNotIn("meta_quest_vr", ce.CONSOLE_RADAR_IDS)
 
+    def test_fase_a_config(self):
+        """Plan del 17/11, fase A: sin regateo, sin modelo pro, Switch 2 a 240 € y su guía afirma que existe."""
+        cfg, T = targets()
+        raw = ce.load_raw_config(ce.CONFIG_PATH)
+        self.assertNotIn("_iter", raw)
+        self.assertFalse(raw["ai"]["pro_model_enabled"])
+        for tid, t in T.items():
+            with self.subTest(radar=tid):
+                self.assertIs(t.get("offer_sniping"), False)
+                self.assertEqual(t["max_price"], t["direct_buy_max_price"], "sin zona de regateo ×1,30")
+        s2 = T["switch2_consoles"]
+        self.assertEqual(s2["direct_buy_max_price"], 240)
+        # La Puerta 1 solo ve los primeros 250 caracteres y la visión 450
+        self.assertIn("EXISTE", s2["ai_valuation_guide"][:250])
+        self.assertLessEqual(len(s2["ai_valuation_guide"]), 450)
+
     def test_every_enabled_radar_is_well_formed(self):
         _cfg, T = targets()
         for tid, t in T.items():
@@ -99,8 +123,10 @@ class TestNewRadarFilters(unittest.TestCase):
         return ce.passes_filters(title, desc, price, self.T[tid], self.cfg["global_blacklist"])
 
     def test_switch2(self):
-        self.assertTrue(self.ok("switch2_consoles", "Nintendo Switch 2 + Mario Kart World", "Como nueva, con caja y dock", 300))
-        self.assertTrue(self.ok("switch2_consoles", "Consola Switch 2 negra", "Incluye joy-con 2 y dock", 280))
+        # Fase A (17/11): tope 240 € (CeX paga 288 €; a 300 € no queda margen)
+        self.assertTrue(self.ok("switch2_consoles", "Nintendo Switch 2 + Mario Kart World", "Como nueva, con caja y dock", 240))
+        self.assertTrue(self.ok("switch2_consoles", "Consola Switch 2 negra", "Incluye joy-con 2 y dock", 225))
+        self.assertFalse(self.ok("switch2_consoles", "Consola Switch 2 negra", "Incluye joy-con 2 y dock", 260))
         self.assertFalse(self.ok("switch2_consoles", "Mario Kart World para Nintendo Switch 2", "Juego precintado", 210))
         self.assertFalse(self.ok("switch2_consoles", "Nintendo Switch OLED blanca", "Perfecta", 250))
         self.assertFalse(self.ok("switch2_consoles", "Funda Nintendo Switch 2", "", 210))
@@ -115,22 +141,34 @@ class TestNewRadarFilters(unittest.TestCase):
 
     def test_meta_quest(self):
         self.assertTrue(self.ok("meta_quest_vr", "Meta Quest 3 512GB con mandos", "Como nuevas", 220))
-        # Tope 3S: 130 € directos; el filtro deja pasar hasta ×1,30 (169 €) como candidato a regateo
-        self.assertTrue(self.ok("meta_quest_vr", "Meta Quest 3S 128GB", "", 150))
-        self.assertFalse(self.ok("meta_quest_vr", "Meta Quest 3S 128GB", "", 175))
+        # Tope 3S: 130 €. Sin regateo (fase A) el tope es el límite duro del filtro
+        self.assertTrue(self.ok("meta_quest_vr", "Meta Quest 3S 128GB", "", 130))
+        self.assertFalse(self.ok("meta_quest_vr", "Meta Quest 3S 128GB", "", 150))
         self.assertTrue(self.ok("meta_quest_vr", "Meta Quest 3S 128GB", "", 120))
         self.assertFalse(self.ok("meta_quest_vr", "Meta Quest 2 128GB", "", 150))
         self.assertFalse(self.ok("meta_quest_vr", "Correa con batería para Meta Quest 3", "", 120))
 
     def test_raised_caps(self):
-        # Topes directos nuevos; el filtro admite hasta ×1,30 como candidato a regateo
+        # Topes directos nuevos; sin regateo (fase A) son el límite duro del filtro
         self.assertTrue(self.ok("new_3ds_family", "Nintendo 3DS XL azul", "con cargador", 90))
-        self.assertTrue(self.ok("new_3ds_family", "Nintendo 3DS XL azul", "con cargador", 120))   # antes: >99 fuera
-        self.assertFalse(self.ok("new_3ds_family", "Nintendo 3DS XL azul", "con cargador", 125))
+        self.assertTrue(self.ok("new_3ds_family", "Nintendo 3DS XL azul", "con cargador", 95))    # antes: >76 fuera
+        self.assertFalse(self.ok("new_3ds_family", "Nintendo 3DS XL azul", "con cargador", 100))
         self.assertTrue(self.ok("switch_oled", "Nintendo Switch OLED blanca", "con dock y joy-con", 125))
         self.assertTrue(self.ok("switch_std_lite", "Nintendo Switch V2 completa", "con dock y joy-con", 68))
         self.assertTrue(self.ok("apple_high_liquidity", "iPad Air 5 M1 64GB wifi", "perfecto estado", 210))
         self.assertFalse(self.ok("apple_high_liquidity", "iPad Air 5 M1 64GB wifi", "perfecto estado", 290))
+
+    def test_fase_a_caps(self):
+        """Fase A del plan del 17/11: topes de G29, A6000 (cuerpo/kit), ZV-E10 y G7X (I)."""
+        self.assertFalse(self.ok("simracing_wheels", "Volante Logitech G29 con pedales", "PS5 PS4 PC", 75))
+        self.assertTrue(self.ok("simracing_wheels", "Volante Logitech G29 con pedales", "PS5 PS4 PC", 60))
+        self.assertFalse(self.ok("mirrorless_cameras", "Sony A6000 cuerpo", "Solo cuerpo", 150))
+        self.assertTrue(self.ok("mirrorless_cameras", "Sony A6000 + objetivo 16-50", "Kit completo", 170))
+        self.assertFalse(self.ok("mirrorless_cameras", "Sony A6000 + objetivo 16-50", "Kit completo", 190))
+        self.assertFalse(self.ok("mirrorless_cameras", "Sony ZV-E10 cuerpo", "Perfecto estado", 230))
+        self.assertTrue(self.ok("mirrorless_cameras", "Sony ZV-E10", "Perfecto estado", 200))
+        self.assertFalse(self.ok("digicams_premium", "Canon PowerShot G7X", "Funciona perfecta", 150))
+        self.assertTrue(self.ok("digicams_premium", "Canon G7X Mark II", "Funciona perfecta", 170))
 
     def test_direct_buy_uses_the_new_caps(self):
         """En el cálculo, una 3DS XL a 95 € es compra directa (antes el tope directo era 76 €)."""

@@ -5,7 +5,7 @@
   "price_drop_threshold_pct": 15,
   "price_drop_min_eur": 10,
   "ai": {
-    "pro_model_enabled": true,
+    "pro_model_enabled": false,
     "image_max_dim": 384
   },
   "scheduling": {
@@ -151,6 +151,7 @@
       "enabled": true,
       "mode": "personal",
       "tier": "hot",
+      "offer_sniping": false,
       "min_savings_eur": 25,
       "platforms": [
         "wallapop",
@@ -351,6 +352,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "hot",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -447,6 +449,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "hot",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -501,6 +504,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "hot",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -583,6 +587,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -648,6 +653,21 @@
             " iv"
           ],
           "max_price": 82
+        },
+        {
+          "match_any": [
+            "g7x",
+            "g7 x"
+          ],
+          "unless_any": [
+            "ii",
+            "iii",
+            "mark",
+            "mk",
+            "m2",
+            "m3"
+          ],
+          "max_price": 110
         }
       ],
       "cex_cash_ref": "88€ (RX100 M1) | 108€ (SX720/730) | 172€ (SX740) | 187€-279€ (G7X M1/M2) en CeX",
@@ -703,6 +723,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -753,7 +774,46 @@
             "x-t20",
             "x-t30"
           ],
-          "max_price": 195
+          "max_price": 180
+        },
+        {
+          "match_any": [
+            "a6000",
+            "alpha 6000",
+            "ilce-6000"
+          ],
+          "unless_any": [
+            "zv-e10",
+            "x-t20",
+            "x-t30",
+            "16-50",
+            "16 50",
+            "1650",
+            "selp1650",
+            "18-55",
+            "55-210",
+            "kit",
+            "objetivo",
+            "lente",
+            "objectif",
+            "obiettivo",
+            "lens"
+          ],
+          "max_price": 110
+        },
+        {
+          "match_any": [
+            "zv-e10",
+            "zve10",
+            "zv e10"
+          ],
+          "unless_any": [
+            "ii",
+            "mark ii",
+            "mk ii",
+            "m2"
+          ],
+          "max_price": 205
         }
       ],
       "cex_cash_ref": "140€ (A6000 Cuerpo) | 206€ (A6000 + 16-50mm) | 241€-270€ (ZV-E10) | 243€ (Fuji X-T20) | 312€ (Fuji X-T30) en CeX",
@@ -792,6 +852,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "todocoleccion",
@@ -858,6 +919,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "hot",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1051,6 +1113,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "hot",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1121,6 +1184,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "milanuncios",
@@ -1218,6 +1282,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1270,6 +1335,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1337,6 +1403,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "milanuncios",
@@ -1380,7 +1447,7 @@
             "shifter",
             "palanca"
           ],
-          "max_price": 85
+          "max_price": 65
         }
       ],
       "cex_cash_ref": "55€ (G920) | 68€ (G29 + Pedales) | 91€ (T300 RS) | 98€ (G923) en efectivo CeX",
@@ -1410,6 +1477,7 @@
       "enabled": false,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1483,6 +1551,7 @@
       "enabled": false,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "ebay",
         "wallapop",
@@ -1524,6 +1593,7 @@
       "enabled": false,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1563,6 +1633,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "hot",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1648,6 +1719,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "hot",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1664,10 +1736,10 @@
         "nintendo switch 2"
       ],
       "min_price": 200,
-      "max_price": 300,
+      "max_price": 240,
       "cex_cash_ref": "288€-308€ efectivo CeX (Switch 2 256GB + Joy-Con 2) | PVP CeX 430€-460€",
       "est_resale": "370€ - 400€",
-      "ai_valuation_guide": "CRÍTICO ANTI-ESTAFA (consola nueva y cara, objetivo habitual de anzuelos): 1) SOLO la consola Nintendo Switch 2 completa y funcional con sus Joy-Con 2 y dock. RECHAZA Switch 1 / OLED / Lite anunciadas como 'Switch 2', cajas vacías, juegos o tarjetas Game-Key sueltos y mandos o docks sueltos. 2) RECHAZA si pide pago fuera de la app (bizum, transferencia, PayPal amigos) o si las fotos son de catálogo. 3) En identified_model pon 'Nintendo Switch 2' o 'Nintendo Switch 2 + Mario Kart World' si trae el pack; en cex_search_query pon 'Nintendo Switch 2 Consola'; en bundled_games_queries los juegos extra (máx 4).",
+      "ai_valuation_guide": "La Nintendo Switch 2 EXISTE: salió el 5/6/2025 (PVP 469,99 €); nunca la rechaces por 'no existir' o 'no estar lanzada'. SOLO consola Switch 2 completa con Joy-Con 2 y dock. RECHAZA Switch 1/OLED/Lite vendidas como 'Switch 2', cajas vacías, juegos o Game-Key sueltos, mandos o docks sueltos, pago fuera de la app (bizum, transferencia, PayPal amigos) y fotos de catálogo. cex_search_query: 'Nintendo Switch 2 Consola'.",
       "must_contain_any": [
         "switch 2",
         "switch2"
@@ -1698,6 +1770,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1755,6 +1828,7 @@
       "enabled": true,
       "mode": "resale",
       "tier": "standard",
+      "offer_sniping": false,
       "platforms": [
         "wallapop",
         "vinted",
@@ -1805,6 +1879,5 @@
       ],
       "shipping_tier": "standard"
     }
-  ],
-  "_iter": 49
+  ]
 }
