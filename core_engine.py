@@ -23,7 +23,7 @@ import sqlite3
 import urllib.parse
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from email.utils import parsedate_to_datetime
 import requests as std_requests
@@ -694,10 +694,13 @@ def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_ou
         conn.commit()
         try:  # mantiene al día el gasto memorizado de este proceso
             key = _cost_cache_key(conn)
+            day, _bounds = _ai_budget_day()
             with _today_cost_lock:
-                if key in _today_cost_cache:
-                    ts, total = _today_cost_cache[key]
-                    _today_cost_cache[key] = (ts, total + float(usd or 0.0))
+                hit = _today_cost_cache.get(key)
+                if hit and hit[1] == day:
+                    _today_cost_cache[key] = (hit[0], day, hit[2] + float(usd or 0.0))
+                elif hit:  # memorizado de otro día: se descarta y la próxima lectura hace el SUM
+                    del _today_cost_cache[key]
                 for month_key in [k for k in _month_cost_cache if k[0] == key]:
                     del _month_cost_cache[month_key]
         except Exception:
@@ -715,7 +718,7 @@ def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_ou
 
 
 _TODAY_COST_TTL_S = 60.0
-_today_cost_cache = {}  # clave de BD -> (monotonic, gasto del día local)
+_today_cost_cache = {}  # clave de BD -> (monotonic, día de Madrid, gasto de ese día)
 _today_cost_lock = threading.Lock()
 _month_cost_cache = {}
 _ai_accounting_failed = set()  # detener gasto si una llamada facturada no pudo contabilizarse
@@ -732,26 +735,36 @@ def _cost_cache_key(conn):
     return id(conn)
 
 
+def _ai_budget_day():
+    """Día civil de Madrid y sus límites en UTC (formato de created_at), con el mismo reloj que el tope mensual."""
+    local_now = _ai_budget_now().astimezone(ZoneInfo("Europe/Madrid"))
+    start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    end = (start + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    bounds = tuple(d.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") for d in (start, end))
+    return start.strftime("%Y-%m-%d"), bounds
+
+
 def get_today_ai_cost(conn):
-    """Gasto de IA del día LOCAL (T1.8), memorizado 60 s para no ejecutar un SUM en cada llamada."""
+    """Gasto de IA del día LOCAL (T1.8), memorizado 60 s para no ejecutar un SUM en cada llamada.
+    S1.1: la caché es del día en que se leyó; pasada la medianoche se descarta. Si no se puede leer, pausa (inf)."""
     if not conn:
         return 0.0
     key = _cost_cache_key(conn)
+    day, bounds = _ai_budget_day()
     now = time.monotonic()
     with _today_cost_lock:
         hit = _today_cost_cache.get(key)
-        if hit and now - hit[0] < _TODAY_COST_TTL_S:
-            return hit[1]
+        if hit and hit[1] == day and now - hit[0] < _TODAY_COST_TTL_S:
+            return hit[2]
     try:
-        c = conn.cursor()
-        c.execute("SELECT COALESCE(SUM(usd), 0.0) FROM ai_cost_log "
-                  "WHERE created_at >= datetime('now', 'localtime', 'start of day', 'utc')")
-        row = c.fetchone()
+        row = conn.execute("SELECT COALESCE(SUM(usd), 0.0) FROM ai_cost_log "
+                           "WHERE created_at >= ? AND created_at < ?", bounds).fetchone()
         total = float(row[0]) if row and row[0] is not None else 0.0
-    except Exception:
-        return 0.0
+    except Exception as exc:
+        print(f"[BUDGET] No se puede consultar el gasto diario: {_redact(exc)}. IA pausada.")
+        return math.inf
     with _today_cost_lock:
-        _today_cost_cache[key] = (now, total)
+        _today_cost_cache[key] = (now, day, total)
     return total
 
 
