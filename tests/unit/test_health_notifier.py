@@ -144,7 +144,10 @@ class HealthNotifierTests(unittest.TestCase):
             monitor.handle_http_response(429)
             self.assertTrue(monitor.is_in_cooldown())
             monitor.handle_http_response(200)
-            self.assertFalse(monitor.is_in_cooldown())
+            self.assertTrue(monitor.is_in_cooldown())
+            with mock.patch("antiban.time.time", return_value=monitor.cooldown_until + 1):
+                monitor.handle_http_response(200)
+                self.assertFalse(monitor.is_in_cooldown())
 
 
 if __name__ == "__main__":
