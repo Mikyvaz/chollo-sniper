@@ -7,3 +7,5 @@ Los radares de HDD y gráficas tienen prioridad `hot`. Los topes de anuncio son 
 Wallapop y Vinted usan sesiones HTTP estables. Cuando reciben un 401, 403 o 429, el escáner y el seguimiento de la misma plataforma comparten la pausa y respetan `Retry-After`, incluso después de reiniciar.
 
 eBay, Cash Converters, TodoColección, Milanuncios y las consultas de precios a CeX respetan también las pausas de la tienda. Milanuncios continúa desactivado en la configuración.
+
+Desplegado como `v2026.11.19-gpu-personal.2`. Los cinco servicios pasaron el control de salud. La configuración en vivo coincide con la etiqueta y Wallapop ya ha procesado anuncios con el radar de gráficas.
