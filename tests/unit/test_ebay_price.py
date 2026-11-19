@@ -1,5 +1,6 @@
 """T1.11: eBay, precios >= 1.000 EUR y precio tachado."""
 import unittest
+from unittest import mock
 
 import _harness  # noqa: F401
 import core_engine
@@ -28,12 +29,8 @@ class FakeSession:
 
 class TestEbayPrice(unittest.TestCase):
     def run_fetch(self, html, lo, hi):
-        orig = core_engine._ebay_mgr.get_session
-        core_engine._ebay_mgr.get_session = lambda: FakeSession(html)
-        try:
+        with mock.patch.dict(core_engine.secondary_clients, {"EBAY": FakeSession(html)}):
             return core_engine.fetch_ebay_es(None, "switch", lo, hi)
-        finally:
-            core_engine._ebay_mgr.get_session = orig
 
     def test_miles_rango_barato(self):
         h = card('<span class="s-item__price">1.234,56 EUR</span>')

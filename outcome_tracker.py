@@ -22,8 +22,8 @@ from datetime import datetime, timedelta
 
 
 import core_engine
-from core_engine import get_db, touch_heartbeat, _ebay_mgr
-from http_client import wallapop_client, vinted_doc_client
+from core_engine import get_db, touch_heartbeat
+from http_client import wallapop_client, vinted_doc_client, secondary_clients
 
 SUPPORTED_PLATFORMS = ("WALLAPOP", "VINTED", "EBAY")
 CHECKPOINTS_MIN = [15, 60, 180, 360, 1440, 4320]
@@ -273,7 +273,7 @@ def check_vinted(item_id):
 
 
 def check_ebay(item_id):
-    r = _ebay_mgr.get_session().get(f"https://www.ebay.es/itm/{item_id}", timeout=15)
+    r = secondary_clients["EBAY"].get(f"https://www.ebay.es/itm/{item_id}", timeout=15)
     if r.status_code in (404, 410):
         return _result("gone", r.status_code)
     if r.status_code in (401, 403, 429):
@@ -289,6 +289,7 @@ def check_ebay(item_id):
     if "ha finalizado" in t:
         return _result("sold", 200, detail="ha finalizado")
     if len(t) < 60000:
+        secondary_clients["EBAY"].pause(BACKOFF_SECONDS["EBAY"])
         raise Throttled("EBAY página de verificación")
     return _result("unknown", 200, detail="sin schema.org availability")
 

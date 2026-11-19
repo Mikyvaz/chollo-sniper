@@ -246,6 +246,19 @@ class MarketplaceClient:
         self._local = threading.local()
 
     def get(self, url, **kwargs):
+        return self._request("get", url, kwargs)
+
+    def post(self, url, **kwargs):
+        return self._request("post", url, kwargs)
+
+    def pause(self, retry_after=None):
+        until = time.time() + max(420, retry_after_seconds(retry_after))
+        with self.pause_file.open("a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            until = max(until, os.fstat(f.fileno()).st_mtime)
+            os.utime(f.fileno(), (until, until))
+
+    def _request(self, method, url, kwargs):
         try:
             until = self.pause_file.stat().st_mtime
         except FileNotFoundError:
@@ -264,27 +277,18 @@ class MarketplaceClient:
             if proxy:
                 self._local.session.proxies.update({"http": proxy, "https": proxy})
             self._local.session.headers.update({"User-Agent": "wallapop-sniper/1.0", "Accept-Language": "es-ES"})
-        response = self._local.session.get(url, **kwargs)
-        if response.status_code in (401, 403, 429):
-            until = time.time() + max(420, retry_after_seconds(response.headers.get("Retry-After")))
-            # Una segunda denegación concurrente nunca acorta la pausa de la primera.
-            with self.pause_file.open("a") as f:
-                fcntl.flock(f, fcntl.LOCK_EX)
-                until = max(until, os.fstat(f.fileno()).st_mtime)
-                os.utime(f.fileno(), (until, until))
+        response = getattr(self._local.session, method)(url, **kwargs)
+        if response.status_code in (401, 403, 405, 429) or (
+            response.status_code == 503 and response.headers.get("Retry-After")
+        ):
+            self.pause(response.headers.get("Retry-After"))
         return response
 
 
 wallapop_client = MarketplaceClient("wallapop")
 vinted_doc_client = MarketplaceClient("vinted")
-
-cex_client = PlatformClient(
-    "CEX",
-    impersonate="safari260",
-    origin="https://es.webuy.com",
-    referer="https://es.webuy.com/",
-    extra_headers={"Content-Type": "application/json", "Accept": "application/json"},
-)
+secondary_clients = {name: MarketplaceClient(name) for name in ("MILANUNCIOS", "EBAY", "CASHCONVERTERS", "TODOCOLECCION")}
+cex_client = MarketplaceClient("cex")
 
 image_client = PlatformClient(
     "IMAGES",
