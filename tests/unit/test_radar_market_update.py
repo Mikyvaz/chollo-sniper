@@ -122,6 +122,18 @@ class TestNewRadarFilters(unittest.TestCase):
     def ok(self, tid, title, desc, price):
         return ce.passes_filters(title, desc, price, self.T[tid], self.cfg["global_blacklist"])
 
+    def test_personal_gpu_prices_and_priority(self):
+        for tid in ("hdd_server_storage", "personal_gpus"):
+            self.assertEqual(self.T[tid]["mode"], "personal")
+            self.assertEqual(self.T[tid]["tier"], "hot")
+        for title, cap in (("GTX 1060 6 GB", 50), ("GTX1660 OC", 65),
+                           ("GTX 1660 SUPER", 75), ("GTX1660S", 75), ("RTX 2060", 95)):
+            with self.subTest(title=title):
+                self.assertTrue(self.ok("personal_gpus", title, "Funciona bien", cap))
+                self.assertFalse(self.ok("personal_gpus", title, "Funciona bien", cap + 1))
+        for title in ("GTX 1060 3GB", "GTX 1660 Ti", "RTX 2060 SUPER", "Ventilador para GTX 1660"):
+            self.assertFalse(self.ok("personal_gpus", title, "", 40), title)
+
     def test_switch2(self):
         # Fase A (17/11): tope 240 € (CeX paga 288 €; a 300 € no queda margen)
         self.assertTrue(self.ok("switch2_consoles", "Nintendo Switch 2 + Mario Kart World", "Como nueva, con caja y dock", 240))
