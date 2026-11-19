@@ -20,11 +20,10 @@ import random
 import statistics
 from datetime import datetime, timedelta
 
-from curl_cffi import requests
 
 import core_engine
-from core_engine import get_db, touch_heartbeat, PROXY_URL, _ebay_mgr
-from http_client import PlatformClient, NATIVE_PROFILE_HEADERS
+from core_engine import get_db, touch_heartbeat, _ebay_mgr
+from http_client import wallapop_client, vinted_doc_client
 
 SUPPORTED_PLATFORMS = ("WALLAPOP", "VINTED", "EBAY")
 CHECKPOINTS_MIN = [15, 60, 180, 360, 1440, 4320]
@@ -36,7 +35,6 @@ BACKFILL_DAYS = int(os.environ.get("OUTCOME_BACKFILL_DAYS", "14"))
 LOOP_SLEEP = 30
 BATCH = 25
 
-UA = NATIVE_PROFILE_HEADERS["chrome152"]["User-Agent"]
 _BS = chr(92)
 
 
@@ -201,57 +199,16 @@ def register_new_alerts(conn):
 
 # ==================== COMPROBACIÓN POR PLATAFORMA ====================
 
-_wallapop_session = None
-_vinted_session = None
-_vinted_session_at = 0.0
-
-
-def _wallapop():
-    global _wallapop_session
-    if _wallapop_session is None:
-        proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
-        _wallapop_session = PlatformClient(
-            "WALLAPOP",
-            impersonate="chrome152",
-            origin="https://es.wallapop.com",
-            referer="https://es.wallapop.com/",
-            extra_headers={"X-DeviceOS": "0"},
-            proxies=proxies,
-        )
-    return _wallapop_session
-
-
-def _vinted(force=False):
-    global _vinted_session, _vinted_session_at
-    if force or _vinted_session is None or time.time() - _vinted_session_at > 1800:
-        proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
-        if _vinted_session is None:
-            _vinted_session = PlatformClient(
-                "VINTED",
-                impersonate="chrome152",
-                referer="https://www.vinted.es/",
-                proxies=proxies,
-            )
-        else:
-            _vinted_session.rotate()
-        _vinted_session_at = time.time()
-        try:
-            _vinted_session.get("https://www.vinted.es/", kind="document", timeout=15)
-        except Exception:
-            pass
-    return _vinted_session
-
-
 def _result(status, http=None, price=None, views=None, favorites=None, conversations=None, detail=""):
     return {"status": status, "http": http, "price": price, "views": views, "favorites": favorites,
             "conversations": conversations, "detail": str(detail or "")[:200]}
 
 
 def check_wallapop(item_id):
-    r = _wallapop().get(f"https://api.wallapop.com/api/v3/items/{item_id}", timeout=12)
+    r = wallapop_client.get(f"https://api.wallapop.com/api/v3/items/{item_id}", timeout=12)
     if r.status_code in (404, 410):
         return _result("gone", r.status_code)
-    if r.status_code in (403, 429):
+    if r.status_code in (401, 403, 429):
         raise Throttled(f"WALLAPOP HTTP {r.status_code}")
     if r.status_code != 200:
         return _result("unknown", r.status_code, detail=r.text[:120])
@@ -304,11 +261,10 @@ def parse_vinted_item_status(page_text, item_id):
 
 
 def check_vinted(item_id):
-    r = _vinted().get(f"https://www.vinted.es/items/{item_id}", kind="document", timeout=15)
+    r = vinted_doc_client.get(f"https://www.vinted.es/items/{item_id}", timeout=15)
     if r.status_code in (404, 410):
         return _result("gone", r.status_code)
-    if r.status_code in (403, 429):
-        _vinted(force=True)
+    if r.status_code in (401, 403, 429):
         raise Throttled(f"VINTED HTTP {r.status_code}")
     if r.status_code != 200:
         return _result("unknown", r.status_code)
@@ -320,7 +276,7 @@ def check_ebay(item_id):
     r = _ebay_mgr.get_session().get(f"https://www.ebay.es/itm/{item_id}", timeout=15)
     if r.status_code in (404, 410):
         return _result("gone", r.status_code)
-    if r.status_code in (403, 429):
+    if r.status_code in (401, 403, 429):
         raise Throttled(f"EBAY HTTP {r.status_code}")
     if r.status_code != 200:
         return _result("unknown", r.status_code)
@@ -344,17 +300,17 @@ def check_seller(plat, seller_id):
     """Estado de la cuenta del vendedor un tiempo después: 'active' | 'banned' | 'deleted' | 'unknown'.
     Es la etiqueta de verdad para el antifraude: una cuenta suspendida tras alertar = probable estafa."""
     if plat == "WALLAPOP":
-        r = _wallapop().get(f"https://api.wallapop.com/api/v3/users/{seller_id}", timeout=12)
+        r = wallapop_client.get(f"https://api.wallapop.com/api/v3/users/{seller_id}", timeout=12)
         if r.status_code in (404, 410):
             return "deleted"
-        if r.status_code in (403, 429):
+        if r.status_code in (401, 403, 429):
             raise Throttled(f"WALLAPOP usuarios HTTP {r.status_code}")
         return "active" if r.status_code == 200 else "unknown"
     if plat == "VINTED":
-        r = _vinted().get(f"https://www.vinted.es/api/v2/users/{seller_id}", headers={"Accept": "application/json"}, timeout=12)
+        r = vinted_doc_client.get(f"https://www.vinted.es/api/v2/users/{seller_id}", headers={"Accept": "application/json"}, timeout=12)
         if r.status_code in (404, 410):
             return "deleted"
-        if r.status_code in (403, 429):
+        if r.status_code in (401, 403, 429):
             raise Throttled(f"VINTED usuarios HTTP {r.status_code}")
         if r.status_code != 200:
             return "unknown"

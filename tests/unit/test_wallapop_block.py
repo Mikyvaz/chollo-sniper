@@ -23,13 +23,10 @@ class TestWallapopBlock(unittest.TestCase):
         p = mock.patch.object(sniper.health_monitor, "send_health_embed")
         p.start()
         self.addCleanup(p.stop)
-        p = mock.patch.object(sniper.rotator, "rotate")
-        p.start()
-        self.addCleanup(p.stop)
         self.addCleanup(sniper.health_monitor.reset_cooldown)
 
     def _run(self, responses):
-        with mock.patch.object(sniper.requests, "get", side_effect=responses) as g:
+        with mock.patch.object(sniper.wallapop_client, "get", side_effect=responses) as g:
             out = sniper.fetch_wallapop("switch", 10, 100, fetch_second_page_if_sparse=False)
         return out, g
 
@@ -37,6 +34,14 @@ class TestWallapopBlock(unittest.TestCase):
         out, g = self._run([FakeResp(429), FakeResp(200)])
         self.assertEqual(out, [])
         self.assertEqual(g.call_count, 1)
+        self.assertTrue(sniper.health_monitor.is_in_cooldown())
+
+    def test_denied_second_page_pauses_following_queries(self):
+        page = FakeResp(200, payload={"search_objects": [{"id": "1"}], "meta": {"next_page": "2"}})
+        with mock.patch.object(sniper.wallapop_client, "get", side_effect=[page, FakeResp(403)]) as get:
+            sniper.fetch_wallapop("gtx 1660", 10, 95)
+            self.assertEqual(sniper.fetch_wallapop("rtx 2060", 10, 95), [])
+            self.assertEqual(get.call_count, 2)
         self.assertTrue(sniper.health_monitor.is_in_cooldown())
 
     def test_403_and_401_single_call(self):

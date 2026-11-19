@@ -21,6 +21,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from curl_cffi import requests
+from http_client import retry_after_seconds
 from text_rules import redact_secrets as _redact
 
 HEALTH_WEBHOOK_URL = os.environ.get(
@@ -391,15 +392,6 @@ class AntiBanHealthMonitor:
             embed["fields"] = fields
         self._notifier.enqueue(embed)
 
-    @staticmethod
-    def _parse_retry_after(value, cap=6 * 3600):
-        """Segundos de una cabecera Retry-After numérica; None si falta, es una fecha o no es válida."""
-        try:
-            secs = int(str(value).strip())
-        except (TypeError, ValueError):
-            return None
-        return min(secs, cap) if secs > 0 else None
-
     def handle_http_response(self, status_code, url="", query="", retry_after=None):
         notification = None
         result = (False, 0)
@@ -418,7 +410,7 @@ class AntiBanHealthMonitor:
                     cooldown_secs = 1800  # 30 minutos
 
                 # Retry-After en segundos: solo puede alargar el cooldown, nunca acortarlo.
-                ra = self._parse_retry_after(retry_after)
+                ra = retry_after_seconds(retry_after)
                 if ra:
                     cooldown_secs = max(cooldown_secs, ra)
 
@@ -432,7 +424,6 @@ class AntiBanHealthMonitor:
                     f"🛡️ **Medida preventiva de protección activada (P3-3 no bloqueante):**\n"
                     f"• **Cooldown registrado:** Se pausan peticiones a este origen durante **{mins} minutos**.\n"
                     f"• **El proceso permanece activo:** Continúa respondiendo al healthcheck y sirviendo otras tiendas/radares.\n"
-                    f"• **Rotación automática:** Nueva huella TLS/JA3 y renovación de cookies al reanudar.\n"
                     f"• **Reincidencia acumulada:** `{self.consecutive_blocks}`"
                 )
                 notification = (title, desc, 0xE74C3C)
@@ -440,7 +431,7 @@ class AntiBanHealthMonitor:
 
             elif status_code == 200:
                 recovered_from_cooldown = False
-                if self.in_cooldown or (self.cooldown_until > 0 and time.time() >= self.cooldown_until):
+                if self.cooldown_until > 0 and time.time() >= self.cooldown_until:
                     self.in_cooldown = False
                     self.cooldown_until = 0
                     recovered_from_cooldown = True

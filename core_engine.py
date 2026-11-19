@@ -1761,7 +1761,7 @@ def should_inherit_semantic_rejection(
 _IMG_PREFETCH_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="img-prefetch")
 
 
-def make_image_hash_prefetcher(img_urls, rotator=None, force_safari=False, timings=None, eager=False):
+def make_image_hash_prefetcher(img_urls, rotator=None, force_safari=False, timings=None, eager=False, http_client=None):
     """Descarga 1 foto para comprobar dHash en dedup y reutilizarla en Puerta 2.
 
     Por defecto la descarga es bajo demanda (primera llamada al proveedor). Con `eager=True` arranca
@@ -1772,6 +1772,8 @@ def make_image_hash_prefetcher(img_urls, rotator=None, force_safari=False, timin
     pending = {"future": None}
 
     def _download():
+        if http_client is not None:
+            return download_item_images(img_urls, max_images=1, http_client=http_client)
         return download_item_images(img_urls, rotator=rotator, max_images=1, force_safari=force_safari)
 
     if eager and img_urls:
@@ -4029,11 +4031,13 @@ def fetch_ebay_es(rotator, query_text, min_price, max_price):
 
 # ==================== DESCARGA Y PROCESADO DE IMÁGENES ====================
 
-def _fetch_single_image(url, imp="safari260", proxies=None):
+def _fetch_single_image(url, imp="safari260", proxies=None, http_client=None):
     if not url:
         return None
     try:
-        if requests.get is not _ORIG_REQUESTS_GET:
+        if http_client is not None:
+            resp = http_client.get(url, timeout=5)
+        elif requests.get is not _ORIG_REQUESTS_GET:
             resp = requests.get(url, proxies=proxies, impersonate=imp, timeout=5)
         else:
             resp = image_client.get(url, kind="xhr", proxies=proxies, timeout=5)
@@ -4121,7 +4125,7 @@ def resolve_image_max_dim(config=None, is_lite=True, budget_status="OK") -> int:
     return default_dim
 
 
-def download_item_images(image_urls, rotator=None, max_images=3, force_safari=False, max_dim=None):
+def download_item_images(image_urls, rotator=None, max_images=3, force_safari=False, max_dim=None, http_client=None):
     if not image_urls:
         return []
     urls = [u for u in image_urls[:max_images] if u]
@@ -4138,7 +4142,7 @@ def download_item_images(image_urls, rotator=None, max_images=3, force_safari=Fa
 
     raw_results = []
     with ThreadPoolExecutor(max_workers=min(len(urls), 3)) as executor:
-        futures = [executor.submit(_fetch_single_image, u, imp, proxies) for u in urls]
+        futures = [executor.submit(_fetch_single_image, u, imp, proxies, http_client) for u in urls]
         done, not_done = concurrent.futures.wait(futures, timeout=8.0)
         for fut in not_done:
             fut.cancel()

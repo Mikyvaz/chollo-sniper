@@ -11,6 +11,11 @@ import os
 import time
 import random
 import threading
+import fcntl
+import math
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+import requests as standard_http
 from curl_cffi import requests
 
 PROFILE_ORDER = ("chrome152", "chrome152_macos", "safari260")
@@ -207,11 +212,9 @@ class PlatformClient:
         if notify_health and self.health_monitor is not None:
             if resp.status_code in (401, 403, 429):
                 retry_after = (getattr(resp, "headers", None) or {}).get("Retry-After")
-                should_cd, _ = self.health_monitor.handle_http_response(
+                self.health_monitor.handle_http_response(
                     resp.status_code, url=url, query=query, retry_after=retry_after
                 )
-                if should_cd:
-                    self.rotate()
             elif resp.status_code == 200:
                 self.health_monitor.handle_http_response(200, query=query)
         return resp
@@ -223,22 +226,57 @@ class PlatformClient:
         return self.request("POST", url, kind=kind, **kw)
 
 
-# Clientes compartidos por plataforma
-wallapop_client = PlatformClient(
-    "WALLAPOP",
-    impersonate="chrome152",
-    origin="https://es.wallapop.com",
-    referer="https://es.wallapop.com/",
-    extra_headers={"X-DeviceOS": "0"},
-    chrome_only=True,
-)
+def retry_after_seconds(value):
+    """Acepta tanto segundos como la fecha HTTP de Retry-After."""
+    try:
+        return max(0, int(value))
+    except (ValueError, TypeError):
+        try:
+            return max(0, math.ceil(parsedate_to_datetime(value).timestamp() - time.time()))
+        except (ValueError, TypeError, OverflowError, OSError):
+            return 0
 
-vinted_doc_client = PlatformClient(
-    "VINTED",
-    impersonate="chrome152",
-    referer="https://www.vinted.es/",
-    chrome_only=True,
-)
+
+class MarketplaceClient:
+    """Cliente HTTP ordinario. La pausa por plataforma es común a los contenedores y sobrevive al reinicio."""
+
+    def __init__(self, platform, state_dir=None):
+        db = Path(os.environ.get("DB_PATH", "/app/data/sniper.db"))
+        self.pause_file = Path(state_dir or db.parent) / f"http-pause-{platform.lower()}"
+        self._local = threading.local()
+
+    def get(self, url, **kwargs):
+        try:
+            until = self.pause_file.stat().st_mtime
+        except FileNotFoundError:
+            until = 0
+        remaining = math.ceil(until - time.time())
+        if remaining > 0:
+            response = standard_http.Response()
+            response.status_code = 429
+            response.headers["Retry-After"] = str(remaining)
+            response.url = url
+            return response
+
+        if not hasattr(self._local, "session"):
+            self._local.session = standard_http.Session()
+            proxy = os.environ.get("PROXY_URL", "").strip()
+            if proxy:
+                self._local.session.proxies.update({"http": proxy, "https": proxy})
+            self._local.session.headers.update({"User-Agent": "wallapop-sniper/1.0", "Accept-Language": "es-ES"})
+        response = self._local.session.get(url, **kwargs)
+        if response.status_code in (401, 403, 429):
+            until = time.time() + max(420, retry_after_seconds(response.headers.get("Retry-After")))
+            # Una segunda denegación concurrente nunca acorta la pausa de la primera.
+            with self.pause_file.open("a") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                until = max(until, os.fstat(f.fileno()).st_mtime)
+                os.utime(f.fileno(), (until, until))
+        return response
+
+
+wallapop_client = MarketplaceClient("wallapop")
+vinted_doc_client = MarketplaceClient("vinted")
 
 cex_client = PlatformClient(
     "CEX",

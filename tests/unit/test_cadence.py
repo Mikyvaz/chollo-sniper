@@ -560,7 +560,7 @@ class TestSecondPagePolicy(unittest.TestCase):
             def json(self):
                 return self._payload
 
-        def fake_get(url, headers, proxies, impersonate, timeout):
+        def fake_get(url, timeout):
             calls.append("p2" if "next_page=" in url else "p1")
             if "next_page=" in url:
                 return Resp({"data": {"section": {"payload": {"items": []}}}})
@@ -607,7 +607,7 @@ class TestSecondPageOnlyOlderItems(unittest.TestCase):
             def json(self):
                 return self._payload
 
-        def fake_get(url, headers, proxies, impersonate, timeout):
+        def fake_get(url, timeout):
             calls.append("p2" if "next_page=" in url else "p1")
             if "next_page=" in url:   # el mismo anuncio antiguo de siempre (no está en la 1.ª página)
                 return Resp({"data": {"section": {"payload": {"items": [{"id": "viejo", "created_at": 1000}]}}}})

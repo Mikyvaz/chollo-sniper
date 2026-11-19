@@ -164,7 +164,7 @@ class TestSellerCacheWallapop(unittest.TestCase):
             self.assertEqual(prof["seller_profile_status"], "unavailable")
             self.assertIsNone(prof["seller_reviews_count"])
             self.assertEqual(len(sess.calls), 1, "Should abort /stats when /users returns 429")
-            self.assertEqual(sess.rotations, 1, "Should rotate session on 429")
+            self.assertEqual(sess.rotations, 0, "Debe conservar la sesión tras un 429")
             self.assertEqual(len(hm.events), 1)
             self.assertEqual(hm.events[0][0], 429)
             self.assertEqual(hm.events[0][3], "120")

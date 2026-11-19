@@ -2,7 +2,7 @@
 """
 Vinted Sniper Engine v4.2 (Boti Arbitrage & Homelab Suite).
 - Embudo en 3 fases: Pre-Filtro Determinista -> Visión Multimodal Gemini 2.5 Flash (3 fotos) -> Suelo de Amortización CeX España.
-- Sticky Sessions realistas (rotación cada 120 rondas o tras cooldown/0 resultados) para evasión DataDome.
+- Sesión HTTP estable y pausa compartida ante denegaciones de acceso.
 - Pausa orgánica previa a descarga de ficha individual + desescapado HTML/RSC completo de descripciones.
 - Detector de Rebajas de Precio (>=15% y >=10€) + Bloqueo Anti-Repost.
 """
@@ -16,9 +16,10 @@ import time
 import random
 import urllib.parse
 from curl_cffi import requests
+from http_client import vinted_doc_client
 
 from antiban import (
-    BrowserProfileRotator, AntiBanTiming, AntiBanHealthMonitor, ParserHealthTracker,
+    AntiBanTiming, AntiBanHealthMonitor, ParserHealthTracker,
     default_rate_limiter, TokenBucket, QueryScheduler, set_platform_bucket, get_platform_bucket,
     acquire_item_token
 )
@@ -44,7 +45,6 @@ from core_engine import (
 SCAN_INTERVAL = int(os.getenv("VINTED_SCAN_INTERVAL_SECONDS", os.getenv("SCAN_INTERVAL_SECONDS", "45")))
 SCHEDULER_STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "scheduler_state.vinted.json")
 
-rotator = BrowserProfileRotator(rotate_every_rounds=120)
 timing = AntiBanTiming(night_start_hour=2, night_end_hour=7)
 health_monitor = AntiBanHealthMonitor("VINTED SNIPER")
 parser_tracker = ParserHealthTracker("VINTED SNIPER", default_threshold=3)
@@ -53,46 +53,28 @@ default_rate_limiter.register_platform("VINTED", SCAN_INTERVAL)
 
 
 class VintedClient:
-    def __init__(self, proxy_url="", rotator=rotator, health_monitor=health_monitor):
+    def __init__(self, proxy_url="", health_monitor=health_monitor):
         self.proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
-        self.rotator = rotator
         self.health_monitor = health_monitor
-        self.session = None
-        self.session_epoch = -1
-        self.consecutive_empty = 0
-        self._init_session()
-
-    def _init_session(self):
-        profile = self.rotator.get_chrome_profile()
-        self.session = requests.Session(impersonate=profile["impersonate"], proxies=self.proxies)
-        headers = {
-            "User-Agent": profile["user_agent"],
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            "Accept-Language": "es-ES,es;q=0.9,en;q=0.8"
-        }
-        if profile.get("sec_ch_ua"):
-            headers["sec-ch-ua"] = profile["sec_ch_ua"]
-            headers["sec-ch-ua-platform"] = profile["sec_ch_ua_platform"]
-            headers["sec-ch-ua-mobile"] = profile["sec_ch_ua_mobile"]
-        self.session.headers.update(headers)
-        self.session_epoch = self.rotator.rotation_epoch
-        self.consecutive_empty = 0
-        try:
-            self.session.get("https://www.vinted.es/", timeout=10)
-        except Exception:
-            pass
+        self.session = vinted_doc_client
 
     def refresh_cookies(self):
-        """Fuerza la rotación de perfil y regeneración de cookies de sesión."""
-        self.rotator.rotate()
-        self._init_session()
+        if not self.is_in_cooldown():
+            resp = self.session.get("https://www.vinted.es/", timeout=10, proxies=self.proxies)
+            self._blocked(resp, "https://www.vinted.es/")
 
     def is_in_cooldown(self):
         return bool(self.health_monitor and self.health_monitor.is_in_cooldown())
 
-    def ensure_fresh_session(self):
-        if self.session is None or self.session_epoch != self.rotator.rotation_epoch or self.consecutive_empty >= 4:
-            self._init_session()
+    def _blocked(self, resp, url, query=""):
+        if resp.status_code not in (401, 403, 429):
+            return False
+        bucket = get_platform_bucket("VINTED")
+        if bucket is not None:
+            bucket.penalize()
+        self.health_monitor.handle_http_response(resp.status_code, url=url, query=query,
+                                                 retry_after=resp.headers.get("Retry-After"))
+        return True
 
     def fetch_items(self, search_cfg, min_price=None, max_price=None):
         """
@@ -103,7 +85,6 @@ class VintedClient:
         if self.health_monitor.is_in_cooldown():
             return []
 
-        self.ensure_fresh_session()
 
         if isinstance(search_cfg, dict):
             kw = search_cfg.get("keywords") or search_cfg.get("search_text") or search_cfg.get("name", "")
@@ -135,22 +116,11 @@ class VintedClient:
         url = f"https://www.vinted.es/catalog?{urllib.parse.urlencode(params)}"
         t0 = time.time()
         try:
-            r = self.session.get(url, timeout=15)
+            r = self.session.get(url, timeout=15, proxies=self.proxies)
             default_rate_limiter.record_request("VINTED", time.time() - t0, r.status_code)
 
-            if r.status_code in (401, 403, 429):
-                bkt = get_platform_bucket("VINTED")
-                if bkt is not None:
-                    bkt.penalize()
-                should_cd, cd_secs = self.health_monitor.handle_http_response(r.status_code, url=url, query=query_text)
-                if should_cd:
-                    print(f"[VINTED COOLDOWN] HTTP {r.status_code}. Registrado cooldown de {cd_secs // 60} min (estado no bloqueante)...")
-                    self.rotator.rotate()
-                    self._init_session()
-                    return []
-                else:
-                    self._init_session()
-                    r = self.session.get(url, timeout=15)
+            if self._blocked(r, url, query_text):
+                return []
 
             if r.status_code == 200:
                 self.health_monitor.handle_http_response(200, query=query_text)
@@ -345,15 +315,11 @@ class VintedClient:
                     }
 
             items = list(items_by_id.values())
-            if not items:
-                self.consecutive_empty += 1
-            else:
-                self.consecutive_empty = 0
+            if items:
                 parser_tracker.record_success("VINTED", query_text, len(items), self.health_monitor)
             return items
         except Exception as e:
             print(f"[ERROR] Error consultando Vinted '{query_text}': {e}")
-            self.consecutive_empty += 1
             parser_tracker.record_parser_error("VINTED", query_text, str(e), self.health_monitor)
             return []
 
@@ -367,10 +333,7 @@ class VintedClient:
         try:
             r = self.session.get(item_url, timeout=12)
             default_rate_limiter.record_request("VINTED", time.time() - t0, r.status_code)
-            if r.status_code in (401, 403, 429):
-                if bkt is not None:
-                    bkt.penalize()
-                self.health_monitor.handle_http_response(r.status_code, url=item_url)
+            if self._blocked(r, item_url):
                 return None
             if r.status_code != 200:
                 return None
@@ -671,7 +634,7 @@ def send_startup_ping(total_targets, min_profit, min_score):
 
 def main():
     conn = init_db()
-    vinted = VintedClient(proxy_url=PROXY_URL, rotator=rotator, health_monitor=health_monitor)
+    vinted = VintedClient(proxy_url=PROXY_URL, health_monitor=health_monitor)
     config = load_config()
 
     targets = [t for t in config.get("targets", []) if t.get("enabled", True) and "vinted" in t.get("platforms", ["vinted"])]
@@ -880,7 +843,7 @@ def main():
                     if price_drop_info is None and _age_min is not None and _age_min <= 60.0:
                         fresh_ages.append(_age_min * 60.0)
                     t["enrich"] = time.perf_counter()
-                    enrich_seller_profile(item, http_session=vinted.session if 'vinted' in locals() else None)
+                    enrich_seller_profile(item, http_session=vinted.session, health_monitor=health_monitor)
                     item["landed_cost"] = landed_cost
                     item["_pre_cex"] = estimate_cex_from_title(conn, title, desc, target)
 
@@ -937,7 +900,7 @@ def main():
                     photo_urls = extra_photos if extra_photos else (item.get("photos") or ([item["photo"]] if item.get("photo") else []))
                     cover_url = photo_urls[0] if photo_urls else ""
                     _img_hash_provider, _img_prefetch = make_image_hash_prefetcher(
-                        photo_urls, rotator=rotator, timings=t, eager=True
+                        photo_urls, http_client=vinted_doc_client, timings=t, eager=True
                     )
 
                     # PUERTA 1: Criba ultra-ligera por texto (0 fotos, 0 thinking tokens)
@@ -1003,7 +966,7 @@ def main():
                             raw_photos = _img_prefetch["photos"]
                         else:
                             t["image"] = time.perf_counter()
-                            raw_photos = download_item_images(photo_urls, rotator=rotator, max_images=1)
+                            raw_photos = download_item_images(photo_urls, http_client=vinted_doc_client, max_images=1)
 
                         # Comprobación de dHash para fotos reutilizadas (P2-5)
                         if raw_photos and len(raw_photos) > 0 and raw_photos[0]:
@@ -1045,7 +1008,7 @@ def main():
                         # Reintento con 3 fotos si la IA aprueba pero duda visualmente y hay más fotos disponibles
                         if ai_data and ai_data.get("is_valid_deal", False) and ai_data.get("visual_confidence") == "baja" and len(photo_urls) > 1:
                             print(f"[VINTED REINTENTO VISUAL] Confianza baja con 1 foto para '{title}'. Descargando hasta 3 fotos...")
-                            more_photos = download_item_images(photo_urls, rotator=rotator, max_images=3)
+                            more_photos = download_item_images(photo_urls, http_client=vinted_doc_client, max_images=3)
                             if len(more_photos) > 1:
                                 ai_data_retry = analyze_and_generate_kit(
                                     "VINTED", title, desc, base_price, landed_cost, False, target=target,
@@ -1237,13 +1200,6 @@ def main():
                 parser_tracker.record_platform_success("VINTED", round_total_fetched, health_monitor)
             elif not warmup and targets:
                 parser_tracker.record_platform_empty("VINTED", health_monitor, threshold=6, reason="0 anuncios en toda la ronda de Vinted")
-
-            if round_total_fetched == 0:
-                print("[VINTED SESSION] Renovando cookies de sesión preventivamente...")
-                rotator.rotate()
-                vinted._init_session()
-            elif rotator.step_round():
-                vinted._init_session()
 
             if warmup:
                 print(f"[INFO] Warm-up Vinted completado ({count_platform_seen(conn, 'VINTED')} items). Escaneo activo.")

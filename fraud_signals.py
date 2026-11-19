@@ -29,7 +29,7 @@ except ImportError:
 
 from text_rules import norm as _norm_text, has_token as _has_token, first_token as _first_token, _negated as _is_negated
 from text_rules import redact_secrets as _redact
-from http_client import wallapop_client, vinted_doc_client, PlatformClient
+from http_client import wallapop_client, vinted_doc_client
 from antiban import get_platform_bucket, acquire_item_token as _acquire_item_token
 
 # ==================== TOKENS CATEGORIZADOS ====================
@@ -592,14 +592,6 @@ def _is_health_in_cooldown(health_monitor) -> bool:
         return False
 
 
-def _rotate_session_safely(sess):
-    if hasattr(sess, "rotate"):
-        try:
-            sess.rotate()
-        except Exception:
-            pass
-
-
 def enrich_seller_profile(item_data: dict, http_session=None, platform: str = None, conn=None, health_monitor=None) -> dict:
     """
     Enriquece el perfil del vendedor consultando la API pública de la plataforma o extrayendo
@@ -755,7 +747,6 @@ def enrich_seller_profile(item_data: dict, http_session=None, platform: str = No
                     elif r.status_code in (401, 403, 429):
                         wallapop_blocked = True
                         wallapop_http_ok = False
-                        _rotate_session_safely(sess)
                         if raw_bkt is not None and getattr(sess, "bucket", None) is not raw_bkt:
                             try:
                                 raw_bkt.penalize(factor=0.5)
@@ -813,7 +804,6 @@ def enrich_seller_profile(item_data: dict, http_session=None, platform: str = No
                             wallapop_http_ok = False
                             reviews_count = None
                             rating = None
-                            _rotate_session_safely(sess)
                             if raw_bkt is not None and getattr(sess, "bucket", None) is not raw_bkt:
                                 try:
                                     raw_bkt.penalize(factor=0.5)
@@ -840,7 +830,10 @@ def enrich_seller_profile(item_data: dict, http_session=None, platform: str = No
         except Exception:
             low_rep = True
         # También se consulta si falta la antigüedad en vendedores con poca reputación (los que importan para el fraude)
-        if seller_id and (reviews_count is None or rating is None or (joined_days is None and low_rep)):
+        needs_lookup = seller_id and (reviews_count is None or rating is None or (joined_days is None and low_rep))
+        if needs_lookup and _is_health_in_cooldown(health_monitor):
+            should_cache = False
+        elif needs_lookup:
             if http_session is not None:
                 sess = http_session
             elif _get_thread_local_session is not _ORIG_GET_THREAD_LOCAL_SESSION:
@@ -855,21 +848,9 @@ def enrich_seller_profile(item_data: dict, http_session=None, platform: str = No
                     _acquire_item_token(bkt)
                 url = f"https://www.vinted.es/api/v2/users/{seller_id}"
                 r = sess.get(url, timeout=4)
-                if r.status_code in (401, 403) and not getattr(sess, "_vinted_warmed", False):
-                    # Sin cookies de vinted.es la API rechaza la petición: visitar la portada una vez y reintentar
-                    try:
-                        if bkt is not None:
-                            _acquire_item_token(bkt)
-                        if isinstance(sess, PlatformClient):
-                            sess.get("https://www.vinted.es/", kind="document", timeout=8)
-                        else:
-                            sess.get("https://www.vinted.es/", timeout=8)
-                        sess._vinted_warmed = True
-                    except Exception:
-                        pass
-                    if bkt is not None:
-                        _acquire_item_token(bkt)
-                    r = sess.get(url, timeout=4)
+                if r.status_code in (401, 403, 429) and health_monitor is not None:
+                    health_monitor.handle_http_response(r.status_code, url=url, query=f"user:{seller_id}",
+                                                        retry_after=r.headers.get("Retry-After"))
                 if r.status_code == 200:
                     vinted_ok = True
                     u_data = r.json().get("user", {})

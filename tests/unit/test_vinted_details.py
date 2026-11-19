@@ -47,7 +47,6 @@ class TestVintedDetails(unittest.TestCase):
 
         client = vinted_sniper.VintedClient.__new__(vinted_sniper.VintedClient)
         client.proxies = None
-        client.rotator = vinted_sniper.rotator
         client.health_monitor = vinted_sniper.AntiBanHealthMonitor("TEST_VINTED")
         client.consecutive_empty = 0
         client.session_epoch = 0
@@ -77,7 +76,6 @@ class TestVintedDetails(unittest.TestCase):
 
         client = vinted_sniper.VintedClient.__new__(vinted_sniper.VintedClient)
         client.proxies = None
-        client.rotator = vinted_sniper.rotator
         client.health_monitor = vinted_sniper.AntiBanHealthMonitor("TEST_VINTED_LOOP")
         client.consecutive_empty = 0
         client.session_epoch = 0
@@ -148,7 +146,6 @@ class TestVintedDetails(unittest.TestCase):
 
         client = vinted_sniper.VintedClient.__new__(vinted_sniper.VintedClient)
         client.proxies = None
-        client.rotator = vinted_sniper.rotator
         client.health_monitor = vinted_sniper.AntiBanHealthMonitor("TEST_VINTED_CD")
         client.consecutive_empty = 0
         client.session_epoch = 0

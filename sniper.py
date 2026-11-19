@@ -16,7 +16,7 @@ import urllib.parse
 from curl_cffi import requests
 
 from antiban import (
-    BrowserProfileRotator, AntiBanTiming, AntiBanHealthMonitor, ParserHealthTracker,
+    AntiBanTiming, AntiBanHealthMonitor, ParserHealthTracker,
     default_rate_limiter, TokenBucket, QueryScheduler, set_platform_bucket, get_platform_bucket
 )
 from http_client import wallapop_client
@@ -47,7 +47,6 @@ ITALIAN_OR_FOREIGN_HINTS = [
     "giochi", "schermo", "graffi", "vendo per inutilizzo"
 ]
 
-rotator = BrowserProfileRotator(rotate_every_rounds=10)
 timing = AntiBanTiming(night_start_hour=2, night_end_hour=7)
 health_monitor = AntiBanHealthMonitor("WALLAPOP SNIPER")
 parser_tracker = ParserHealthTracker("WALLAPOP SNIPER", default_threshold=3)
@@ -256,20 +255,20 @@ def extract_image_urls(item):
     return urls
 
 
-_ORIG_REQUESTS_GET = requests.get
+def _wallapop_http_get(url, timeout):
+    proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
+    return wallapop_client.get(url, headers={"X-DeviceOS": "0"}, proxies=proxies, timeout=timeout)
 
 
-def _wallapop_http_get(url, headers, proxies, impersonate, timeout):
-    if requests.get is not _ORIG_REQUESTS_GET:
-        return requests.get(url, headers=headers, proxies=proxies, impersonate=impersonate, timeout=timeout)
-    return wallapop_client.get(
-        url,
-        kind="xhr",
-        headers={"Host": "api.wallapop.com"},
-        proxies=proxies,
-        timeout=timeout,
-        record_metrics=False,
-    )
+def _wallapop_blocked(response, url, keywords):
+    if response.status_code not in (401, 403, 429):
+        return False
+    bucket = get_platform_bucket("WALLAPOP")
+    if bucket is not None:
+        bucket.penalize()
+    health_monitor.handle_http_response(response.status_code, url=url, query=keywords,
+                                        retry_after=response.headers.get("Retry-After"))
+    return True
 
 
 def fetch_wallapop(keywords, min_price, max_price, fetch_second_page_if_sparse=True):
@@ -286,43 +285,17 @@ def fetch_wallapop(keywords, min_price, max_price, fetch_second_page_if_sparse=T
         "longitude": "-5.9845"
     }
     url = f"https://api.wallapop.com/api/v3/search?{urllib.parse.urlencode(params)}"
-    proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
-
-    profile = rotator.get_chrome_profile()
-    headers = {
-        "Host": "api.wallapop.com",
-        "X-DeviceOS": "0",
-        "User-Agent": profile["user_agent"],
-        "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-        "Origin": "https://es.wallapop.com",
-        "Referer": "https://es.wallapop.com/",
-        "sec-ch-ua": profile["sec_ch_ua"],
-        "sec-ch-ua-platform": profile["sec_ch_ua_platform"],
-        "sec-ch-ua-mobile": profile["sec_ch_ua_mobile"]
-    }
-
     t0 = time.time()
     try:
-        r = _wallapop_http_get(url, headers=headers, proxies=proxies, impersonate=profile["impersonate"], timeout=15)
+        r = _wallapop_http_get(url, timeout=15)
         default_rate_limiter.record_request("WALLAPOP", time.time() - t0, r.status_code)
         if r.status_code in (400, 404, 410):
             url_fallback = f"https://api.wallapop.com/api/v3/general/search?{urllib.parse.urlencode(params)}"
             t0_fb = time.time()
-            r = _wallapop_http_get(url_fallback, headers=headers, proxies=proxies, impersonate=profile["impersonate"], timeout=15)
+            r = _wallapop_http_get(url_fallback, timeout=15)
             default_rate_limiter.record_request("WALLAPOP", time.time() - t0_fb, r.status_code)
 
-        if r.status_code in (401, 403, 429):
-            bkt = get_platform_bucket("WALLAPOP")
-            if bkt is not None:
-                bkt.penalize()
-            retry_after = (getattr(r, "headers", None) or {}).get("Retry-After")
-            should_cd, cd_secs = health_monitor.handle_http_response(
-                r.status_code, url=url, query=keywords, retry_after=retry_after)
-            if should_cd:
-                print(f"[COOLDOWN ANTIBAN] Wallapop HTTP {r.status_code}. Registrado cooldown de {cd_secs // 60} min (estado no bloqueante)...")
-                rotator.rotate()
-                wallapop_client.rotate()
+        if _wallapop_blocked(r, url, keywords):
             return []
         elif r.status_code == 200:
             health_monitor.handle_http_response(200, query=keywords)
@@ -349,7 +322,9 @@ def fetch_wallapop(keywords, min_price, max_price, fetch_second_page_if_sparse=T
                 if bkt is not None:
                     bkt.acquire()
                 url_p2 = f"https://api.wallapop.com/api/v3/search?next_page={urllib.parse.quote(next_token)}"
-                r2 = _wallapop_http_get(url_p2, headers=headers, proxies=proxies, impersonate=profile["impersonate"], timeout=12)
+                r2 = _wallapop_http_get(url_p2, timeout=12)
+                if _wallapop_blocked(r2, url_p2, keywords):
+                    return []
                 if r2.status_code == 200:
                     d2 = r2.json()
                     items_p2 = d2.get("data", {}).get("section", {}).get("payload", {}).get("items") or []
@@ -730,7 +705,7 @@ def main():
                     # La foto de portada se descarga ya, en paralelo con la Puerta 1 (ahorra su latencia
                     # antes de la visión); si la Puerta 1 rechaza, solo se pierde una descarga de CDN.
                     _img_hash_provider, _img_prefetch = make_image_hash_prefetcher(
-                        img_urls, rotator=rotator, timings=t, eager=True
+                        img_urls, http_client=wallapop_client, timings=t, eager=True
                     )
 
                     # PUERTA 1: Criba ultra-ligera por texto (0 imágenes, 0 thinking tokens)
@@ -792,7 +767,7 @@ def main():
                             raw_photos = _img_prefetch["photos"]
                         else:
                             t["image"] = time.perf_counter()
-                            raw_photos = download_item_images(img_urls, rotator=rotator, max_images=1)
+                            raw_photos = download_item_images(img_urls, http_client=wallapop_client, max_images=1)
 
                         # Comprobación de dHash para fotos reutilizadas (P2-5)
                         if raw_photos and len(raw_photos) > 0 and raw_photos[0]:
@@ -835,7 +810,7 @@ def main():
                         # Reintento con 3 fotos si la IA aprueba pero duda visualmente y hay más fotos disponibles
                         if ai_data and ai_data.get("is_valid_deal", False) and ai_data.get("visual_confidence") == "baja" and len(img_urls) > 1:
                             print(f"[WALLAPOP REINTENTO VISUAL] Confianza baja con 1 foto para '{title}'. Descargando hasta 3 fotos...")
-                            more_photos = download_item_images(img_urls, rotator=rotator, max_images=3)
+                            more_photos = download_item_images(img_urls, http_client=wallapop_client, max_images=3)
                             if len(more_photos) > 1:
                                 ai_data_retry = analyze_and_generate_kit(
                                     "WALLAPOP", title, desc, price, landed_cost, is_foreign, target=target,
@@ -1032,7 +1007,6 @@ def main():
 
             round_num += 1
             duration = round(time.time() - round_start, 1)
-            rotator.step_round()
             reason = f"TokenBucket {bucket.rate:.2f} req/s ({'nocturno x' + str(int(scheduler.night_multiplier)) if scheduler.is_night_time() else 'diurno'})"
 
             log_metric(
