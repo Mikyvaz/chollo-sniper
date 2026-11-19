@@ -40,6 +40,15 @@ class TestVisionPrompt(unittest.TestCase):
             p = _capture_prompt(mode=mode)["prompt"]
             self.assertNotIn("fast_buy_message", p, mode)
 
+    def test_personal_inspection_uses_each_radars_guide(self):
+        targets = {t["id"]: t for t in ce.load_config()["targets"]}
+        for tid, criterion in (("hdd_server_storage", "salud SMART"), ("personal_gpus", "6 GB confirmados")):
+            with self.subTest(radar=tid), mock.patch.dict(TARGET, targets[tid], clear=True):
+                prompt = _capture_prompt(mode="personal")["prompt"]
+                self.assertIn(criterion, prompt)
+                if tid == "personal_gpus":
+                    self.assertNotIn("SMART", prompt)
+
     def test_cache_prefix_v48(self):
         # A12-02/A12-03: espacio de nombres nuevo; las entradas v46/v47 firmaban solo la primera foto
         keys = []

@@ -348,6 +348,31 @@
       "shipping_tier": "standard"
     },
     {
+      "id": "personal_gpus",
+      "name": "🖥️ [PERSONAL] GTX 1060 6 GB / GTX 1660 / Super / RTX 2060",
+      "enabled": true,
+      "mode": "personal",
+      "tier": "hot",
+      "offer_sniping": false,
+      "min_savings_eur": 20,
+      "platforms": ["wallapop", "vinted", "ebay", "milanuncios", "cashconverters"],
+      "keywords": "gtx 1660",
+      "wallapop_keywords": ["gtx 1060 6gb", "gtx 1660", "rtx 2060"],
+      "vinted_keywords": ["gtx 1060 6gb", "gtx 1660", "rtx 2060"],
+      "multi_keywords": ["gtx 1060 6gb", "gtx 1660", "rtx 2060"],
+      "min_price": 10,
+      "max_price": 95,
+      "submodel_price_caps": [
+        {"match_any": ["1060", "gtx1060"], "max_price": 50},
+        {"match_any": ["1660", "gtx1660"], "unless_any": ["1660 super", "gtx1660 super", "1660super", "gtx1660super", "1660s", "gtx1660s"], "max_price": 65},
+        {"match_any": ["1660", "gtx1660", "1660super", "1660s"], "max_price": 75}
+      ],
+      "must_contain_any": ["1060", "gtx1060", "1660", "gtx1660", "1660super", "1660s", "2060", "rtx2060"],
+      "blacklist": ["3gb", "3 gb", "3g", "3go", "3 go", "1660 ti", "1660ti", "gtx1660 ti", "gtx1660ti", "2060 super", "2060super", "rtx2060 super", "rtx2060super", "2060s", "rtx2060s", "solo disipador", "ventilador para", "waterblock", "artefactos"],
+      "ai_valuation_guide": "Compra personal de gráfica de escritorio completa y funcional. Acepta GTX 1060 solo con 6 GB confirmados, GTX 1660 normal, GTX 1660 Super y RTX 2060 normal. Rechaza Ti, RTX 2060 Super, portátiles, PCs completos, repuestos y tarjetas con fallos. Indica el modelo exacto y la memoria en identified_model. Estima el precio habitual de compra usada en España para calcular el ahorro.",
+      "shipping_tier": "standard"
+    },
+    {
       "id": "new_3ds_family",
       "name": "🕹️ New 3DS / New 3DS XL / New 2DS XL / 3DS XL",
       "enabled": true,
@@ -1195,7 +1220,11 @@
       ],
       "keywords": "rtx 3060 3070 3080 4060",
       "wallapop_keywords": [
-        "rtx"
+        "rtx 3060",
+        "rtx 3070",
+        "rtx 3080",
+        "rtx 4060",
+        "rtx 4070"
       ],
       "vinted_keywords": [
         "rtx 3060",
