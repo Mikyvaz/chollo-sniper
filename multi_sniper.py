@@ -10,7 +10,7 @@ Orquestador secuencial unificado para los 4 mercados secundarios:
 Ventajas de arquitectura v4.2:
 - Embudo en 3 fases: Pre-Filtro Determinista -> Visión Multimodal Gemini 2.5 Flash (hasta 3 fotos) -> Amortización CeX España.
 - Un único contenedor y conexión SQLite WAL (0 bloqueos 'database is locked').
-- Pausas limpias entre tiendas y perfiles TLS adaptados por origen (Chrome / Safari 17.0).
+- Sesiones HTTP estables y pausas independientes por tienda.
 """
 
 import os
@@ -22,7 +22,8 @@ import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from curl_cffi import requests
 
-from antiban import BrowserProfileRotator, AntiBanTiming, AntiBanHealthMonitor, ParserHealthTracker, default_rate_limiter
+from http_client import secondary_clients
+from antiban import AntiBanTiming, AntiBanHealthMonitor, ParserHealthTracker, default_rate_limiter
 from logger import setup_logger, log_metric, compute_pipeline_ms
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL,
@@ -45,7 +46,6 @@ from store_breaker import StoreBreaker, store_enabled
 
 SCAN_INTERVAL = int(os.getenv("MULTI_SCAN_INTERVAL_SECONDS", "45"))
 
-rotator = BrowserProfileRotator(rotate_every_rounds=30)
 timing = AntiBanTiming(night_start_hour=2, night_end_hour=7)
 health_monitor = AntiBanHealthMonitor("MULTI-MARKET SNIPER")
 parser_tracker = ParserHealthTracker("MULTI-MARKET SNIPER", default_threshold=3)
@@ -63,7 +63,6 @@ STORE_PIPELINE = [
         "kw_field": "cashconverters_keywords",
         "fetcher": fetch_cashconverters,
         "FilterProSeller": False,
-        "img_safari": False,
         "query_sleep": (0.6, 1.3),
         "interval_s": 600,
         "default_city": "Cash Converters España",
@@ -76,7 +75,6 @@ STORE_PIPELINE = [
         "kw_field": "milanuncios_keywords",
         "fetcher": fetch_milanuncios,
         "FilterProSeller": True,
-        "img_safari": True,
         "query_sleep": (1.5, 3.0),
         "interval_s": SCAN_INTERVAL,
         "default_city": "España",
@@ -89,7 +87,6 @@ STORE_PIPELINE = [
         "kw_field": "ebay_keywords",
         "fetcher": fetch_ebay_es,
         "FilterProSeller": False,
-        "img_safari": True,
         "query_sleep": (0.8, 1.8),
         "interval_s": 300,
         "default_city": "eBay ES/UE",
@@ -102,7 +99,6 @@ STORE_PIPELINE = [
         "kw_field": "todocoleccion_keywords",
         "fetcher": fetch_todocoleccion,
         "FilterProSeller": False,
-        "img_safari": True,
         "query_sleep": (0.7, 1.5),
         "interval_s": 1800,
         "default_city": "TodoColección España",
@@ -162,7 +158,7 @@ def get_queries_for_store(target, kw_field):
     return [target.get("keywords", "").strip()]
 
 
-def fetch_store_for_target(store, target, rotator):
+def fetch_store_for_target(store, target):
     """
     Función worker para ThreadPoolExecutor (Task 4.5):
     Ejecuta la captura de anuncios para una tienda y un radar específicos.
@@ -180,7 +176,7 @@ def fetch_store_for_target(store, target, rotator):
         if q_idx > 0:
             time.sleep(random.uniform(q_min_s, q_max_s))
         try:
-            items = fetcher(rotator, q, target["min_price"], target["max_price"])
+            items = fetcher(None, q, target["min_price"], target["max_price"])
             _t_fetch = time.perf_counter()
             for _it in (items or []):
                 if isinstance(_it, dict):
@@ -301,7 +297,7 @@ def main():
             # Task 4.5: Paralelización concurrente de las tiendas para este radar en ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=min(4, len(stores_to_fetch))) as executor:
                 future_map = {
-                    executor.submit(fetch_store_for_target, st, target, rotator): st
+                    executor.submit(fetch_store_for_target, st, target): st
                     for st in stores_to_fetch
                 }
                 # Concurrencia acotada con timeout de seguridad (Punto 6)
@@ -476,7 +472,7 @@ def main():
                         img_urls = item.get("images", [])
                         cover_url = img_urls[0] if img_urls else ""
                         _img_hash_provider, _img_prefetch = make_image_hash_prefetcher(
-                            img_urls, rotator=rotator, force_safari=store["img_safari"], timings=t, eager=True
+                            img_urls, http_client=secondary_clients[plat], timings=t, eager=True
                         )
 
                         # PUERTA 1: Criba ultra-ligera por texto (0 fotos, 0 thinking tokens)
@@ -538,7 +534,7 @@ def main():
                             else:
                                 t["image"] = time.perf_counter()
                                 raw_photos = download_item_images(
-                                    img_urls, rotator=rotator, max_images=1, force_safari=store["img_safari"]
+                                    img_urls, http_client=secondary_clients[plat], max_images=1
                                 )
 
                             # Comprobación de dHash para fotos reutilizadas (P2-5)
@@ -581,7 +577,7 @@ def main():
                             if ai_data and ai_data.get("is_valid_deal", False) and ai_data.get("visual_confidence") == "baja" and len(img_urls) > 1:
                                 print(f"[{plat} REINTENTO VISUAL] Confianza baja con 1 foto para '{title}'. Descargando hasta 3 fotos...")
                                 more_photos = download_item_images(
-                                    img_urls, rotator=rotator, max_images=3, force_safari=store["img_safari"]
+                                    img_urls, http_client=secondary_clients[plat], max_images=3
                                 )
                                 if len(more_photos) > 1:
                                     ai_data_retry = analyze_and_generate_kit(
@@ -741,7 +737,6 @@ def main():
 
         round_num += 1
         duration = round(time.time() - round_start, 1)
-        rotator.step_round()
         # A-005 / T2.9: espera por tienda según su interval_s configurado con jitter ±15%;
         # la ronda duerme hasta que le toque a la PRIMERA tienda, no a la más lenta.
         now_ts = time.time()

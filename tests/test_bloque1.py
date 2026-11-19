@@ -2,7 +2,7 @@
 """
 Test de verificación del BLOQUE 1 (Plan v5.2):
 1. Concurrencia de AdaptiveRateLimiter y ParserHealthTracker con 20 hilos sin RuntimeError.
-2. EbaySessionManager con lock multihilo.
+2. El cliente de eBay aísla la sesión de cada hilo.
 3. evaluate_fraud_risk penaliza con +4 a seller_id con fraud_flags >= 2 en SQLite.
 4. evaluate_fraud_risk bonifica con -1 a seller_id con historial limpio (total_seen >= 3, flags=0, avg <= 1.0).
 5. price_history registra submodelo normalizado tras evaluación IA de deal válido.
@@ -19,7 +19,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from antiban import AdaptiveRateLimiter, ParserHealthTracker
 from fraud_signals import evaluate_fraud_risk
-from core_engine import EbaySessionManager, record_market_observation, init_db
+from core_engine import record_market_observation, init_db
+from http_client import secondary_clients
 
 
 def test_concurrent_ratelimiter():
@@ -79,11 +80,9 @@ def test_concurrent_parser_tracker():
     print("  -> OK: 20 hilos ejecutados sin errores en ParserHealthTracker.")
 
 
-def test_ebay_session_manager_lock():
-    print("[3/5] Verificando cerrojo en EbaySessionManager...")
-    mgr = EbaySessionManager()
-    assert hasattr(mgr, "_lock"), "EbaySessionManager no tiene _lock"
-    print("  -> OK: EbaySessionManager cuenta con self._lock.")
+def test_ebay_session_is_thread_local():
+    print("[3/5] Verificando el aislamiento de sesiones de eBay...")
+    assert isinstance(secondary_clients["EBAY"]._local, threading.local)
 
 
 def test_seller_reputation_active_query():
@@ -179,7 +178,7 @@ def test_price_history_submodel_recording():
 if __name__ == "__main__":
     test_concurrent_ratelimiter()
     test_concurrent_parser_tracker()
-    test_ebay_session_manager_lock()
+    test_ebay_session_is_thread_local()
     test_seller_reputation_active_query()
     test_price_history_submodel_recording()
     print("\n✅ TODOS LOS TESTS DEL BLOQUE 1 HAN PASADO CON ÉXITO.")

@@ -45,9 +45,8 @@ from fraud_signals import (
     URGENCY_SCAM_TOKENS, DEFECT_TOKENS
 )
 from antiban import default_parser_tracker, default_rate_limiter
-from http_client import cex_client, image_client
+from http_client import cex_client, image_client, secondary_clients
 
-_ORIG_REQUESTS_POST = requests.post
 _ORIG_REQUESTS_GET = requests.get
 
 
@@ -3167,24 +3166,13 @@ def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None) -> int:
         total_synced = 0
         for q in queries_to_sync:
             try:
-                if requests.post is not _ORIG_REQUESTS_POST:
-                    r = requests.post(
-                        url,
-                        json={"query": q, "hitsPerPage": 50},
-                        headers=headers,
-                        proxies=proxies,
-                        impersonate="safari260",
-                        timeout=12
-                    )
-                else:
-                    r = cex_client.post(
-                        url,
-                        kind="xhr",
-                        json={"query": q, "hitsPerPage": 50},
-                        headers=headers,
-                        proxies=proxies,
-                        timeout=12
-                    )
+                r = cex_client.post(
+                    url,
+                    json={"query": q, "hitsPerPage": 50},
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=12
+                )
                 if r.status_code != 200:
                     continue
 
@@ -3331,24 +3319,13 @@ def _algolia_hits_cached(conn, clean_q):
     }
     proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
     try:
-        if requests.post is not _ORIG_REQUESTS_POST:
-            r = requests.post(
-                url,
-                json={"query": clean_q, "hitsPerPage": 18},
-                headers=headers,
-                proxies=proxies,
-                impersonate="safari260",
-                timeout=10
-            )
-        else:
-            r = cex_client.post(
-                url,
-                kind="xhr",
-                json={"query": clean_q, "hitsPerPage": 18},
-                headers=headers,
-                proxies=proxies,
-                timeout=10
-            )
+        r = cex_client.post(
+            url,
+            json={"query": clean_q, "hitsPerPage": 18},
+            headers=headers,
+            proxies=proxies,
+            timeout=10
+        )
         if r.status_code != 200:
             return None
         hits = [_normalize_algolia_hit(h) for h in r.json().get("hits", [])]
@@ -3534,41 +3511,34 @@ def evaluate_bundle_cex_bonus(conn, bundled_queries: list, radar_id="pokemon_ds_
 
 # ==================== SCRAPING MULTI-MERCADO ====================
 
-class MilanunciosSessionManager:
-    PROFILES = ["safari17_0", "safari18_0", "safari15_5", "safari15_3", "safari18_0_ios"]
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self.session = None
-        self.last_init = 0
-        self.last_request_time = 0
-        self.profile_idx = 0
-        self.req_count = 0
-
-    def pace_request(self, min_delay=3.0):
-        with self._lock:
-            now = time.time()
-            elapsed = now - self.last_request_time
-            if elapsed < min_delay:
-                time.sleep(min_delay - elapsed + random.uniform(0.3, 0.9))
-            self.last_request_time = time.time()
-
-    def get_session(self, rotate=False):
-        with self._lock:
-            now = time.time()
-            if rotate or self.session is None or (now - self.last_init) > 300 or self.req_count >= 20:
-                if rotate or self.req_count >= 20:
-                    self.profile_idx = (self.profile_idx + 1) % len(self.PROFILES)
-                profile = self.PROFILES[self.profile_idx]
-                proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
-                self.session = requests.Session(impersonate=profile, proxies=proxies)
-                self.last_init = now
-                self.req_count = 0
-            self.req_count += 1
-            return self.session
+_milanuncios_pace_lock = threading.Lock()
+_milanuncios_last_request = 0.0
 
 
-_milanuncios_mgr = MilanunciosSessionManager()
+def _pace_milanuncios():
+    global _milanuncios_last_request
+    with _milanuncios_pace_lock:
+        delay = _milanuncios_last_request + 3.0 - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        _milanuncios_last_request = time.monotonic()
+
+
+def _get_store_page(platform, url):
+    client = secondary_clients[platform]
+    start = time.perf_counter()
+    response = client.get(url, timeout=15)
+    default_rate_limiter.record_request(platform, time.perf_counter() - start, response.status_code)
+    if response.status_code in (401, 403, 405, 429) or (
+        response.status_code == 503 and response.headers.get("Retry-After")
+    ):
+        raise WafBlockedError(f"{platform} HTTP {response.status_code}")
+    if response.status_code == 200:
+        head = response.text[:12000].casefold()
+        if "pardon our interruption" in head or "<title>robot check" in head or "<title>security measure" in head:
+            client.pause()
+            raise WafBlockedError(f"{platform} requiere verificación")
+    return response
 
 
 def fetch_milanuncios(rotator, query_text, min_price, max_price):
@@ -3585,27 +3555,8 @@ def fetch_milanuncios(rotator, query_text, min_price, max_price):
         url = f"https://www.milanuncios.com/anuncios/?{urllib.parse.urlencode(params)}"
     
     try:
-        r = None
-        for attempt in range(2):
-            s = _milanuncios_mgr.get_session(rotate=(attempt > 0))
-            _milanuncios_mgr.pace_request(min_delay=3.0)
-            t0 = time.time()
-            try:
-                r = s.get(url, timeout=15)
-                default_rate_limiter.record_request("MILANUNCIOS", time.time() - t0, r.status_code)
-            except Exception:
-                if attempt == 0:
-                    continue
-                return []
-
-            # P7-5: Detección WAF / PerimeterX / DataDome (HTTP 405, 403, 429 o desafío CAPTCHA "Pardon Our Interruption")
-            if r.status_code in (403, 405, 429) or "pardon our interruption" in r.text.lower():
-                if attempt == 0:
-                    time.sleep(1.0)
-                    continue
-                raise WafBlockedError(f"Milanuncios WAF/Anti-Bot detectado (HTTP {r.status_code}, len={len(r.text)})")
-            break
-
+        _pace_milanuncios()
+        r = _get_store_page("MILANUNCIOS", url)
         if not r or r.status_code != 200:
             return []
 
@@ -3696,18 +3647,8 @@ def fetch_milanuncios(rotator, query_text, min_price, max_price):
 def fetch_cashconverters(rotator, query_text, min_price, max_price):
     params = {"q": query_text, "srule": "newest"}
     url = f"https://www.cashconverters.es/es/es/search/?{urllib.parse.urlencode(params)}"
-    proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
-    profile = rotator.get_chrome_profile()
-
-    headers = {
-        "User-Agent": profile["user_agent"],
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "es-ES,es;q=0.9"
-    }
-    t0 = time.time()
     try:
-        r = requests.get(url, headers=headers, proxies=proxies, impersonate=profile["impersonate"], timeout=15)
-        default_rate_limiter.record_request("CASHCONVERTERS", time.time() - t0, r.status_code)
+        r = _get_store_page("CASHCONVERTERS", url)
         if r.status_code != 200:
             return []
 
@@ -3772,6 +3713,8 @@ def fetch_cashconverters(rotator, query_text, min_price, max_price):
                 }
             })
         return results
+    except WafBlockedError:
+        raise
     except Exception as e:
         print(f"[WARN] Error en CashConverters '{query_text}': {e}")
         default_parser_tracker.record_parser_error("CASHCONVERTERS", query_text, str(e))
@@ -3781,17 +3724,8 @@ def fetch_cashconverters(rotator, query_text, min_price, max_price):
 def fetch_todocoleccion(rotator, query_text, min_price, max_price):
     params = {"from": "top", "bu": query_text, "O": "r"}
     url = f"https://www.todocoleccion.net/buscador?{urllib.parse.urlencode(params)}"
-    proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
-
-    t0 = time.time()
     try:
-        r = requests.get(
-            url,
-            proxies=proxies,
-            impersonate=rotator.get_safari_impersonation(),
-            timeout=15
-        )
-        default_rate_limiter.record_request("TODOCOLECCION", time.time() - t0, r.status_code)
+        r = _get_store_page("TODOCOLECCION", url)
         if r.status_code != 200:
             return []
 
@@ -3836,33 +3770,12 @@ def fetch_todocoleccion(rotator, query_text, min_price, max_price):
                 "seller": None
             })
         return results
+    except WafBlockedError:
+        raise
     except Exception as e:
         print(f"[WARN] Error en TodoColección '{query_text}': {e}")
         default_parser_tracker.record_parser_error("TODOCOLECCION", query_text, str(e))
         return []
-
-
-class EbaySessionManager:
-    def __init__(self):
-        self._lock = threading.Lock()
-        self.session = None
-        self.last_init = 0
-
-    def get_session(self):
-        with self._lock:
-            now = time.time()
-            if self.session is None or (now - self.last_init) > 900:
-                proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
-                self.session = requests.Session(impersonate="safari17_0", proxies=proxies)
-                self.last_init = now
-                try:
-                    self.session.get("https://www.ebay.es/", timeout=10)
-                except Exception:
-                    pass
-            return self.session
-
-
-_ebay_mgr = EbaySessionManager()
 
 
 _EUR_RE = re.compile(r"(\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2}|\d+\.\d{2})\s*(?:EUR|€)")
@@ -3897,24 +3810,7 @@ def fetch_ebay_es(rotator, query_text, min_price, max_price):
     encoded_q = urllib.parse.quote_plus(query_text)
     url = f"https://www.ebay.es/sch/i.html?_nkw={encoded_q}&LH_BIN=1&_sop=10"
     try:
-        r = None
-        for attempt in range(2):
-            s = _ebay_mgr.get_session()
-            t0 = time.time()
-            try:
-                r = s.get(url, timeout=15)
-                default_rate_limiter.record_request("EBAY", time.time() - t0, r.status_code)
-                if r.status_code == 200 and len(r.text) >= 5000:
-                    break
-                if attempt == 0:
-                    time.sleep(1.0)
-                    continue
-            except Exception:
-                if attempt == 0:
-                    time.sleep(1.0)
-                    continue
-                return []
-
+        r = _get_store_page("EBAY", url)
         if not r or r.status_code != 200 or len(r.text) < 5000:
             return []
 
@@ -4023,6 +3919,8 @@ def fetch_ebay_es(rotator, query_text, min_price, max_price):
                 "seller": seller_dict
             })
         return results
+    except WafBlockedError:
+        raise
     except Exception as e:
         print(f"[WARN] Error en eBay ES '{query_text}': {e}")
         default_parser_tracker.record_parser_error("EBAY", query_text, str(e))
