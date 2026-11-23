@@ -276,7 +276,10 @@ def check_ebay(item_id):
     r = secondary_clients["EBAY"].get(f"https://www.ebay.es/itm/{item_id}", timeout=15)
     if r.status_code in (404, 410):
         return _result("gone", r.status_code)
-    if r.status_code in (401, 403, 429):
+    if r.status_code in (401, 403):
+        _backoff_until["EBAY"] = time.time() + BACKOFF_SECONDS["EBAY"]
+        return _result("unknown", r.status_code, detail="acceso denegado")
+    if r.status_code == 429:
         raise Throttled(f"EBAY HTTP {r.status_code}")
     if r.status_code != 200:
         return _result("unknown", r.status_code)
@@ -307,20 +310,7 @@ def check_seller(plat, seller_id):
         if r.status_code in (401, 403, 429):
             raise Throttled(f"WALLAPOP usuarios HTTP {r.status_code}")
         return "active" if r.status_code == 200 else "unknown"
-    if plat == "VINTED":
-        r = vinted_doc_client.get(f"https://www.vinted.es/api/v2/users/{seller_id}", headers={"Accept": "application/json"}, timeout=12)
-        if r.status_code in (404, 410):
-            return "deleted"
-        if r.status_code in (401, 403, 429):
-            raise Throttled(f"VINTED usuarios HTTP {r.status_code}")
-        if r.status_code != 200:
-            return "unknown"
-        u = r.json().get("user") or {}
-        if u.get("is_account_banned") or u.get("account_ban_date"):
-            return "banned"
-        if u.get("is_deleted"):
-            return "deleted"
-        return "active"
+    # La sesión pública de Vinted no tiene acceso al estado de la cuenta.
     return "unknown"
 
 
@@ -351,7 +341,8 @@ def run_seller_checks(conn, limit=5):
     for deal_id, plat, seller_id in rows:
         if time.time() < _backoff_until.get(plat, 0):
             continue
-        _wait_pace(plat)
+        if plat == "WALLAPOP":
+            _wait_pace(plat)
         try:
             status = check_seller(plat, seller_id)
         except Throttled as e:
@@ -400,7 +391,7 @@ def check_pending_fraud_samples(conn, limit=10):
         else:
             item_status = "unknown"
 
-        if seller_id and plat_u in ("WALLAPOP", "VINTED"):
+        if seller_id and plat_u == "WALLAPOP":
             _wait_pace(plat_u)
             try:
                 seller_status = check_seller(plat_u, seller_id)

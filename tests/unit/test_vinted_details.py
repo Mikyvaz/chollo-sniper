@@ -42,6 +42,23 @@ class TestVintedDetails(unittest.TestCase):
     def tearDown(self):
         self.conn.close()
 
+    def test_catalog_reads_later_items_array_and_brackets_in_title(self):
+        import json
+        import vinted_sniper as vs
+
+        title = 'Consola ] edición "OLED"'
+        catalog = {"filters": {"items": []}, "catalog": {"items": [
+            {"id": "filter"}, {"productItem": {"id": 12, "title": "agotado", "price": "?"}},
+            {"productItem": {"id": 123, "title": title, "price": {"amount": "40"}}}
+        ]}}
+        payload = json.dumps(catalog, separators=(",", ":"), ensure_ascii=False)
+        for page in (payload, "<script>self.__next_f.push([1," + json.dumps(payload) + "])</script>"):
+            with self.subTest(page=page[:25]), patch.object(vs, "parser_tracker"):
+                client = vs.VintedClient()
+                client.session = FakeSession([FakeHttpResponse(text=page)])
+                items = client._fetch_items_catalog_fallback("consola", 0, 50)
+                self.assertEqual([(i["id"], i["title"]) for i in items], [("123", title)])
+
     def test_fetch_item_details_returns_none_on_403_429_timeout_and_cooldown(self):
         import vinted_sniper
 

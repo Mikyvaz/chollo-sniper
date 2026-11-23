@@ -1,5 +1,9 @@
 # Hoja de ruta
 
+## 23/11/2026 · Seguimiento de Vinted y eBay en desarrollo
+
+La sesión pública de Vinted usa las valoraciones de la ficha. El seguimiento a 24 h registra el estado de la cuenta como desconocido. El lector de catálogo admite listas JSON y RSC, incluidas las que siguen a una lista vacía o contienen corchetes en el título. Un catálogo HTTP 200 sin anuncios reconocibles ni lista vacía explícita cuenta para el aviso de fallo de lectura. En eBay, un 401/403 registra el control como desconocido y activa la pausa del rastreador.
+
 ## 19/11/2026 · Compra personal
 
 Los radares de HDD y gráficas tienen prioridad `hot`. Los topes de anuncio son 50 € para la GTX 1060 de 6 GB, 65 € para la GTX 1660, 75 € para la GTX 1660 Super y 95 € para la RTX 2060. El radar de gráficas exige 20 € de ahorro mínimo sobre el coste puesto en casa.

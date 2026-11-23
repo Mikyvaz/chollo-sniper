@@ -19,6 +19,23 @@ class TestFraudSampling(unittest.TestCase):
         ce.init_db(self.conn)
         ot.ensure_outcome_tables(self.conn)
 
+    def test_vinted_public_client_leaves_seller_unknown_without_request(self):
+        import fraud_signals as fs
+
+        item = {"platform": "VINTED", "seller": {"id": "public-profile-regression"}}
+        with mock.patch.object(ot.vinted_doc_client, "get") as get:
+            self.assertEqual(ot.check_seller("VINTED", item["seller"]["id"]), "unknown")
+            profile = fs.enrich_seller_profile(item, http_session=ot.vinted_doc_client)
+            self.assertIsNone(profile["seller_reviews_count"])
+            get.assert_not_called()
+
+    def test_ebay_forbidden_records_unknown_and_pauses_tracker(self):
+        with mock.patch.dict(ot._backoff_until, {}, clear=True), mock.patch.object(
+                ot.secondary_clients["EBAY"], "get", return_value=mock.Mock(status_code=403)):
+            result = ot.check_ebay("item")
+            self.assertEqual((result["status"], result["http"]), ("unknown", 403))
+            self.assertIn("EBAY", ot._backoff_platforms())
+
     def test_sampling_rate_10pct_over_1000_ids_and_deterministic(self):
         hits_first = [ce.should_sample_fraud_block("WALLAPOP", f"item_{i}") for i in range(1000)]
         hits_second = [ce.should_sample_fraud_block("wallapop", f"item_{i}") for i in range(1000)]

@@ -468,8 +468,6 @@ def _get_thread_local_session():
     return wallapop_client
 
 
-_ORIG_GET_THREAD_LOCAL_SESSION = _get_thread_local_session
-
 def _set_cached_seller_profile(key, profile, conn=None):
     if not isinstance(profile, dict):
         return
@@ -831,15 +829,11 @@ def enrich_seller_profile(item_data: dict, http_session=None, platform: str = No
             low_rep = True
         # También se consulta si falta la antigüedad en vendedores con poca reputación (los que importan para el fraude)
         needs_lookup = seller_id and (reviews_count is None or rating is None or (joined_days is None and low_rep))
-        if needs_lookup and _is_health_in_cooldown(health_monitor):
+        # El cliente público solo puede usar los datos del anuncio.
+        if needs_lookup and (http_session is None or http_session is vinted_doc_client or _is_health_in_cooldown(health_monitor)):
             should_cache = False
         elif needs_lookup:
-            if http_session is not None:
-                sess = http_session
-            elif _get_thread_local_session is not _ORIG_GET_THREAD_LOCAL_SESSION:
-                sess = _get_thread_local_session()
-            else:
-                sess = vinted_doc_client
+            sess = http_session
             raw_bkt = get_platform_bucket("VINTED")
             bkt = raw_bkt if getattr(sess, "bucket", None) is not raw_bkt else None
             vinted_ok = False

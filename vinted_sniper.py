@@ -135,27 +135,25 @@ class VintedClient:
             items_by_id = {}
 
             # 1. Extractor optimizado de array JSON en payload RSC ("items":[{"id":... "productItem":{...}}])
-            marker = r'\"items\":['
-            page_text = r.text  # ~3,7 MB: se resuelve una vez, no en cada carácter del bucle
-            idx = page_text.find(marker)
-            if idx != -1:
+            page_text = r.text
+            decoder = json.JSONDecoder()
+            empty_catalog = False
+            for match in re.finditer(r'(\\"items\\"|"items")\s*:\s*(?=\[)', page_text):
                 try:
-                    start_bracket = idx + len(marker) - 1
-                    count = 0
-                    end_bracket = start_bracket
-                    for i in range(start_bracket, len(page_text)):
-                        ch = page_text[i]
-                        if ch == '[': count += 1
-                        elif ch == ']':
-                            count -= 1
-                            if count == 0:
-                                end_bracket = i + 1
-                                break
-                    raw_slice = page_text[start_bracket:end_bracket]
-                    cleaned_json = raw_slice.replace(r'\"', '"').replace(r'\\', '\\')
-                    raw_items_arr = json.loads(cleaned_json)
-                    for raw_entry in raw_items_arr:
+                    if match.group(1).startswith("\\"):
+                        # El array está dentro de una cadena JSON del script RSC.
+                        payload, _ = json.decoder.scanstring(page_text, match.end())
+                        raw_items_arr, _ = decoder.raw_decode(payload)
+                    else:
+                        raw_items_arr, _ = decoder.raw_decode(page_text, match.end())
+                except ValueError:
+                    continue
+                empty_catalog = empty_catalog or not raw_items_arr
+                for raw_entry in raw_items_arr:
+                    try:
                         pi = raw_entry.get("productItem", raw_entry) if isinstance(raw_entry, dict) else {}
+                        if not isinstance(pi, dict) or not pi.get("title") or pi.get("price") is None:
+                            continue
                         item_id = str(pi.get("id") or "")
                         if not item_id:
                             continue
@@ -210,8 +208,8 @@ class VintedClient:
                                    if user_data.get("isBusiness") is not None else {}),
                             }
                         }
-                except Exception:
-                    pass
+                    except (ValueError, TypeError, AttributeError):
+                        continue
 
             # 2. Fallback: Parser HTML de tarjetas de catálogo
             if not items_by_id:
@@ -317,6 +315,9 @@ class VintedClient:
             items = list(items_by_id.values())
             if items:
                 parser_tracker.record_success("VINTED", query_text, len(items), self.health_monitor)
+            elif not empty_catalog:
+                parser_tracker.record_empty("VINTED", query_text, self.health_monitor,
+                                            reason="Catálogo HTTP 200 sin anuncios reconocibles")
             return items
         except Exception as e:
             print(f"[ERROR] Error consultando Vinted '{query_text}': {e}")
