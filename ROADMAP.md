@@ -1,8 +1,10 @@
 # Hoja de ruta
 
-## 23/11/2026 · Seguimiento de Vinted y eBay en desarrollo
+## 23/11/2026 · Seguimiento de Vinted y eBay en producción
 
 La sesión pública de Vinted usa las valoraciones de la ficha. El seguimiento a 24 h registra el estado de la cuenta como desconocido. El lector de catálogo admite listas JSON y RSC, incluidas las que siguen a una lista vacía o contienen corchetes en el título. Un catálogo HTTP 200 sin anuncios reconocibles ni lista vacía explícita cuenta para el aviso de fallo de lectura. En eBay, un 401/403 registra el control como desconocido y activa la pausa del rastreador.
+
+Desplegado como `v2026.11.23-vinted.2` tras 395 pruebas aisladas sobre la etiqueta. Los cinco servicios pasaron el control de salud. A las 09:50 (Madrid), tras la pausa compartida, Vinted leyó 96 anuncios para «hdd 4tb» (9 nuevos) y 96 para «wd red» (14 nuevos).
 
 ## 19/11/2026 · Compra personal
 
