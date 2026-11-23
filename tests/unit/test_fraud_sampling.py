@@ -34,7 +34,7 @@ class TestFraudSampling(unittest.TestCase):
                 ot.secondary_clients["EBAY"], "get", return_value=mock.Mock(status_code=403)):
             result = ot.check_ebay("item")
             self.assertEqual((result["status"], result["http"]), ("unknown", 403))
-            self.assertIn("EBAY", ot._backoff_platforms())
+            self.assertGreater(ot._backoff_until["EBAY"], ot.time.time())
 
     def test_sampling_rate_10pct_over_1000_ids_and_deterministic(self):
         hits_first = [ce.should_sample_fraud_block("WALLAPOP", f"item_{i}") for i in range(1000)]
