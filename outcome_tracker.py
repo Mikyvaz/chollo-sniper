@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 
 import core_engine
 from core_engine import get_db, touch_heartbeat
-from http_client import wallapop_client, vinted_doc_client, secondary_clients
+from http_client import SharedPauseResponse, marketplace_requires_pause, wallapop_client, vinted_doc_client, secondary_clients
 
 SUPPORTED_PLATFORMS = ("WALLAPOP", "VINTED", "EBAY")
 CHECKPOINTS_MIN = [15, 60, 180, 360, 1440, 4320]
@@ -40,6 +40,10 @@ _BS = chr(92)
 
 class Throttled(Exception):
     pass
+
+
+class CheckDeferred(Exception):
+    """El otro servicio activó la pausa después de seleccionar este anuncio."""
 
 
 # ==================== TIEMPO (todo en UTC, mismo formato que CURRENT_TIMESTAMP de SQLite) ====================
@@ -262,9 +266,11 @@ def parse_vinted_item_status(page_text, item_id):
 
 def check_vinted(item_id):
     r = vinted_doc_client.get(f"https://www.vinted.es/items/{item_id}", timeout=15)
+    if isinstance(r, SharedPauseResponse):
+        raise CheckDeferred()
     if r.status_code in (404, 410):
         return _result("gone", r.status_code)
-    if r.status_code in (401, 403, 429):
+    if marketplace_requires_pause(r):
         raise Throttled(f"VINTED HTTP {r.status_code}")
     if r.status_code != 200:
         return _result("unknown", r.status_code)
@@ -317,7 +323,10 @@ def check_seller(plat, seller_id):
 def _backoff_platforms():
     """Plataformas en pausa ahora mismo (en mayúsculas)."""
     now_ts = time.time()
-    return sorted({str(p).upper() for p, until in _backoff_until.items() if p and until and now_ts < until})
+    paused = {str(p).upper() for p, until in _backoff_until.items() if p and until and now_ts < until}
+    if vinted_doc_client.remaining_pause() > 0:
+        paused.add("VINTED")
+    return sorted(paused)
 
 
 def _without_backoff(sql, params, column="platform"):
@@ -374,7 +383,7 @@ def check_pending_fraud_samples(conn, limit=10):
     checked = 0
     for sample_id, plat, item_id, seller_id in rows:
         plat_u = str(plat or "").upper()
-        if time.time() < _backoff_until.get(plat_u, 0):
+        if plat_u in _backoff_platforms():
             continue
         checker = CHECKERS.get(plat_u)
         if checker:
@@ -382,6 +391,8 @@ def check_pending_fraud_samples(conn, limit=10):
             try:
                 res = checker(item_id)
                 item_status = res.get("status", "unknown")
+            except CheckDeferred:
+                continue
             except Throttled as e:
                 _backoff_until[plat_u] = time.time() + BACKOFF_SECONDS.get(plat_u, 1800)
                 print(f"[OUTCOME] {e}: pausa de {BACKOFF_SECONDS.get(plat_u, 1800) // 60} min para {plat_u}")
@@ -490,7 +501,7 @@ def run_cycle(conn):
     stats = {"added": added, "checked": 0, "throttled": 0}
     for row in rows:
         plat = row[1]
-        if time.time() < _backoff_until.get(plat, 0):
+        if plat in _backoff_platforms():
             continue
         checker = CHECKERS.get(plat)
         if not checker:
@@ -500,6 +511,8 @@ def run_cycle(conn):
         _wait_pace(plat)
         try:
             res = checker(row[2])
+        except CheckDeferred:
+            continue
         except Throttled as e:
             _backoff_until[plat] = time.time() + BACKOFF_SECONDS.get(plat, 1800)
             print(f"[OUTCOME] {e}: pausa de {BACKOFF_SECONDS.get(plat, 1800) // 60} min para {plat}")

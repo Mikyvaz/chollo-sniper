@@ -16,7 +16,7 @@ import time
 import random
 import urllib.parse
 from curl_cffi import requests
-from http_client import vinted_doc_client
+from http_client import MarketplaceClient, SharedPauseResponse, marketplace_requires_pause, vinted_doc_client
 
 from antiban import (
     AntiBanTiming, AntiBanHealthMonitor, ParserHealthTracker,
@@ -52,11 +52,50 @@ logger = setup_logger("VINTED-SNIPER")
 default_rate_limiter.register_platform("VINTED", SCAN_INTERVAL)
 
 
+def _empty_catalog_outcome(page):
+    """Clasifica una página sin anuncios extraídos según el estado del catálogo de Vinted."""
+    decoder = json.JSONDecoder()
+    candidates = []
+    if page.lstrip().startswith("{"):
+        try:
+            candidates.append(json.loads(page))
+        except ValueError:
+            pass
+    for match in re.finditer(r'(\\?"(?:catalog|items)\\?")\s*:\s*(?=\{)', page):
+        try:
+            if match.group(1).startswith("\\"):
+                payload, _ = json.decoder.scanstring(page, match.end())
+                state, _ = decoder.raw_decode(payload)
+            else:
+                state, _ = decoder.raw_decode(page, match.end())
+            candidates.append(state)
+        except ValueError:
+            continue
+
+    empty = False
+    for state in candidates:
+        if not isinstance(state, dict) or state.get("items") != []:
+            continue
+        if state.get("uiState") not in (None, "SUCCESS") or state.get("error") not in (None, "", False, "$undefined"):
+            return "catalog_error"
+        pagination = state.get("pagination")
+        if isinstance(pagination, dict) and pagination.get("total_entries") not in (None, 0, "0", "$undefined"):
+            return "unreadable_items"
+        empty = True
+    if 'data-testid="product-item-id-' in page or re.search(r'\\?"productItem\\?"\s*:\s*\{', page):
+        return "unreadable_items"
+    return "empty" if empty else "unrecognized"
+
+
 class VintedClient:
     def __init__(self, proxy_url="", health_monitor=health_monitor):
         self.proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
         self.health_monitor = health_monitor
         self.session = vinted_doc_client
+        self.catalog_http_status = None
+        self.catalog_outcome = "pending"
+        self.catalog_failures = 0
+        self.catalog_alerted = False
 
     def refresh_cookies(self):
         if not self.is_in_cooldown():
@@ -64,25 +103,41 @@ class VintedClient:
             self._blocked(resp, "https://www.vinted.es/")
 
     def is_in_cooldown(self):
-        return bool(self.health_monitor and self.health_monitor.is_in_cooldown())
+        return bool(self.health_monitor and self.health_monitor.is_in_cooldown()) or self._shared_pause() > 0
+
+    def _shared_pause(self):
+        return self.session.remaining_pause() if isinstance(self.session, MarketplaceClient) else 0
+
+    def remaining_pause(self):
+        local = self.health_monitor.get_remaining_cooldown() if self.health_monitor else 0
+        return max(local, self._shared_pause())
 
     def _blocked(self, resp, url, query=""):
-        if resp.status_code not in (401, 403, 429):
+        if isinstance(resp, SharedPauseResponse):
+            return True
+        if not marketplace_requires_pause(resp):
             return False
+        # El cliente HTTP ya ha guardado el plazo de un 405 o 503 con Retry-After.
+        if resp.status_code in (405, 503):
+            return True
         bucket = get_platform_bucket("VINTED")
         if bucket is not None:
             bucket.penalize()
-        self.health_monitor.handle_http_response(resp.status_code, url=url, query=query,
-                                                 retry_after=resp.headers.get("Retry-After"))
+        result = self.health_monitor.handle_http_response(resp.status_code, url=url, query=query,
+                                                        retry_after=resp.headers.get("Retry-After"))
+        if isinstance(self.session, MarketplaceClient):
+            _, seconds = result
+            self.session.pause(seconds)
         return True
 
     def fetch_items(self, search_cfg, min_price=None, max_price=None):
         """
-        Consulta Vinted mediante la API interna JSON /api/v2/catalog/items con fallback automático
-        al catálogo RSC/HTML. Extrae id, título, precio, fotos HD y país del vendedor.
+        Lee el catálogo web de Vinted. Extrae id, título, precio, fotos y país del vendedor.
         Acepta un diccionario search_cfg o un texto de búsqueda directo.
         """
-        if self.health_monitor.is_in_cooldown():
+        if self.is_in_cooldown():
+            self.catalog_http_status = None
+            self.catalog_outcome = "paused"
             return []
 
 
@@ -106,6 +161,27 @@ class VintedClient:
         """Compatibilidad hacia atrás con la firma posicional clásica."""
         return self.fetch_items({"keywords": query_text, "min_price": min_price, "max_price": max_price})
 
+    def _catalog_failure(self, outcome, query):
+        self.catalog_outcome = outcome
+        self.catalog_failures += 1
+        parser_tracker.record_empty("VINTED", query, self.health_monitor, reason=outcome)
+        if self.catalog_failures >= 3:
+            self.session.pause()
+            # Tras la pausa se vuelve con cookies nuevas: repetir la misma sesión repetiría el fallo.
+            if isinstance(self.session, MarketplaceClient):
+                self.session.reset_session()
+            self.catalog_failures = 0
+            print(f"[VINTED] Pausa compartida tras tres lecturas fallidas de catálogo ({outcome}).")
+            # Un aviso por racha: un fallo persistente pausaría y avisaría cada 7 min.
+            if not self.catalog_alerted:
+                self.catalog_alerted = True
+                self.health_monitor.send_health_embed(
+                    "Catálogo de Vinted en pausa",
+                    f"Tres consultas consecutivas fallaron. Último resultado: {outcome}. "
+                    "El escáner reintentará con una sesión nueva al vencer la pausa compartida "
+                    "y avisará cuando vuelva a leer el catálogo.", 0xE67E22)
+        return []
+
     def _fetch_items_catalog_fallback(self, query_text, min_price, max_price):
         params = {
             "search_text": query_text,
@@ -115,29 +191,32 @@ class VintedClient:
         }
         url = f"https://www.vinted.es/catalog?{urllib.parse.urlencode(params)}"
         t0 = time.time()
+        self.catalog_http_status = None
         try:
             r = self.session.get(url, timeout=15, proxies=self.proxies)
-            default_rate_limiter.record_request("VINTED", time.time() - t0, r.status_code)
+            if not isinstance(r, SharedPauseResponse):
+                self.catalog_http_status = r.status_code
+                default_rate_limiter.record_request("VINTED", time.time() - t0, r.status_code)
 
             if self._blocked(r, url, query_text):
+                self.catalog_outcome = "paused" if isinstance(r, SharedPauseResponse) else "http_pause"
                 return []
 
-            if r.status_code == 200:
-                self.health_monitor.handle_http_response(200, query=query_text)
-                bkt = get_platform_bucket("VINTED")
-                if bkt is not None:
-                    bkt.recover()
-            else:
+            if r.status_code != 200:
                 print(f"[WARN] Vinted HTTP {r.status_code} buscando '{query_text}'")
-                parser_tracker.record_empty("VINTED", query_text, self.health_monitor, reason=f"HTTP {r.status_code}")
-                return []
+                return self._catalog_failure("http_error", query_text)
+
+            destination = urllib.parse.urlsplit(getattr(r, "url", None) or url)
+            if destination.hostname != "www.vinted.es" or not (
+                destination.path == "/catalog" or destination.path.startswith("/catalog/")
+            ):
+                return self._catalog_failure("unexpected_destination", query_text)
 
             items_by_id = {}
 
             # 1. Extractor optimizado de array JSON en payload RSC ("items":[{"id":... "productItem":{...}}])
             page_text = r.text
             decoder = json.JSONDecoder()
-            empty_catalog = False
             for match in re.finditer(r'(\\"items\\"|"items")\s*:\s*(?=\[)', page_text):
                 try:
                     if match.group(1).startswith("\\"):
@@ -148,7 +227,6 @@ class VintedClient:
                         raw_items_arr, _ = decoder.raw_decode(page_text, match.end())
                 except ValueError:
                     continue
-                empty_catalog = empty_catalog or not raw_items_arr
                 for raw_entry in raw_items_arr:
                     try:
                         pi = raw_entry.get("productItem", raw_entry) if isinstance(raw_entry, dict) else {}
@@ -313,16 +391,27 @@ class VintedClient:
                     }
 
             items = list(items_by_id.values())
-            if items:
-                parser_tracker.record_success("VINTED", query_text, len(items), self.health_monitor)
-            elif not empty_catalog:
-                parser_tracker.record_empty("VINTED", query_text, self.health_monitor,
-                                            reason="Catálogo HTTP 200 sin anuncios reconocibles")
+            if not items:
+                outcome = _empty_catalog_outcome(page_text)
+                if outcome != "empty":
+                    return self._catalog_failure(outcome, query_text)
+            self.catalog_outcome = "items" if items else "empty"
+            self.catalog_failures = 0
+            if self.catalog_alerted:
+                self.catalog_alerted = False
+                self.health_monitor.send_health_embed(
+                    "Catálogo de Vinted recuperado",
+                    f"Vuelve a leer el catálogo ('{query_text}': {len(items)} anuncios).", 0x2ECC71)
+            self.health_monitor.handle_http_response(200, query=query_text)
+            bkt = get_platform_bucket("VINTED")
+            if bkt is not None:
+                bkt.recover()
+            parser_tracker.record_success("VINTED", query_text, len(items), self.health_monitor)
             return items
         except Exception as e:
-            print(f"[ERROR] Error consultando Vinted '{query_text}': {e}")
-            parser_tracker.record_parser_error("VINTED", query_text, str(e), self.health_monitor)
-            return []
+            outcome = "request_error" if self.catalog_http_status is None else "parser_error"
+            print(f"[ERROR] Vinted '{query_text}': {outcome} ({type(e).__name__})")
+            return self._catalog_failure(outcome, query_text)
 
     def fetch_item_details(self, item_url):
         if self.is_in_cooldown():
@@ -333,7 +422,8 @@ class VintedClient:
         t0 = time.time()
         try:
             r = self.session.get(item_url, timeout=12)
-            default_rate_limiter.record_request("VINTED", time.time() - t0, r.status_code)
+            if not isinstance(r, SharedPauseResponse):
+                default_rate_limiter.record_request("VINTED", time.time() - t0, r.status_code)
             if self._blocked(r, item_url):
                 return None
             if r.status_code != 200:
@@ -516,7 +606,8 @@ def merge_catalog_seller(seller_info, item):
     return seller_info
 
 
-def handle_vinted_details_result(conn, item_id, title, base_price, details_res, details_fail, max_retries=2):
+def handle_vinted_details_result(conn, item_id, title, base_price, details_res, details_fail,
+                                 max_retries=2, *, platform_paused=False):
     """
     Gestiona el resultado de fetch_item_details(url):
     - Si es None: no marca el anuncio como visto hasta agotar max_retries (2 reintentos = 3.er fallo),
@@ -524,6 +615,8 @@ def handle_vinted_details_result(conn, item_id, title, base_price, details_res, 
     - Si es una tupla válida: limpia el contador de fallos y devuelve True.
     """
     if details_res is None:
+        if platform_paused:
+            return False
         fails = int(details_fail.get(item_id, 0)) + 1
         details_fail[item_id] = fails
         if fails > max_retries:
@@ -694,9 +787,13 @@ def main():
             drop_pct = float(config.get("price_drop_threshold_pct", 15))
             drop_eur = float(config.get("price_drop_min_eur", 10))
 
+        if not scheduler.tasks:
+            sleep_with_heartbeat(max(1, SCAN_INTERVAL))
+            continue
+
         # Cooldown no bloqueante (P3-3): Si Vinted está en pausa, saltar escaneo manteniendo vivo el contenedor
-        if vinted.health_monitor.is_in_cooldown():
-            rem = vinted.health_monitor.get_remaining_cooldown()
+        rem = vinted.remaining_pause()
+        if rem > 0:
             print(f"[VINTED EN COOLDOWN] Restan {rem // 60}m {rem % 60}s. Saltando consulta sin bloquear proceso...")
             sleep_with_heartbeat(min(SCAN_INTERVAL, max(5, rem)))
             continue
@@ -805,8 +902,10 @@ def main():
                     if vinted.is_in_cooldown():
                         break
                     details_res = vinted.fetch_item_details(item["url"])
-                    if not handle_vinted_details_result(conn, item_id, title, base_price, details_res, details_fail):
-                        if vinted.is_in_cooldown():
+                    platform_paused = details_res is None and vinted.is_in_cooldown()
+                    if not handle_vinted_details_result(conn, item_id, title, base_price, details_res, details_fail,
+                                                        platform_paused=platform_paused):
+                        if platform_paused:
                             break
                         continue
                     desc, extra_photos, upload_date, seller_info = details_res
@@ -1169,7 +1268,8 @@ def main():
 
             print(f"[RADAR VINTED] {target.get('name', task.radar_id)} ('{q}'): {target_items_count} items ({target_new_count} nuevos)")
 
-        scheduler.done(task, yield_count=scheduler.yield_score(target_candidates, target_alerts))
+        observed = vinted.catalog_outcome in ("items", "empty")
+        scheduler.done(task, yield_count=scheduler.yield_score(target_candidates, target_alerts) if observed else None)
         q_dur = round(time.time() - q_start, 3)
         _fresh_sorted = sorted(fresh_ages)
         log_metric(
@@ -1179,6 +1279,8 @@ def main():
             radar_id=task.radar_id,
             query=q,
             tier=task.tier,
+            catalog_outcome=vinted.catalog_outcome,
+            http_status=vinted.catalog_http_status,
             duration_s=q_dur,
             items_fetched=target_items_count,
             items_new=target_new_count,

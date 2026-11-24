@@ -4,7 +4,9 @@ import os
 import random
 import tempfile
 import unittest
+from contextlib import ExitStack
 from datetime import datetime
+from unittest import mock
 
 
 class FakeClock:
@@ -38,6 +40,24 @@ def _percentile(values, pct):
 
 
 class TestScheduler(unittest.TestCase):
+    def test_failed_read_is_rescheduled_without_learning_zero_yield(self):
+        from antiban import QueryTask, QueryScheduler, TokenBucket
+
+        clock = FakeClock(start=100)
+        task = QueryTask(100, "radar", "consola", 1, 100, 60)
+        sched = QueryScheduler([task], bucket=TokenBucket(1, clock=clock, sleeper=clock.sleep),
+                               clock=clock, sleeper=clock.sleep, now_fn=clock.now_dt)
+        task = sched.next()
+        task.yield_rate, task.polls, task.last_done = 0.2, 9, 90
+        sched.done(task, yield_count=None)
+        self.assertEqual((task.yield_rate, task.polls), (0.2, 9))
+        clock.sleep(3600)
+        self.assertIs(sched.next(), task)
+        sched.done(task, yield_count=0)
+        self.assertEqual((task.yield_rate, task.polls), (0.2, 10))
+        sched.done(sched.next(), yield_count=0)
+        self.assertLess(task.yield_rate, 0.2)
+
     def test_one_hour_simulation_hot_and_standard(self):
         from antiban import TokenBucket, QueryTask, QueryScheduler
 
@@ -224,6 +244,55 @@ class TestScheduler(unittest.TestCase):
             self.assertEqual(len(sched.tasks), 2)
             rids = {t.radar_id for t in sched.tasks}
             self.assertEqual(rids, {"r1", "r2"})
+
+    def test_scanners_wait_for_enabled_radar_and_resume_after_reload(self):
+        import core_engine
+        import sniper
+        import vinted_sniper
+
+        for module, platform in ((sniper, "wallapop"), (vinted_sniper, "vinted")):
+            for initially_enabled in (False, True):
+                with self.subTest(platform=platform, initially_enabled=initially_enabled), ExitStack() as stack:
+                    folder = stack.enter_context(tempfile.TemporaryDirectory())
+                    path = os.path.join(folder, "config.json")
+
+                    def save(enabled, stamp):
+                        target = {"id": "radar", "enabled": enabled, "platforms": [platform],
+                                  f"{platform}_keywords": ["consola"], "max_price": 100}
+                        with open(path, "w", encoding="utf-8") as f:
+                            json.dump({"targets": [target]}, f)
+                        os.utime(path, (stamp, stamp))
+
+                    save(initially_enabled, 1000)
+                    heartbeat = mock.Mock()
+
+                    def tick():
+                        if initially_enabled and heartbeat.call_count == 1:
+                            save(False, 2000)  # Se pausa el último radar tras construirse el plan.
+
+                    heartbeat.side_effect = tick
+                    idle = mock.Mock(side_effect=lambda seconds: save(True, 3000))
+                    stack.enter_context(mock.patch.object(core_engine, "CONFIG_PATH", path))
+                    stack.enter_context(mock.patch.multiple(
+                        module, CONFIG_PATH=path, SCHEDULER_STATE_PATH=None, init_db=mock.Mock(),
+                        count_platform_seen=mock.Mock(return_value=1), send_startup_ping=mock.Mock(),
+                        set_platform_bucket=mock.Mock(), touch_heartbeat=heartbeat, sleep_with_heartbeat=idle,
+                    ))
+                    if platform == "wallapop":
+                        stack.enter_context(mock.patch.object(module.health_monitor, "is_in_cooldown", return_value=False))
+                        fetch = stack.enter_context(mock.patch.object(module, "fetch_wallapop"))
+                    else:
+                        client = stack.enter_context(mock.patch.object(module, "VintedClient")).return_value
+                        client.remaining_pause.return_value = 0
+                        fetch = client.search_items
+                    fetch.side_effect = StopIteration("consulta reanudada")
+                    with self.assertRaisesRegex(StopIteration, "consulta reanudada"):
+                        module.main()
+                    idle.assert_called_once()
+                    self.assertGreater(idle.call_args.args[0], 0)
+                    self.assertGreaterEqual(heartbeat.call_count, 3)
+                    self.assertEqual(fetch.call_count, 1)
+                    self.assertEqual(fetch.call_args.args[0], "consola")
 
     def test_config_and_scanner_integration(self):
         import inspect

@@ -106,19 +106,20 @@ class TestVintedDetails(unittest.TestCase):
         )
 
         # Item A: 403 on pass 1, 200 on pass 2
-        details_fail = {}
+        details_fail = {"vin_a": 2}
         item_a = {"id": "vin_a", "title": "Nintendo Switch OLED", "price": 140.0, "url": "https://www.vinted.es/items/1"}
 
         client.session = FakeSession([FakeHttpResponse(403, "Forbidden")])
         res1 = client.fetch_item_details(item_a["url"])
         self.assertIsNone(res1)
         ok1 = vinted_sniper.handle_vinted_details_result(
-            self.conn, item_a["id"], item_a["title"], item_a["price"], res1, details_fail
+            self.conn, item_a["id"], item_a["title"], item_a["price"], res1, details_fail,
+            platform_paused=client.is_in_cooldown()
         )
         self.assertFalse(ok1)
-        self.assertEqual(details_fail.get("vin_a"), 1)
+        self.assertEqual(details_fail.get("vin_a"), 2)
         seen1, _ = check_item_seen_or_dropped(self.conn, "VINTED", "vin_a", 140.0)
-        self.assertFalse(seen1, "Item must NOT be marked seen after 1st details failure")
+        self.assertFalse(seen1, "A platform denial must not exhaust the item's two previous failures")
 
         # Pass 2: 200 OK -> proceeds
         client.health_monitor.cooldown_until = 0
@@ -186,7 +187,8 @@ class TestVintedDetails(unittest.TestCase):
                 break
             res = client.fetch_item_details(it["url"])
             if not vinted_sniper.handle_vinted_details_result(
-                self.conn, it["id"], it["title"], it["price"], res, details_fail
+                self.conn, it["id"], it["title"], it["price"], res, details_fail,
+                platform_paused=client.is_in_cooldown()
             ):
                 if client.is_in_cooldown():
                     break
@@ -195,6 +197,7 @@ class TestVintedDetails(unittest.TestCase):
 
         self.assertEqual(len(sess.calls), 1, "Must stop requesting item fichas as soon as cooldown starts")
         self.assertEqual(evaluated, [])
+        self.assertEqual(details_fail, {})
         for iid in ("i1", "i2", "i3"):
             seen, _ = check_item_seen_or_dropped(self.conn, "VINTED", iid, 130.0)
             self.assertFalse(seen)

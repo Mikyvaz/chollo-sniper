@@ -1,3 +1,78 @@
+# Auditoría de fiabilidad del 24 de noviembre de 2026
+
+**Estado** · Causa reproducida y corregida en desarrollo (460/460 pruebas). `PENDIENTE DE DESPLEGAR Y VERIFICAR EN VIVO`.
+**Producción observada** · `v2026.11.23-vinted.2`. Cinco servicios *healthy* según Docker, pero Vinted no captura ningún anuncio desde el 24/11 a las 09:45:01 (Madrid).
+
+## Resumen
+
+Vinted no ha baneado nada y el antiban funciona. El escáner se queda ciego **24 horas después de cada arranque** porque la sesión HTTP lleva un token caducado y nadie lo renueva. El fallo es propio: lo introdujo el commit `d479a15` del 19/11, que sustituyó el cliente de Vinted por una sesión permanente y eliminó la recreación periódica de la sesión.
+
+## 1. Qué ocurrió
+
+| Arranque (`data/deploys.log`) | Primer cero (`metrics.vinted-sniper.jsonl*`) | Diferencia | Racha |
+|---|---|---|---|
+| 19/11 19:40 · `v2026.11.19-gpu-personal.2` | 20/11 19:49:52 | 24 h 09 min | ≈20.700 consultas sin anuncios, hasta el despliegue del 23/11 |
+| 23/11 09:43 · `v2026.11.23-vinted.2` | 24/11 09:45:01 | 24 h 02 min | 7.300 consultas y sigue abierta (17:00) |
+
+Antes del 19/11 (`metrics.vinted-sniper.jsonl.3`, desde el 17/11) no hay ninguna racha de ceros.
+
+**Mecanismo, reproducido el 24/11 contra vinted.es:**
+
+1. Una sesión anónima recibe la cookie `access_token_web`. La cookie dura 7 días, pero el JWT que contiene caduca a las **24,0 h** (`exp − iat = 86.400 s`).
+2. Un navegador renueva el JWT con JavaScript (`refresh_token_web`). El `requests.Session` del escáner nunca lo hace y sigue enviando el token caducado.
+3. Con el token caducado, Vinted responde **307 → `/session-refresh?ref_url=/catalog…`**. Es una página de 20 KB con HTTP 200, título «Session refresh» y ningún anuncio. La página normal del catálogo pesa 3,7 MB. *Precisión:* un token caducado de verdad no se puede fabricar, así que la reproducción usó un JWT con el `exp` vencido y la firma, por tanto, alterada. Con la firma alterada y el `exp` vigente, Vinted redirige a la portada, no a `/session-refresh`: mira primero el vencimiento. La relación con producción se apoya además en el desfase de 24 h de los dos cortes y en la duración de las peticiones.
+4. La duración de las consultas en producción coincide: mediana de 0,62 s en la hora anterior al corte y de 0,15 s después (0,17 s en la reproducción).
+5. Como era un HTTP 200, el código desplegado lo trataba como una lectura correcta y vacía. Docker siguió marcándolo *healthy* porque el latido solo comprueba que el proceso vive.
+
+**Lo que el borrador anterior (Codex) no resolvía:** detecta el destino inesperado y, tras 3 fallos, abre una pausa de 7 min. Al vencer, vuelve con **la misma sesión caducada**. Habría quedado en un bucle indefinido de tres fallos y pausa, sin recuperarse hasta un reinicio.
+
+### ¿Funcionó el antiban? ¿Ha cambiado algo?
+
+- **No hubo bloqueo.** No consta ningún 401/403/429 en la racha. El archivo de pausa compartida de Vinted no se ha escrito desde el 23/11 a las 09:49. Una sesión nueva desde la misma IP lee el catálogo completo.
+- **Sí cambió algo, en nuestro código.** Desde `d479a15` (19/11), el catálogo y las fichas de Vinted pasan por `MarketplaceClient`: `requests` plano, con `User-Agent: wallapop-sniper/1.0`, sin `curl_cffi`, sin rotación JA3 y con una sesión por hilo que dura toda la vida del proceso. Antes, `VintedClient.ensure_fresh_session` la recreaba cada 120 rondas o tras 4 catálogos vacíos, y eso tapaba la caducidad del token.
+- **Riesgo que queda.** Hoy Vinted acepta ese cliente, pero un agente que se identifica como bot es lo primero que bloquearía un cambio en su WAF. No se cambia ahora porque funciona y cambiar la huella sin evidencia es otro riesgo. Si llegan 403, el primer paso es volver a usar `curl_cffi` con suplantación de navegador.
+- **Datos del seguimiento no contaminados.** `outcome-tracker` usa el mismo cliente y también caduca a las 24 h, pero la página de refresco se lee como `unknown`, no como vendido ni eliminado. Hoy hubo 3 comprobaciones de Vinted `unknown` («estructura de ficha no reconocida») y ninguna etiqueta falsa. No hace falta limpiar nada.
+
+## 2. Estructura y persistencia
+
+| Componente | Comportamiento comprobado |
+|---|---|
+| Wallapop y Vinted | Un proceso y un `QueryScheduler` por plataforma. El volumen `data/` conserva las prioridades aprendidas y los plazos de pausa. |
+| Tiendas secundarias | `multi-sniper` con límites propios y cortacircuitos por tienda. |
+| Bot y seguimiento | Comparten SQLite (WAL). El seguimiento respeta la pausa compartida de Vinted del escáner. |
+| Operación | `restart: unless-stopped` y *healthcheck* por latido. **El latido no mide la captura:** un escáner ciego sigue *healthy*. La captura solo se ve en `catalog_outcome` / `items_fetched` de las métricas. Copias diarias de la BD a las 04:00. |
+
+## 3. Fallos corregidos (en desarrollo)
+
+| Prioridad | Fallo | Corrección |
+|---|---|---|
+| **P0** | Vinted ciego a las 24 h de cada arranque (token caducado → `/session-refresh`). | `VintedDocClient` (`http_client.py`): **preventivo**, abre una sesión nueva si el JWT de `access_token_web` vence en menos de 10 min. **Reactivo**, si la respuesta acaba en `/session-refresh`, descarta la sesión y repite la petición una sola vez, pasando de nuevo por la pausa compartida. Cubre catálogo, fichas y `outcome-tracker`. Comprobado contra vinted.es con un token caducado plantado: renueva la sesión y lee el catálogo completo. |
+| P1 | Tras varias lecturas fallidas, el escáner volvía con la misma sesión. | Además de la pausa compartida de 7 min, tres fallos seguidos de catálogo descartan la sesión. Recupera el autorreparado que existía antes de `d479a15`, por si Vinted cambia el mecanismo del token. |
+| P1 | Un HTTP 200 ilegible, una redirección o un catálogo con error se tomaban por «vacío correcto». | Cada consulta registra `catalog_outcome` (`items`, `empty`, `unexpected_destination`, `unrecognized`, `catalog_error`, `unreadable_items`, `http_error`, `request_error`, `paused`…) y `http_status`. Solo un vacío verificado cuenta como éxito; un fallo de lectura ya no enseña al planificador que la consulta rinde cero. |
+| P1 | Una pausa creciente podía acortarse al reiniciar, y una denegación consumía los reintentos de la ficha. | Se conserva el vencimiento completo (incluido `Retry-After`). Una respuesta sintética de pausa local no cuenta como bloqueo. La ficha denegada por pausa no se marca como vista y el seguimiento la aplaza (`CheckDeferred`). |
+| P1 | Pausar el último radar dejaba al planificador sin tareas y el escáner terminaba. | Wallapop y Vinted esperan con latido y recargan la configuración. |
+| P1 | Una restauración de copia interrumpida dejaba una BD parcial en la ruta final. | Se descomprime y verifica en un temporal del mismo sistema de archivos; el destino solo aparece tras `integrity_check = ok`. |
+
+## 4. Verificación y pendientes
+
+- **460/460 pruebas** con `tools/run_isolated.sh -m unittest discover -s tests/unit -p 'test_*.py'`, 9 nuevas en `tests/unit/test_vinted_session_refresh.py`. Compilación correcta y `config.json` con 21 radares.
+- **Prueba real** con la imagen de producción en un contenedor desechable, sin tocar los servicios: una sesión nueva lee 1.348 marcadores de producto; con un token caducado plantado, el cliente lo detecta, renueva la sesión y vuelve a leerlos.
+- **Restauración real** de `daily/sniper_20261124.db.gz`: `integrity_check = ok`, 874 filas en `deals`.
+- **Pendiente: desplegar.** Producción sigue ciega en Vinted hasta que se despliegue. Si hace falta recuperar la captura antes de revisar el arreglo, volver a desplegar la etiqueta actual (`tools/deploy.sh v2026.11.23-vinted.2 --skip-tests`) da otras 24 h. Nunca `docker compose restart` a mano. Tras desplegar el arreglo: comprobar `catalog_outcome = items` en las primeras consultas y **volver a comprobarlo pasadas 24 h**; en el log debe aparecer «El token de sesión caduca en breve: se abre una sesión nueva».
+- **Aviso de captura.** Con este código, la primera pausa de cada racha de lecturas fallidas envía a Discord «Catálogo de Vinted en pausa», y la primera lectura válida, «Catálogo de Vinted recuperado»: un aviso por racha, no uno cada 7 min. `ParserHealthTracker` recibe también los fallos. El *healthcheck* de Docker sigue midiendo solo el latido, de modo que un escáner ciego aparece *healthy* en `docker compose ps`.
+- **Coste del reintento.** El reintento ante `/session-refresh` es una petición más que no pasa por el `TokenBucket`. Está acotado: como mucho una por consulta, y tres fallos seguidos abren la pausa compartida.
+- **Riesgo heredado (A12-10).** Si se agotan los reintentos de Discord, no hay cola durable de reenvío. No explica este incidente.
+
+### Propuestas descartadas
+
+- Emular la renovación con `refresh_token_web`: es un endpoint no verificado. Una sesión anónima nueva está comprobada y no cuesta peticiones extra.
+- Cambiar ahora la huella de red o subir cuotas: no hay evidencia de bloqueo.
+
+---
+
+<details>
+<summary>Informe histórico del 12 de noviembre de 2026, conservado con su estado original</summary>
+
 # Conclusión de Auditoría Adversarial
 
 - **Fecha:** 2026-11-12
@@ -223,4 +298,4 @@ Se conservan los descartes del informe del 2026-11-09 y se incorporan los de est
 - **[No reabrir — arreglos anteriores]:** Los seis hallazgos del informe del 2026-11-09 constaban como aplicados. Se conservan su contexto y pruebas históricas; A12-07 trata el coste del cargador, no deshace la corrección anterior de la fórmula de ofertas. Los IDs A12-* distinguen este plan de aquellos ID-01 a ID-06.
 - **[Fuera del plan quirúrgico — calibración comercial]:** La valoración P2P, probabilidad de cierre, coste del tiempo y ROI realizado deben contrastarse con feedback y operaciones verificadas. El histórico disponible no demuestra por sí solo el precio final ni autoriza cambiar los topes de compra o el presupuesto IA.
 
-
+</details>

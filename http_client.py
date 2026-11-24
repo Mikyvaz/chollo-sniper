@@ -7,6 +7,8 @@ Capa HTTP coherente con sesiones persistentes por hilo y huella TLS/JA3 actual (
 - Una sesión curl_cffi.requests.Session por plataforma e hilo (threading.local).
 """
 
+import base64
+import json
 import os
 import time
 import random
@@ -15,6 +17,7 @@ import fcntl
 import math
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 import requests as standard_http
 from curl_cffi import requests
 
@@ -237,6 +240,16 @@ def retry_after_seconds(value):
             return 0
 
 
+class SharedPauseResponse(standard_http.Response):
+    """Respuesta local: el plazo compartido impidió hacer la petición."""
+
+
+def marketplace_requires_pause(response):
+    return response.status_code in (401, 403, 405, 429) or (
+        response.status_code == 503 and bool(response.headers.get("Retry-After"))
+    )
+
+
 class MarketplaceClient:
     """Cliente HTTP ordinario. La pausa por plataforma es común a los contenedores y sobrevive al reinicio."""
 
@@ -258,35 +271,102 @@ class MarketplaceClient:
             until = max(until, os.fstat(f.fileno()).st_mtime)
             os.utime(f.fileno(), (until, until))
 
-    def _request(self, method, url, kwargs):
+    def remaining_pause(self):
         try:
             until = self.pause_file.stat().st_mtime
         except FileNotFoundError:
-            until = 0
-        remaining = math.ceil(until - time.time())
-        if remaining > 0:
-            response = standard_http.Response()
-            response.status_code = 429
-            response.headers["Retry-After"] = str(remaining)
-            response.url = url
-            return response
+            return 0
+        return max(0, math.ceil(until - time.time()))
 
+    def reset_session(self):
+        """Descarta la sesión (y sus cookies) de este hilo; la siguiente petición abre otra."""
+        session = getattr(self._local, "session", None)
+        if session is None:
+            return
+        try:
+            session.close()
+        except Exception:
+            pass
+        del self._local.session
+
+    def _session(self):
         if not hasattr(self._local, "session"):
             self._local.session = standard_http.Session()
             proxy = os.environ.get("PROXY_URL", "").strip()
             if proxy:
                 self._local.session.proxies.update({"http": proxy, "https": proxy})
             self._local.session.headers.update({"User-Agent": "wallapop-sniper/1.0", "Accept-Language": "es-ES"})
-        response = getattr(self._local.session, method)(url, **kwargs)
-        if response.status_code in (401, 403, 405, 429) or (
-            response.status_code == 503 and response.headers.get("Retry-After")
-        ):
+        return self._local.session
+
+    def _request(self, method, url, kwargs):
+        remaining = self.remaining_pause()
+        if remaining > 0:
+            response = SharedPauseResponse()
+            response.status_code = 429
+            response.headers["Retry-After"] = str(remaining)
+            response.url = url
+            return response
+
+        response = getattr(self._session(), method)(url, **kwargs)
+        if marketplace_requires_pause(response):
             self.pause(response.headers.get("Retry-After"))
         return response
 
 
+VINTED_TOKEN_COOKIE = "access_token_web"
+VINTED_TOKEN_MARGIN_S = 600
+
+
+def jwt_expiry(token):
+    """Campo `exp` de un JWT sin verificar la firma; None si no se puede leer."""
+    try:
+        payload = str(token).split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        exp = json.loads(base64.urlsafe_b64decode(payload)).get("exp")
+        return float(exp) if exp is not None else None
+    except (IndexError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def is_session_refresh(response):
+    """Vinted redirige a /session-refresh cuando el token de acceso de la sesión ha caducado."""
+    return urlsplit(str(getattr(response, "url", "") or "")).path.startswith("/session-refresh")
+
+
+class VintedDocClient(MarketplaceClient):
+    """La cookie access_token_web dura 7 días, pero el JWT que contiene caduca a las 24 h.
+
+    Un navegador lo renueva con JavaScript; esta sesión no. Con el token caducado, Vinted responde
+    307 → /session-refresh con HTTP 200 y sin anuncios. La sesión se renueva antes de que caduque
+    y, si aun así llega la redirección, se repite la petición una vez con una sesión nueva.
+    """
+
+    def _token_expiring(self):
+        session = getattr(self._local, "session", None)
+        if session is None:
+            return False
+        limit = time.time() + VINTED_TOKEN_MARGIN_S
+        for cookie in session.cookies:
+            if cookie.name == VINTED_TOKEN_COOKIE:
+                exp = jwt_expiry(cookie.value)
+                if exp is not None and exp <= limit:
+                    return True
+        return False
+
+    def _request(self, method, url, kwargs):
+        if self._token_expiring():
+            print("[VINTED] El token de sesión caduca en breve: se abre una sesión nueva.")
+            self.reset_session()
+        response = super()._request(method, url, kwargs)
+        if not isinstance(response, SharedPauseResponse) and is_session_refresh(response):
+            print("[VINTED] Sesión caducada (/session-refresh): se repite la petición con una sesión nueva.")
+            self.reset_session()
+            response = super()._request(method, url, kwargs)
+        return response
+
+
 wallapop_client = MarketplaceClient("wallapop")
-vinted_doc_client = MarketplaceClient("vinted")
+vinted_doc_client = VintedDocClient("vinted")
 secondary_clients = {name: MarketplaceClient(name) for name in ("MILANUNCIOS", "EBAY", "CASHCONVERTERS", "TODOCOLECCION")}
 cex_client = MarketplaceClient("cex")
 

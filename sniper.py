@@ -489,6 +489,10 @@ def main():
             drop_pct = float(config.get("price_drop_threshold_pct", 15))
             drop_eur = float(config.get("price_drop_min_eur", 10))
 
+        if not scheduler.tasks:
+            sleep_with_heartbeat(max(1, SCAN_INTERVAL))
+            continue
+
         # Cooldown no bloqueante (P3-3): Si Wallapop está en cooldown, saltar escaneo manteniendo vivo el contenedor
         if health_monitor.is_in_cooldown():
             rem = health_monitor.get_remaining_cooldown()

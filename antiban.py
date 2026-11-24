@@ -528,14 +528,15 @@ class ParserHealthTracker:
         self.platform_alert_cooldown = alert_cooldown
 
     def record_success(self, platform, query, items_count=1, health_monitor=None):
-        """Llamado cuando un fetcher obtiene 1 o más ítems correctamente."""
+        """Una lectura válida termina la racha de errores de la consulta, incluso si está vacía."""
         with self._lock:
             plat = platform.upper()
             key = (plat, str(query).strip().lower())
             was_alerted = self.alerted.get(key, False)
             self.consecutive_empty[key] = 0
             self.alerted[key] = False
-            self.platform_empty_rounds[plat] = 0
+            if items_count:
+                self.platform_empty_rounds[plat] = 0
 
         if was_alerted and health_monitor:
             title = f"✅ [PARSER RECUPERADO] {platform}: Búsqueda normalizada"
@@ -1250,14 +1251,18 @@ class QueryScheduler:
         """Reprograma task con next_due = now + cadencia_efectiva * mult * uniform(0.85, 1.15).
 
         `yield_count`: candidatos reales que trajo este sondeo (anuncios nuevos que superan los filtros
-        locales). Alimenta el reparto adaptativo; con 0 o sin `adaptive` el comportamiento no cambia.
+        locales). Un catálogo válido vacío aporta 0. None indica que no se pudo observar el catálogo.
         """
         now = float(self._clock())
         if self.bucket is not None and task.grants_mark >= 0:
             used = int(getattr(self.bucket, "grants", 0) or 0) - task.grants_mark
             task.cost += 0.25 * (min(4.0, max(1.0, float(used))) - task.cost)
         task.grants_mark = -1
-        self._observe_yield(task, yield_count, now)
+        if yield_count is None:
+            # La próxima lectura válida inicia otra ventana de observación.
+            task.last_done = 0
+        else:
+            self._observe_yield(task, yield_count, now)
         recompute_s = float((self.adaptive or {}).get("recompute_s") or ADAPTIVE_DEFAULTS["recompute_s"])
         if self._last_fit is None or (now - self._last_fit) >= recompute_s:
             self._fit_intervals()

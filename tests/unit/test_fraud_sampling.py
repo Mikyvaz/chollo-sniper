@@ -236,6 +236,32 @@ class TestBackoffIsolation(unittest.TestCase):
         self.assertEqual(checked, ["w1"])
         self.assertEqual(stats["checked"], 1)
 
+    def test_shared_scanner_pause_defers_vinted_without_starting_tracker_backoff(self):
+        self.add("vin", "VINTED", 30)
+        ot._backoff_until.clear()
+        with mock.patch.object(ot.vinted_doc_client, "remaining_pause", return_value=45) as remaining, \
+             mock.patch.object(ot, "_wait_pace"), mock.patch.object(ot, "register_new_alerts", return_value=0), \
+             mock.patch.dict(ot.CHECKERS, {"VINTED": mock.Mock(return_value=ot._result("available", 200))}):
+            self.assertEqual(ot.run_cycle(self.conn)["checked"], 0)
+            ot.CHECKERS["VINTED"].assert_not_called()
+            self.assertNotIn("VINTED", ot._backoff_until)
+            remaining.return_value = 0
+            self.assertEqual(ot.run_cycle(self.conn)["checked"], 1)
+
+    def test_pause_during_pacing_keeps_check_pending(self):
+        self.add("vin", "VINTED", 30)
+        ot._backoff_until.clear()
+        import http_client
+        paused = http_client.SharedPauseResponse()
+        paused.status_code = 429
+        with mock.patch.object(ot.vinted_doc_client, "remaining_pause", return_value=0), \
+             mock.patch.object(ot.vinted_doc_client, "get", return_value=paused), \
+             mock.patch.object(ot, "register_new_alerts", return_value=0), mock.patch.object(ot, "_wait_pace"):
+            stats = ot.run_cycle(self.conn)
+            self.assertEqual((stats["checked"], stats["throttled"]), (0, 0))
+            self.assertNotIn("VINTED", ot._backoff_until)
+            self.assertEqual(self.conn.execute("SELECT checks_done FROM alert_outcomes").fetchone()[0], 0)
+
     def test_seller_checks_reach_wallapop_behind_5_blocked_vinted(self):
         for i in range(5):
             self.add(f"v{i}", "VINTED", 3000 - i, seller_id=f"sv{i}")

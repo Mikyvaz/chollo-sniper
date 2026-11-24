@@ -6,6 +6,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import date
 from unittest import mock
 
@@ -136,6 +137,51 @@ class TestDailyBackup(unittest.TestCase):
     def test_main_returns_nonzero_on_failure(self):
         rc = bk.main(["--db", os.path.join(self.root, "no_existe.db"), "--dest", self.dest])
         self.assertEqual(rc, 1)
+
+    def test_failed_restore_leaves_destination_free_for_retry(self):
+        manifest = bk.run(self.db, self.dest)
+        valid = os.path.join(self.dest, manifest["file"])
+        with open(valid, "rb") as f:
+            truncated = f.read()[:-4]
+        damaged = os.path.join(self.root, "danada.db.gz")
+        for label, content in (("truncada", truncated), ("vacía", gzip.compress(b"")),
+                               ("SQLite inválido", gzip.compress(b"invalid sqlite data" * 20))):
+            with self.subTest(label=label):
+                target = os.path.join(self.root, f"{label}.db")
+                with open(damaged, "wb") as f:
+                    f.write(content)
+                with self.assertRaises(bk.BackupError):
+                    bk.verify(damaged, target)
+                self.assertFalse(os.path.lexists(target))
+                res = bk.verify(valid, target)
+                self.assertEqual(res["counts"]["deals"], 3)
+                with closing(sqlite3.connect(target)) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM deals").fetchone()[0], 3)
+
+    def test_integrity_failure_does_not_publish(self):
+        manifest = bk.run(self.db, self.dest)
+        target = os.path.join(self.root, "restaurada.db")
+        with mock.patch.object(bk, "integrity", return_value="árbol dañado"):
+            with self.assertRaises(bk.BackupError):
+                bk.verify(os.path.join(self.dest, manifest["file"]), target)
+        self.assertFalse(os.path.lexists(target))
+
+    def test_another_writer_winning_during_verification_is_preserved(self):
+        manifest = bk.run(self.db, self.dest)
+        target = os.path.join(self.root, "restaurada.db")
+        counts = bk._counts
+
+        def write_other_file(conn):
+            result = counts(conn)
+            with open(target, "wb") as f:
+                f.write(b"destino de otro proceso")
+            return result
+
+        with mock.patch.object(bk, "_counts", side_effect=write_other_file):
+            with self.assertRaises(bk.BackupError):
+                bk.verify(os.path.join(self.dest, manifest["file"]), target)
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), b"destino de otro proceso")
 
 
 if __name__ == "__main__":

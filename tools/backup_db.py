@@ -29,7 +29,9 @@ import sqlite3
 import sys
 import tempfile
 import time
+import zlib
 from datetime import date, datetime
+from urllib.parse import quote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DB = os.path.join(ROOT, "data", "sniper.db")
@@ -226,18 +228,32 @@ def run(db_path, dest, today=None, label=None, config=None,
 
 def verify(gz_path, restore_to=None):
     """Descomprime una copia, pasa integrity_check y cuenta filas. Con restore_to deja la BD restaurada allí."""
-    if restore_to and os.path.exists(restore_to):
+    if restore_to and os.path.lexists(restore_to):
         raise BackupError(f"no se sobrescribe un archivo existente: {restore_to}")
-    with tempfile.TemporaryDirectory() as td:
-        out = restore_to or os.path.join(td, "restaurada.db")
-        with gzip.open(gz_path, "rb") as fi, open(out, "wb") as fo:
-            shutil.copyfileobj(fi, fo, 1 << 20)
-        ok = integrity(out)
-        conn = sqlite3.connect(f"file:{out}?mode=ro", uri=True)
-        try:
-            counts = _counts(conn)
-        finally:
-            conn.close()
+    parent = os.path.dirname(os.path.abspath(restore_to)) if restore_to else None
+    try:
+        with tempfile.TemporaryDirectory(dir=parent) as td:
+            out = os.path.join(td, "restaurada.db")
+            with gzip.open(gz_path, "rb") as fi, open(out, "wb") as fo:
+                shutil.copyfileobj(fi, fo, 1 << 20)
+                if not fo.tell():
+                    raise BackupError("la copia descomprimida está vacía")
+                if restore_to:
+                    fo.flush()
+                    os.fsync(fo.fileno())
+            db_path = quote(out)
+            ok = integrity(db_path)
+            if ok != "ok":
+                raise BackupError(f"integrity_check de la copia: {str(ok)[:200]}")
+            with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
+                counts = _counts(conn)
+            if restore_to:
+                try:
+                    os.link(out, restore_to)
+                except FileExistsError:
+                    raise BackupError(f"no se sobrescribe un archivo existente: {restore_to}") from None
+    except (OSError, EOFError, zlib.error, sqlite3.Error) as e:
+        raise BackupError(f"error verificando la copia: {e}") from e
     return {"file": gz_path, "integrity": ok, "counts": counts, "restored_to": restore_to}
 
 
