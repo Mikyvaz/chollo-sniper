@@ -27,6 +27,8 @@
 
 **Pendiente de desplegar.** Esta rama lleva también A-063 a A-070, que tampoco están en producción.
 
+**A-071 comprobado en producción** (`v2026.11.24-vinted-sesion`, desplegado el 24/11 a las 17:17): más de 40 h después, Vinted sigue leyendo (480 anuncios nuevos entre las 05:00 y las 11:00 del 26/11) y avisando (34 alertas el 25/11).
+
 **Pendientes**:
 - eBay no lee ningún anuncio desde el 19/11 (DataDome 403 y pausas de 12 h; 19 fallos seguidos).
 - Milanuncios sigue pausado hasta el 02/12. Las cajas y los disipadores dependen hoy solo de Wallapop.

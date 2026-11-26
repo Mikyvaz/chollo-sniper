@@ -1504,7 +1504,15 @@
             "8go",
             "8 go"
           ],
-          "max_price": 1
+          "max_price": 1,
+          "unless_any": [
+            "12gb",
+            "12 gb",
+            "16gb",
+            "16 gb",
+            "24gb",
+            "24 gb"
+          ]
         },
         {
           "match_any": [
@@ -1513,7 +1521,11 @@
             "rtx3060ti",
             "rtx3060 ti"
           ],
-          "max_price": 1
+          "max_price": 1,
+          "unless_any": [
+            "12gb",
+            "12 gb"
+          ]
         },
         {
           "match_any": [
@@ -1551,6 +1563,16 @@
             "3060ti",
             "rtx3060ti",
             "rtx3060 ti"
+          ],
+          "max_price": 220,
+          "ref_price": 320
+        },
+        {
+          "match_any": [
+            "3060 12gb",
+            "3060 12 gb",
+            "rtx3060 12gb",
+            "rtx3060 12 gb"
           ],
           "max_price": 220,
           "ref_price": 320
