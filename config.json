@@ -1461,9 +1461,9 @@
     },
     {
       "id": "rtx_gpus",
-      "name": "🧠 Gráficas RTX (3060 12GB / 4060 Ti 16GB / 5060 Ti 16GB / 3090 24GB)",
+      "name": "🧠 [PERSONAL] Gráficas RTX (3060 12GB / 4060 Ti 16GB / 5060 Ti 16GB / 3090 24GB)",
       "enabled": true,
-      "mode": "resale",
+      "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
       "require_submodel_match": true,
@@ -1606,8 +1606,8 @@
           "ref_price": 1350
         }
       ],
-      "cex_cash_ref": "Efectivo CeX (26/11/2026): RTX 3060 12GB 207-268€ | 5060 Ti 16GB 438-505€ | 3090 24GB 891-978€",
-      "est_resale": "3060 12GB 300-340€ | 4060 Ti 16GB 500-570€ | 5060 Ti 16GB 600-675€ | 3090 ~1.350€",
+      "cex_cash_ref": "Uso personal · Topes: 3060 12GB 220€ | 4060 Ti 16GB 350€ | 5060 Ti 16GB 450€ | 3090 850€ · Efectivo CeX 26/11: 3060 207-268€ | 5060 Ti 438-505€ | 3090 891-978€",
+      "est_resale": "Compra para uso propio · precio habitual en la ficha de cada modelo",
       "ai_valuation_guide": "RECHAZA versiones de 8GB, RTX 3060 Ti, 4060/5060 sin Ti, PCs completos, portátiles, embalaje vacío, artefactos o sin probar. Solo gráfica de sobremesa completa y funcional: RTX 3060 12GB, RTX 4060 Ti 16GB, RTX 5060 Ti 16GB o RTX 3090 24GB. identified_model con modelo y memoria ('RTX 4060 Ti 16GB'). cex_search_query: 'GeForce RTX 3060 12GB', 'GeForce RTX 4060 Ti 16GB', 'GeForce RTX 5060 Ti 16GB' o 'GeForce RTX 3090 24GB'.",
       "must_contain_any": [
         "3060",
@@ -1656,9 +1656,9 @@
     },
     {
       "id": "pc_cpus",
-      "name": "🧩 Procesadores Intel con gráfica (i5-12400 / i5-12600K / i5-13500)",
+      "name": "🧩 [PERSONAL] Procesadores Intel con gráfica (i5-12400 / i5-12600K / i5-13500)",
       "enabled": true,
-      "mode": "resale",
+      "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
       "require_submodel_match": true,
@@ -1717,8 +1717,8 @@
           "ref_price": 170
         }
       ],
-      "cex_cash_ref": "Efectivo CeX (26/11/2026): 55€ (12400) | 59€ (12600K) | 77€ (13500): por debajo del tope, reventa P2P",
-      "est_resale": "12400 ~90€ | 12600K ~120€ | 13500 160-180€",
+      "cex_cash_ref": "Uso personal · Topes de chollo: 12400 65€ | 12600k 90€ | 13500 130€",
+      "est_resale": "Compra para uso propio · precio habitual en la ficha de cada modelo",
       "ai_valuation_guide": "RECHAZA versiones F/KF/T/H (sin gráfica o de portátil), PCs completos, portátiles, combos con placa, pines doblados o sin probar. Solo el procesador suelto y funcional con gráfica integrada: Intel Core i5-12400, i5-12600K o i5-13500. identified_model exacto ('Intel Core i5-12400'); cex_search_query igual.",
       "must_contain_any": [
         "12400",
@@ -1753,9 +1753,9 @@
     },
     {
       "id": "pc_motherboards",
-      "name": "🧩 Placas base DDR4 (ASUS PRIME B760-PLUS D4 / H770-PLUS D4 / MSI PRO Z690-A DDR4)",
+      "name": "🧩 [PERSONAL] Placas base DDR4 (ASUS PRIME B760-PLUS D4 / H770-PLUS D4 / MSI PRO Z690-A DDR4)",
       "enabled": true,
-      "mode": "resale",
+      "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
       "require_submodel_match": true,
@@ -1804,8 +1804,8 @@
           "ref_price": 145
         }
       ],
-      "cex_cash_ref": "CeX no compra placas base: reventa P2P",
-      "est_resale": "B760-PLUS D4 80-90€ | H770-PLUS D4 100-130€ | Z690-A DDR4 130-160€",
+      "cex_cash_ref": "Uso personal · Topes de chollo: b760 60€ | h770 80€ | z690 100€",
+      "est_resale": "Compra para uso propio · precio habitual en la ficha de cada modelo",
       "ai_valuation_guide": "RECHAZA versiones DDR5, TUF/ROG/Strix, pines del socket doblados, PCs completos o sin probar. Solo placa suelta y funcional: ASUS PRIME B760-PLUS D4, ASUS PRIME H770-PLUS D4 o MSI PRO Z690-A DDR4 (también WIFI DDR4). identified_model exacto con la versión DDR4 ('ASUS PRIME B760-PLUS D4'). Valora si trae chapa I/O.",
       "must_contain_any": [
         "prime b760 plus",
@@ -1839,9 +1839,9 @@
     },
     {
       "id": "pc_ram",
-      "name": "🧩 RAM DDR4 3200 sobremesa (32GB 2x16 / 64GB 2x32 · Kingston / Crucial / Samsung / Corsair)",
+      "name": "🧩 [PERSONAL] RAM DDR4 3200 sobremesa (32GB 2x16 / 64GB 2x32 · Kingston / Crucial / Samsung / Corsair)",
       "enabled": true,
-      "mode": "resale",
+      "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
       "require_submodel_match": true,
@@ -1915,8 +1915,8 @@
           "ref_price": 130
         }
       ],
-      "cex_cash_ref": "CeX: sin ficha fiable para kits sueltos: reventa P2P",
-      "est_resale": "32GB 2x16 ~130€ | 64GB 2x32 ~245€",
+      "cex_cash_ref": "Uso personal · Topes de chollo: 64gb 170€ | 32gb 90€",
+      "est_resale": "Compra para uso propio · precio habitual en la ficha de cada modelo",
       "ai_valuation_guide": "RECHAZA SO-DIMM de portátil, ECC registrada (RDIMM/LRDIMM), DDR3/DDR5, menos de 3200 MHz y marcas distintas de Kingston, Crucial, Samsung o Corsair. Solo kit DDR4 UDIMM de sobremesa de 2 módulos: 32GB (2x16) o 64GB (2x32), 3200 MHz (3600 vale). identified_model: marca, capacidad y kit ('Crucial 32GB 2x16 DDR4 3200'). Indica en visual_notes si es 1,2 V y si lleva RGB (mejor sin RGB).",
       "must_contain_any": [
         "ddr4"
@@ -1956,9 +1956,9 @@
     },
     {
       "id": "pc_cases",
-      "name": "🧩 Cajas ATX Fractal (Define R5 / Define R6 / Meshify 2)",
+      "name": "🧩 [PERSONAL] Cajas ATX Fractal (Define R5 / Define R6 / Meshify 2)",
       "enabled": true,
-      "mode": "resale",
+      "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
       "require_submodel_match": true,
@@ -2005,8 +2005,8 @@
           "ref_price": 95
         }
       ],
-      "cex_cash_ref": "CeX no compra cajas de PC: reventa P2P",
-      "est_resale": "Define R5 50-70€ | Define R6 55-80€ | Meshify 2 80-110€",
+      "cex_cash_ref": "Uso personal · Topes de chollo: define r5 35€ | define r6 40€ | meshify 2 60€",
+      "est_resale": "Compra para uso propio · precio habitual en la ficha de cada modelo",
       "ai_valuation_guide": "RECHAZA versiones Compact/Mini/Nano/Lite, PCs montados con componentes, cristal roto o piezas sueltas. La torre vacía ES el producto: Fractal Design Define R5, Define R6 o Meshify 2 completa (paneles y frontal). identified_model exacto ('Fractal Design Define R5'). Valora ventiladores y accesorios incluidos.",
       "must_contain_any": [
         "define r5",
@@ -2042,9 +2042,9 @@
     },
     {
       "id": "pc_coolers",
-      "name": "🧩 Disipador Thermalright Peerless Assassin 120 SE",
+      "name": "🧩 [PERSONAL] Disipador Thermalright Peerless Assassin 120 SE",
       "enabled": true,
-      "mode": "resale",
+      "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
       "require_submodel_match": true,
@@ -2074,8 +2074,8 @@
           "ref_price": 20
         }
       ],
-      "cex_cash_ref": "CeX no compra disipadores: reventa P2P",
-      "est_resale": "~20€",
+      "cex_cash_ref": "Uso personal · Topes de chollo: peerless assassin 15€",
+      "est_resale": "Compra para uso propio · precio habitual en la ficha de cada modelo",
       "ai_valuation_guide": "RECHAZA ventiladores sueltos, solo anclajes o disipadores de otros modelos. Solo el disipador Thermalright Peerless Assassin 120 (SE, White o Digital) completo, con sus dos ventiladores y anclajes. identified_model exacto ('Thermalright Peerless Assassin 120 SE').",
       "must_contain_any": [
         "peerless assassin",

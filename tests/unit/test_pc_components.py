@@ -2,6 +2,7 @@
 
 - product_kind = "pc_component": la placa base, la caja o el disipador son el producto (no despiece).
 - alert_rule = "price_cap": se avisa si el precio no supera el tope del modelo identificado, sin margen mínimo.
+- Todos son compra para uso propio (mode = "personal"), decidido por el usuario el 26/11/2026.
 """
 import sqlite3
 import unittest
@@ -25,10 +26,11 @@ def ai(model, valid=True, conf="alta", est=0):
             "estimated_resale_price": est}
 
 
-def math(radar, price, model, landed=None, cex=None, est=0):
+def math(radar, price, model, landed=None, cex=None, est=0, **overrides):
     data = ai(model, est=est)
+    target = dict(TARGETS[radar], **overrides)
     res = ce.evaluate_deal_math_and_score(price=price, landed_cost=landed if landed is not None else price,
-                                          target=TARGETS[radar], ai_data=data, cex_data=cex)
+                                          target=target, ai_data=data, cex_data=cex)
     return res, data
 
 
@@ -50,7 +52,8 @@ class TestConfig(unittest.TestCase):
                 for c in t["submodel_price_caps"]:
                     if c["max_price"] > 5:
                         self.assertGreater(c["ref_price"], c["max_price"])
-        self.assertEqual(TARGETS["hdd_server_storage"]["mode"], "personal")
+                self.assertEqual(t["mode"], "personal")
+                self.assertIn("PERSONAL", t["name"])
 
 
 class TestFiltrosComponentes(unittest.TestCase):
@@ -202,14 +205,19 @@ class TestTopeDeChollo(unittest.TestCase):
         (ok, *_rest), _ = math("rtx_gpus", 300, "RTX 4060 Ti 8GB")
         self.assertFalse(ok)
 
-    def test_nota_10_solo_con_respaldo_real_de_cex(self):
+    def test_nota_10_solo_con_respaldo_real_de_cex_y_en_reventa(self):
         cex = {"cash": 250.0, "voucher": 300.0, "sell": 375.0, "box_name": "MSI GeForce RTX 3060 Ventus 2X 12G OC"}
-        (ok, score, *_r), data = math("rtx_gpus", 210, "RTX 3060 12GB", landed=220, cex=cex)
+        (ok, score, *_r), data = math("rtx_gpus", 210, "RTX 3060 12GB", landed=220, cex=cex, mode="resale")
         self.assertTrue(ok)
         self.assertEqual(score, 10)
         self.assertTrue(ce.is_top_deal(data["deal_type"], score, "resale"))
-        (ok, score, *_r), _ = math("rtx_gpus", 210, "RTX 3060 12GB", landed=220)
+        (ok, score, *_r), _ = math("rtx_gpus", 210, "RTX 3060 12GB", landed=220, mode="resale")
         self.assertEqual(score, 8)
+        # Compra personal: nunca «compra asistida» (nota 10 / ntfy prioridad 5), aunque CeX pague más
+        (ok, score, *_r), data = math("rtx_gpus", 210, "RTX 3060 12GB", landed=220, cex=cex)
+        self.assertTrue(ok)
+        self.assertLess(score, 10)
+        self.assertFalse(ce.is_top_deal(data["deal_type"], score, "personal"))
 
     def test_hdd_personal_no_depende_de_la_estimacion_de_la_ia(self):
         # La IA estima 180 € (por debajo del precio): en modo ahorro se habría descartado.
@@ -237,9 +245,10 @@ class TestTopeDeChollo(unittest.TestCase):
         self.assertEqual(data["deal_type"], "high_risk_opportunity")
 
     def test_pre_gate_cex_no_filtra_radares_por_tope(self):
-        ok, reason = ce.pre_gate_cex_offer_margin(None, {"price": 200, "title": "RTX 3060 12GB"}, TARGETS["rtx_gpus"])
-        self.assertTrue(ok)
-        self.assertEqual(reason, "price_cap_radar")
+        item = {"price": 200, "title": "RTX 3060 12GB"}
+        self.assertEqual(ce.pre_gate_cex_offer_margin(None, item, TARGETS["rtx_gpus"]), (True, "personal_or_no_price"))
+        resale = dict(TARGETS["rtx_gpus"], mode="resale")
+        self.assertEqual(ce.pre_gate_cex_offer_margin(None, item, resale), (True, "price_cap_radar"))
 
 
 class TestAvisoSonoro(unittest.TestCase):

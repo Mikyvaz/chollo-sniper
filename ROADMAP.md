@@ -9,6 +9,8 @@
 - Se llevaba 79 de los 135 avisos sonoros, mientras que en la New 3DS se escapaban chollos por llegar tarde.
 - Radar en pausa (`enabled:false`), sin borrarlo.
 
+**Todos los radares de componentes son compra para uso propio** (`mode: "personal"`, decisión del usuario del 26/11): gráficas, procesadores, placas, RAM, cajas, disipador y HDD. Avisan con sonido al llegar al tope, sin margen mínimo (respetando el límite por hora y las reglas de seguridad), y nunca como «compra asistida».
+
 **`alert_rule: "price_cap"`** (`_evaluate_price_cap_deal`):
 - Cada submodelo tiene un `max_price` (tope de chollo) y un `ref_price` (precio habitual).
 - Se aprueba si el precio no supera el tope del modelo que identifica la IA, sin margen mínimo ni regateo.
