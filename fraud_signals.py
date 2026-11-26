@@ -29,6 +29,7 @@ except ImportError:
 
 from text_rules import norm as _norm_text, has_token as _has_token, first_token as _first_token, _negated as _is_negated
 from text_rules import redact_secrets as _redact
+from text_rules import PC_COMPONENT_WORDS, is_pc_component_kind
 from http_client import wallapop_client, vinted_doc_client
 from antiban import get_platform_bucket, acquire_item_token as _acquire_item_token
 
@@ -120,6 +121,9 @@ DEFECT_CONTEXT_PATTERNS = tuple(re.compile(p) for p in (
 
 # 5. Prefijos y títulos que delatan accesorios o cajas vacías
 from text_rules import ACCESSORY_TITLE_PREFIXES  # noqa: E402  (definición única, A12-09)
+
+# En radares de componentes de PC (product_kind = "pc_component") «placa base» es el producto, no un defecto.
+DEFECT_TOKENS_PC_COMPONENT = tuple(t for t in DEFECT_TOKENS if t not in PC_COMPONENT_WORDS)
 
 
 # ==================== DETECCIÓN DE TELÉFONOS (P2-1) ====================
@@ -1189,7 +1193,7 @@ def evaluate_seller_risk(seller_or_item, price=None, platform=""):
 
 def evaluate_fraud_risk(
     title="", description="", price=0.0, cex_cash=0.0, raw_images=None,
-    radar_id="", conn=None, platform="", item_id="", seller=None, **kwargs
+    radar_id="", conn=None, platform="", item_id="", seller=None, product_kind="", **kwargs
 ):
     """
     Motor Unificado de Detección de Fraude en Capas v1.1 (TASK-05).
@@ -1216,6 +1220,7 @@ def evaluate_fraud_risk(
         platform_str = str(item_obj.get("platform") or platform or "")
         item_id_str = str(item_obj.get("id") or item_obj.get("item_id") or item_id or "")
         radar_id_str = str(target_obj.get("id") or target_obj.get("name") or radar_id or "")
+        product_kind = target_obj.get("product_kind") or product_kind
         seller_obj = item_obj.get("seller") or {
             "seller_id": item_obj.get("seller_id"),
             "seller_reviews_count": item_obj.get("seller_reviews_count"),
@@ -1239,6 +1244,7 @@ def evaluate_fraud_risk(
         platform_str = str(item_obj.get("platform") or platform or "")
         item_id_str = str(item_obj.get("id") or item_obj.get("item_id") or item_id or "")
         radar_id_str = str(target_obj.get("id") or target_obj.get("name") or radar_id or "")
+        product_kind = target_obj.get("product_kind") or product_kind
         seller_obj = item_obj.get("seller") or {
             "seller_id": item_obj.get("seller_id"),
             "seller_reviews_count": item_obj.get("seller_reviews_count"),
@@ -1302,7 +1308,8 @@ def evaluate_fraud_risk(
         })
 
     # 5. Defectos o averías de hardware (tokens con negación + reglas contextuales)
-    defect_hit = _first_token(text_n, DEFECT_TOKENS)
+    defect_tokens = DEFECT_TOKENS_PC_COMPONENT if is_pc_component_kind(product_kind) else DEFECT_TOKENS
+    defect_hit = _first_token(text_n, defect_tokens)
     if defect_hit is None:
         ctx_m = next((m for m in (p.search(text_n) for p in DEFECT_CONTEXT_PATTERNS) if m), None)
         defect_hit = ctx_m.group(0) if ctx_m else None

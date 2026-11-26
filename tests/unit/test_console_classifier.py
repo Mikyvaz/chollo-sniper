@@ -10,7 +10,8 @@ from text_rules import classify_console_listing
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 REJECT = ("game_only", "accessory_only", "out_of_scope")
 CFG = ce.load_config()
-TARGETS = {t["id"]: t for t in CFG["targets"]}
+# El radar de PS5 está pausado desde el 26/11/2026 (enabled=false); sus reglas de texto se siguen probando.
+TARGETS = {t["id"]: dict(t, enabled=True) for t in CFG["targets"]}
 GB = CFG["global_blacklist"]
 
 

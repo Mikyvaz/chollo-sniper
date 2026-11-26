@@ -659,7 +659,8 @@ def main():
                     fraud_eval = evaluate_fraud_risk(
                         title, desc, price, radar_id=target.get("id", ""),
                         conn=conn, platform="WALLAPOP", item_id=item_id,
-                        seller=seller, cex_cash=item["_pre_cex"].get("cash", 0)
+                        seller=seller, cex_cash=item["_pre_cex"].get("cash", 0),
+                        product_kind=target.get("product_kind", ""),
                     )
 
                     if fraud_eval.get("is_fraud") or fraud_eval.get("should_block") or fraud_eval.get("risk", 0) >= 4:

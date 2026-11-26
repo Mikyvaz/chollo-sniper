@@ -148,12 +148,14 @@
   "targets": [
     {
       "id": "hdd_server_storage",
-      "name": "🗄️ [PERSONAL SERVIDOR] HDD 3.5\" SATA / NAS (>1TB: 2TB a 16TB)",
+      "name": "🗄️ [PERSONAL SERVIDOR] HDD 3.5\" SATA CMR (Exos / Ultrastar / Toshiba MG · 3TB a 16TB)",
       "enabled": true,
       "mode": "personal",
+      "alert_rule": "price_cap",
+      "product_kind": "pc_component",
+      "require_submodel_match": true,
       "tier": "hot",
       "offer_sniping": false,
-      "min_savings_eur": 25,
       "platforms": [
         "wallapop",
         "vinted",
@@ -161,41 +163,36 @@
         "milanuncios",
         "cashconverters"
       ],
-      "keywords": "disco duro hdd 2tb 4tb 6tb 8tb nas",
+      "keywords": "seagate exos ultrastar toshiba mg",
       "wallapop_keywords": [
-        "disco duro 2tb",
-        "disco duro 4tb",
-        "disco duro 8tb",
-        "wd red",
-        "seagate ironwolf"
+        "seagate exos",
+        "ultrastar",
+        "toshiba mg07",
+        "toshiba mg08"
       ],
       "vinted_keywords": [
-        "hdd 2tb",
-        "hdd 4tb",
-        "wd red",
-        "seagate ironwolf"
+        "seagate exos",
+        "ultrastar"
       ],
       "multi_keywords": [
-        "disco duro 2tb",
-        "disco duro 4tb",
-        "disco duro 6tb",
-        "disco duro 8tb",
-        "wd red",
-        "seagate ironwolf"
+        "seagate exos",
+        "ultrastar",
+        "toshiba mg07",
+        "toshiba mg08"
       ],
       "min_price": 15,
-      "max_price": 145,
+      "max_price": 300,
       "submodel_price_caps": [
         {
           "match_any": [
             "1tb",
             "1 tb",
-            "1000gb",
-            "1000 gb"
-          ],
-          "unless_any": [
             "2tb",
             "2 tb",
+            "1000gb",
+            "2000gb"
+          ],
+          "unless_any": [
             "3tb",
             "3 tb",
             "4tb",
@@ -205,33 +202,44 @@
             "8tb",
             "8 tb",
             "10tb",
+            "10 tb",
             "12tb",
+            "12 tb",
             "14tb",
-            "16tb"
+            "14 tb",
+            "16tb",
+            "16 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb"
           ],
           "max_price": 1
         },
         {
           "match_any": [
-            "2tb",
-            "2 tb",
-            "2000gb"
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb"
           ],
-          "unless_any": [
-            "3tb",
-            "4tb",
-            "6tb",
-            "8tb",
-            "10tb",
-            "12tb",
-            "14tb",
-            "16tb",
-            "lote",
-            "pack",
-            "x2",
-            "2x"
+          "max_price": 1
+        },
+        {
+          "match_any": [
+            "mg07",
+            "mg07aca"
           ],
-          "max_price": 35
+          "max_price": 200,
+          "ref_price": 300
         },
         {
           "match_any": [
@@ -241,18 +249,34 @@
           ],
           "unless_any": [
             "4tb",
+            "4 tb",
             "6tb",
+            "6 tb",
             "8tb",
+            "8 tb",
             "10tb",
+            "10 tb",
             "12tb",
+            "12 tb",
             "14tb",
+            "14 tb",
             "16tb",
+            "16 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb",
             "lote",
             "pack",
             "x2",
             "2x"
           ],
-          "max_price": 45
+          "max_price": 40,
+          "ref_price": 75
         },
         {
           "match_any": [
@@ -261,18 +285,35 @@
             "4000gb"
           ],
           "unless_any": [
+            "3tb",
+            "3 tb",
             "6tb",
+            "6 tb",
             "8tb",
+            "8 tb",
             "10tb",
+            "10 tb",
             "12tb",
+            "12 tb",
             "14tb",
+            "14 tb",
             "16tb",
+            "16 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb",
             "lote",
             "pack",
             "x2",
             "2x"
           ],
-          "max_price": 65
+          "max_price": 65,
+          "ref_price": 120
         },
         {
           "match_any": [
@@ -281,69 +322,282 @@
             "6000gb"
           ],
           "unless_any": [
+            "3tb",
+            "3 tb",
+            "4tb",
+            "4 tb",
             "8tb",
+            "8 tb",
             "10tb",
+            "10 tb",
             "12tb",
+            "12 tb",
             "14tb",
+            "14 tb",
             "16tb",
+            "16 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb",
             "lote",
             "pack",
             "x2",
             "2x"
           ],
-          "max_price": 90
+          "max_price": 80,
+          "ref_price": 130
+        },
+        {
+          "match_any": [
+            "8tb",
+            "8 tb",
+            "8000gb"
+          ],
+          "unless_any": [
+            "3tb",
+            "3 tb",
+            "4tb",
+            "4 tb",
+            "6tb",
+            "6 tb",
+            "10tb",
+            "10 tb",
+            "12tb",
+            "12 tb",
+            "14tb",
+            "14 tb",
+            "16tb",
+            "16 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb",
+            "lote",
+            "pack",
+            "x2",
+            "2x"
+          ],
+          "max_price": 110,
+          "ref_price": 150
+        },
+        {
+          "match_any": [
+            "10tb",
+            "10 tb"
+          ],
+          "unless_any": [
+            "3tb",
+            "3 tb",
+            "4tb",
+            "4 tb",
+            "6tb",
+            "6 tb",
+            "8tb",
+            "8 tb",
+            "12tb",
+            "12 tb",
+            "14tb",
+            "14 tb",
+            "16tb",
+            "16 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb",
+            "lote",
+            "pack",
+            "x2",
+            "2x"
+          ],
+          "max_price": 170,
+          "ref_price": 250
+        },
+        {
+          "match_any": [
+            "12tb",
+            "12 tb"
+          ],
+          "unless_any": [
+            "3tb",
+            "3 tb",
+            "4tb",
+            "4 tb",
+            "6tb",
+            "6 tb",
+            "8tb",
+            "8 tb",
+            "10tb",
+            "10 tb",
+            "14tb",
+            "14 tb",
+            "16tb",
+            "16 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb",
+            "lote",
+            "pack",
+            "x2",
+            "2x"
+          ],
+          "max_price": 240,
+          "ref_price": 330
+        },
+        {
+          "match_any": [
+            "14tb",
+            "14 tb"
+          ],
+          "unless_any": [
+            "3tb",
+            "3 tb",
+            "4tb",
+            "4 tb",
+            "6tb",
+            "6 tb",
+            "8tb",
+            "8 tb",
+            "10tb",
+            "10 tb",
+            "12tb",
+            "12 tb",
+            "16tb",
+            "16 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb",
+            "lote",
+            "pack",
+            "x2",
+            "2x"
+          ],
+          "max_price": 270,
+          "ref_price": 380
+        },
+        {
+          "match_any": [
+            "16tb",
+            "16 tb"
+          ],
+          "unless_any": [
+            "3tb",
+            "3 tb",
+            "4tb",
+            "4 tb",
+            "6tb",
+            "6 tb",
+            "8tb",
+            "8 tb",
+            "10tb",
+            "10 tb",
+            "12tb",
+            "12 tb",
+            "14tb",
+            "14 tb",
+            "18tb",
+            "18 tb",
+            "20tb",
+            "20 tb",
+            "22tb",
+            "22 tb",
+            "24tb",
+            "24 tb",
+            "lote",
+            "pack",
+            "x2",
+            "2x"
+          ],
+          "max_price": 300,
+          "ref_price": 420
         }
       ],
-      "cex_cash_ref": "Uso Personal Homelab • Ref mercado usado: 2TB (~45-55€) | 4TB (~75-95€) | 6TB (~115-135€) | 8TB+ (~150-195€)",
-      "est_resale": "Ahorro Directo Servidor",
-      "ai_valuation_guide": "MODO COMPRA PERSONAL PARA SERVIDOR LINUX: El usuario busca discos duros mecánicos HDD de capacidad 2TB, 3TB, 4TB, 6TB, 8TB, 10TB, 12TB, 14TB o 16TB con interfaz SATA III (preferiblemente 3.5 pulgadas internos o externos de escritorio fácilmente extraíbles) en buen estado de salud SMART. 1) RECHAZA SIEMPRE discos de 1TB o menos (rechaza 500GB, 1TB, etc.), discos con interfaz empresarial SAS (12Gb/s SAS no funciona en placa SATA normal sin controladora HBA), discos con sectores reasignados/pendientes (CrystalDiskInfo en 'Riesgo' o 'Malo') y carcasas vacías. 2) Modelos TOP priorizados (CMR/NAS/Enterprise SATA): WD Red Plus / Red Pro, WD Ultrastar / Gold / Purple, Seagate IronWolf / IronWolf Pro / Exos 7E8 / Exos X16 SATA, Toshiba N300 / MG Series, HGST Ultrastar SATA. 3) Distingue en identified_model la capacidad exacta ('HDD 2TB', 'HDD 4TB', 'HDD 8TB', etc.) y el modelo/marca para aplicar la valoración automática. 4) Es chollo válido si el disco está funcional con salud 'Bueno' en CrystalDiskInfo o pocas horas de uso sin sectores defectuosos.",
+      "cex_cash_ref": "Uso personal servidor • Topes de chollo: 3TB 40€ | 4TB 65€ | 6TB 80€ | 8TB 110€ | 10TB 170€ | 12TB 240€ (Toshiba MG07 200€) | 14TB 270€ | 16TB 300€",
+      "est_resale": "Compra para servidor propio (precio pedido habitual 2026 en la ficha de cada capacidad)",
+      "ai_valuation_guide": "RECHAZA: interfaz SAS (Toshiba MG..SCA, HGST/WD HUH72..AL4xxx/AL5xxx, Seagate ..NM002G/NM004G), SMART en Riesgo o sectores reasignados, menos de 3TB o más de 16TB, 2.5\", lotes y carcasas. Solo HDD 3.5\" SATA CMR de servidor: Seagate Exos, WD/HGST Ultrastar (HC310-HC550) o Toshiba MG (MG04-MG10, ..ACA). identified_model: marca, familia y capacidad ('Seagate Exos X16 12TB'). Indica horas de uso si aparecen.",
       "must_contain_any": [
-        "2tb",
-        "2 tb",
-        "3tb",
-        "3 tb",
-        "4tb",
-        "4 tb",
-        "6tb",
-        "6 tb",
-        "8tb",
-        "8 tb",
-        "10tb",
-        "10 tb",
-        "12tb",
-        "12 tb",
-        "14tb",
-        "14 tb",
-        "16tb",
-        "16 tb",
-        "2000gb",
-        "4000gb"
+        "exos",
+        "ultrastar",
+        "mg04",
+        "mg05",
+        "mg06",
+        "mg07",
+        "mg08",
+        "mg09",
+        "mg10",
+        "mg04aca",
+        "mg05aca",
+        "mg06aca",
+        "mg07aca",
+        "mg08aca",
+        "mg09aca",
+        "mg10aca",
+        "hc310",
+        "hc320",
+        "hc510",
+        "hc520",
+        "hc530",
+        "hc550",
+        "huh72",
+        "hus72",
+        "hua72",
+        "st4000nm",
+        "st6000nm",
+        "st8000nm",
+        "st10000nm",
+        "st12000nm",
+        "st14000nm",
+        "st16000nm"
       ],
       "blacklist": [
-        "120gb",
-        "240gb",
-        "250gb",
-        "320gb",
-        "480gb",
-        "500gb",
-        "512gb",
-        "750gb",
-        "st1000",
-        "wd10ezex",
-        "wd10efrx",
+        "sas",
         "interfaz sas",
         "disco sas",
-        "12gb/s sas",
+        "12gb/s",
+        "sas 12g",
         "10k rpm",
         "15k rpm",
         "riesgo",
         "sectores defectuosos",
         "sectores reasignados",
-        "crystaldisk riesgo",
+        "sectores pendientes",
         "solo carcasa",
         "caja externa",
         "docking station",
-        "funda disco"
+        "funda disco",
+        "2.5\"",
+        "2,5\"",
+        "2.5 pulgadas",
+        "2,5 pulgadas",
+        "portatil",
+        "portátil",
+        "nas completo",
+        "synology",
+        "qnap",
+        "busco",
+        "compro"
       ],
       "shipping_tier": "standard"
     },
@@ -1207,103 +1461,624 @@
     },
     {
       "id": "rtx_gpus",
-      "name": "🧠 Tarjetas Gráficas RTX (3060 12GB / 3060 Ti / 3070 / 4060)",
+      "name": "🧠 Gráficas RTX (3060 12GB / 4060 Ti 16GB / 5060 Ti 16GB / 3090 24GB)",
       "enabled": true,
       "mode": "resale",
+      "alert_rule": "price_cap",
+      "product_kind": "pc_component",
+      "require_submodel_match": true,
+      "must_contain_in_title": true,
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
         "wallapop",
+        "vinted",
         "milanuncios",
         "cashconverters",
         "ebay"
       ],
-      "keywords": "rtx 3060 3070 3080 4060",
+      "keywords": "rtx 3060 12gb 4060 ti 16gb 5060 ti 3090",
       "wallapop_keywords": [
-        "rtx 3060",
-        "rtx 3070",
-        "rtx 3080",
-        "rtx 4060",
-        "rtx 4070"
+        "rtx 3060 12gb",
+        "rtx 4060 ti 16gb",
+        "rtx 5060 ti",
+        "rtx 3090"
       ],
       "vinted_keywords": [
-        "rtx 3060",
-        "rtx 3070"
+        "rtx 3060 12gb",
+        "rtx 3090"
       ],
       "multi_keywords": [
-        "rtx 3060",
-        "rtx 3070",
-        "rtx 3080",
-        "rtx 4060"
+        "rtx 3060 12gb",
+        "rtx 4060 ti 16gb",
+        "rtx 5060 ti",
+        "rtx 3090"
       ],
-      "min_price": 75,
-      "max_price": 175,
+      "min_price": 100,
+      "max_price": 850,
       "submodel_price_caps": [
         {
           "match_any": [
             "8gb",
-            "8 gb"
+            "8 gb",
+            "8go",
+            "8 go"
           ],
-          "unless_any": [
-            "3060 ti",
-            "3060ti",
-            "3070",
-            "3080",
-            "4060",
-            "4070",
-            "12gb"
-          ],
-          "max_price": 100
-        },
-        {
-          "match_any": [
-            "3060"
-          ],
-          "unless_any": [
-            "ti",
-            "3070",
-            "3080",
-            "4060",
-            "4070"
-          ],
-          "max_price": 115
+          "max_price": 1
         },
         {
           "match_any": [
             "3060 ti",
             "3060ti",
-            "3070"
+            "rtx3060ti",
+            "rtx3060 ti"
+          ],
+          "max_price": 1
+        },
+        {
+          "match_any": [
+            "4060",
+            "rtx4060"
           ],
           "unless_any": [
-            "3080",
-            "4060",
-            "4070"
+            "4060 ti",
+            "4060ti",
+            "rtx4060ti",
+            "rtx4060 ti"
           ],
-          "max_price": 152
+          "max_price": 1
+        },
+        {
+          "match_any": [
+            "5060",
+            "rtx5060"
+          ],
+          "unless_any": [
+            "5060 ti",
+            "5060ti",
+            "rtx5060ti",
+            "rtx5060 ti"
+          ],
+          "max_price": 1
+        },
+        {
+          "match_any": [
+            "3060",
+            "rtx3060"
+          ],
+          "unless_any": [
+            "3060 ti",
+            "3060ti",
+            "rtx3060ti",
+            "rtx3060 ti"
+          ],
+          "max_price": 220,
+          "ref_price": 320
+        },
+        {
+          "match_any": [
+            "4060 ti",
+            "4060ti",
+            "rtx4060ti",
+            "rtx4060 ti"
+          ],
+          "max_price": 350,
+          "ref_price": 535
+        },
+        {
+          "match_any": [
+            "5060 ti",
+            "5060ti",
+            "rtx5060ti",
+            "rtx5060 ti"
+          ],
+          "max_price": 450,
+          "ref_price": 640
+        },
+        {
+          "match_any": [
+            "3090",
+            "rtx3090"
+          ],
+          "max_price": 850,
+          "ref_price": 1350
         }
       ],
-      "cex_cash_ref": "122€ (3060 12GB) | 156€ (3060 Ti) | 162€ (3070) | 188€ (4060) | 237€ (3080) en CeX",
-      "est_resale": "165€ - 295€",
-      "ai_valuation_guide": "Verifica en las fotos que sea la tarjeta gráfica de escritorio completa y funcional (no caja vacía ni disipador suelto). Distingue en identified_model si es 'RTX 3060 8GB', 'RTX 3060 12GB', 'RTX 3060 Ti', 'RTX 3070', 'RTX 4060' o 'RTX 4060 Ti'. En cex_search_query usa 'GeForce RTX 3060 12GB', 'GeForce RTX 3060 Ti 8GB', 'GeForce RTX 3070 8GB' o 'GeForce RTX 4060 8GB'.",
+      "cex_cash_ref": "Efectivo CeX (26/11/2026): RTX 3060 12GB 207-268€ | 5060 Ti 16GB 438-505€ | 3090 24GB 891-978€",
+      "est_resale": "3060 12GB 300-340€ | 4060 Ti 16GB 500-570€ | 5060 Ti 16GB 600-675€ | 3090 ~1.350€",
+      "ai_valuation_guide": "RECHAZA versiones de 8GB, RTX 3060 Ti, 4060/5060 sin Ti, PCs completos, portátiles, embalaje vacío, artefactos o sin probar. Solo gráfica de sobremesa completa y funcional: RTX 3060 12GB, RTX 4060 Ti 16GB, RTX 5060 Ti 16GB o RTX 3090 24GB. identified_model con modelo y memoria ('RTX 4060 Ti 16GB'). cex_search_query: 'GeForce RTX 3060 12GB', 'GeForce RTX 4060 Ti 16GB', 'GeForce RTX 5060 Ti 16GB' o 'GeForce RTX 3090 24GB'.",
       "must_contain_any": [
         "3060",
-        "3070",
-        "3080",
-        "4060",
-        "4070"
+        "rtx3060",
+        "4060 ti",
+        "4060ti",
+        "rtx4060ti",
+        "rtx4060 ti",
+        "5060 ti",
+        "5060ti",
+        "rtx5060ti",
+        "rtx5060 ti",
+        "3090",
+        "rtx3090"
       ],
       "blacklist": [
         "solo caja",
+        "caja vacia",
+        "caja vacía",
         "solo disipador",
         "ventilador para",
         "waterblock",
         "bloque de agua",
+        "artefactos",
         "1050",
         "1060",
         "1650",
         "1660",
         "2060",
-        "artefactos"
+        "pc completo",
+        "ordenador completo",
+        "equipo completo",
+        "torre completa",
+        "pc gaming completo",
+        "vendo pc",
+        "vendo ordenador",
+        "portatil",
+        "portátil",
+        "laptop",
+        "sin probar",
+        "para piezas",
+        "busco",
+        "compro"
+      ],
+      "shipping_tier": "standard"
+    },
+    {
+      "id": "pc_cpus",
+      "name": "🧩 Procesadores Intel con gráfica (i5-12400 / i5-12600K / i5-13500)",
+      "enabled": true,
+      "mode": "resale",
+      "alert_rule": "price_cap",
+      "product_kind": "pc_component",
+      "require_submodel_match": true,
+      "must_contain_in_title": true,
+      "tier": "standard",
+      "offer_sniping": false,
+      "platforms": [
+        "wallapop",
+        "milanuncios",
+        "ebay",
+        "cashconverters"
+      ],
+      "keywords": "i5 12400 i5 12600k i5 13500",
+      "wallapop_keywords": [
+        "i5 12400",
+        "i5 12600k",
+        "i5 13500"
+      ],
+      "multi_keywords": [
+        "i5 12400",
+        "i5 12600k",
+        "i5 13500"
+      ],
+      "min_price": 25,
+      "max_price": 130,
+      "submodel_price_caps": [
+        {
+          "match_any": [
+            "12400f",
+            "12600kf",
+            "13500t",
+            "13500h",
+            "12400t"
+          ],
+          "max_price": 1
+        },
+        {
+          "match_any": [
+            "12400"
+          ],
+          "max_price": 65,
+          "ref_price": 90
+        },
+        {
+          "match_any": [
+            "12600k"
+          ],
+          "max_price": 90,
+          "ref_price": 120
+        },
+        {
+          "match_any": [
+            "13500"
+          ],
+          "max_price": 130,
+          "ref_price": 170
+        }
+      ],
+      "cex_cash_ref": "Efectivo CeX (26/11/2026): 55€ (12400) | 59€ (12600K) | 77€ (13500): por debajo del tope, reventa P2P",
+      "est_resale": "12400 ~90€ | 12600K ~120€ | 13500 160-180€",
+      "ai_valuation_guide": "RECHAZA versiones F/KF/T/H (sin gráfica o de portátil), PCs completos, portátiles, combos con placa, pines doblados o sin probar. Solo el procesador suelto y funcional con gráfica integrada: Intel Core i5-12400, i5-12600K o i5-13500. identified_model exacto ('Intel Core i5-12400'); cex_search_query igual.",
+      "must_contain_any": [
+        "12400",
+        "12600k",
+        "13500"
+      ],
+      "blacklist": [
+        "12400f",
+        "12600kf",
+        "13500t",
+        "13500h",
+        "13500hx",
+        "12400t",
+        "pines doblados",
+        "pin doblado",
+        "pc completo",
+        "ordenador completo",
+        "equipo completo",
+        "torre completa",
+        "pc gaming completo",
+        "vendo pc",
+        "vendo ordenador",
+        "portatil",
+        "portátil",
+        "laptop",
+        "sin probar",
+        "para piezas",
+        "busco",
+        "compro"
+      ],
+      "shipping_tier": "standard"
+    },
+    {
+      "id": "pc_motherboards",
+      "name": "🧩 Placas base DDR4 (ASUS PRIME B760-PLUS D4 / H770-PLUS D4 / MSI PRO Z690-A DDR4)",
+      "enabled": true,
+      "mode": "resale",
+      "alert_rule": "price_cap",
+      "product_kind": "pc_component",
+      "require_submodel_match": true,
+      "must_contain_in_title": true,
+      "tier": "standard",
+      "offer_sniping": false,
+      "platforms": [
+        "wallapop",
+        "milanuncios",
+        "ebay",
+        "cashconverters"
+      ],
+      "keywords": "prime b760-plus prime h770-plus pro z690-a",
+      "wallapop_keywords": [
+        "prime b760-plus",
+        "prime h770-plus",
+        "pro z690-a"
+      ],
+      "multi_keywords": [
+        "prime b760-plus",
+        "prime h770-plus",
+        "pro z690-a"
+      ],
+      "min_price": 25,
+      "max_price": 100,
+      "submodel_price_caps": [
+        {
+          "match_any": [
+            "b760"
+          ],
+          "max_price": 60,
+          "ref_price": 85
+        },
+        {
+          "match_any": [
+            "h770"
+          ],
+          "max_price": 80,
+          "ref_price": 115
+        },
+        {
+          "match_any": [
+            "z690"
+          ],
+          "max_price": 100,
+          "ref_price": 145
+        }
+      ],
+      "cex_cash_ref": "CeX no compra placas base: reventa P2P",
+      "est_resale": "B760-PLUS D4 80-90€ | H770-PLUS D4 100-130€ | Z690-A DDR4 130-160€",
+      "ai_valuation_guide": "RECHAZA versiones DDR5, TUF/ROG/Strix, pines del socket doblados, PCs completos o sin probar. Solo placa suelta y funcional: ASUS PRIME B760-PLUS D4, ASUS PRIME H770-PLUS D4 o MSI PRO Z690-A DDR4 (también WIFI DDR4). identified_model exacto con la versión DDR4 ('ASUS PRIME B760-PLUS D4'). Valora si trae chapa I/O.",
+      "must_contain_any": [
+        "prime b760 plus",
+        "prime h770 plus",
+        "pro z690 a"
+      ],
+      "blacklist": [
+        "ddr5",
+        "tuf",
+        "strix",
+        "pines doblados",
+        "pin doblado",
+        "socket dañado",
+        "socket roto",
+        "pc completo",
+        "ordenador completo",
+        "equipo completo",
+        "torre completa",
+        "pc gaming completo",
+        "vendo pc",
+        "vendo ordenador",
+        "portatil",
+        "portátil",
+        "laptop",
+        "sin probar",
+        "para piezas",
+        "busco",
+        "compro"
+      ],
+      "shipping_tier": "standard"
+    },
+    {
+      "id": "pc_ram",
+      "name": "🧩 RAM DDR4 3200 sobremesa (32GB 2x16 / 64GB 2x32 · Kingston / Crucial / Samsung / Corsair)",
+      "enabled": true,
+      "mode": "resale",
+      "alert_rule": "price_cap",
+      "product_kind": "pc_component",
+      "require_submodel_match": true,
+      "must_contain_in_title": true,
+      "tier": "standard",
+      "offer_sniping": false,
+      "platforms": [
+        "wallapop",
+        "milanuncios",
+        "ebay",
+        "cashconverters"
+      ],
+      "keywords": "ddr4 32gb 3200 ddr4 64gb",
+      "wallapop_keywords": [
+        "ddr4 32gb 3200",
+        "ddr4 64gb"
+      ],
+      "multi_keywords": [
+        "ddr4 32gb 3200",
+        "ddr4 64gb"
+      ],
+      "min_price": 30,
+      "max_price": 170,
+      "submodel_price_caps": [
+        {
+          "match_any": [
+            "2x8",
+            "2x8gb",
+            "2 x 8gb",
+            "2x4",
+            "2x4gb",
+            "4x4",
+            "4x4gb",
+            "4x8",
+            "4x8gb",
+            "1x16",
+            "1x16gb"
+          ],
+          "max_price": 1
+        },
+        {
+          "match_any": [
+            "64gb",
+            "64 gb",
+            "2x32",
+            "2x32gb",
+            "2 x 32",
+            "2 x 32gb"
+          ],
+          "max_price": 170,
+          "ref_price": 245
+        },
+        {
+          "match_any": [
+            "32gb",
+            "32 gb",
+            "2x16",
+            "2x16gb",
+            "2 x 16",
+            "2 x 16gb"
+          ],
+          "unless_any": [
+            "64gb",
+            "64 gb",
+            "2x32",
+            "2x32gb",
+            "2 x 32",
+            "2 x 32gb"
+          ],
+          "max_price": 90,
+          "ref_price": 130
+        }
+      ],
+      "cex_cash_ref": "CeX: sin ficha fiable para kits sueltos: reventa P2P",
+      "est_resale": "32GB 2x16 ~130€ | 64GB 2x32 ~245€",
+      "ai_valuation_guide": "RECHAZA SO-DIMM de portátil, ECC registrada (RDIMM/LRDIMM), DDR3/DDR5, menos de 3200 MHz y marcas distintas de Kingston, Crucial, Samsung o Corsair. Solo kit DDR4 UDIMM de sobremesa de 2 módulos: 32GB (2x16) o 64GB (2x32), 3200 MHz (3600 vale). identified_model: marca, capacidad y kit ('Crucial 32GB 2x16 DDR4 3200'). Indica en visual_notes si es 1,2 V y si lleva RGB (mejor sin RGB).",
+      "must_contain_any": [
+        "ddr4"
+      ],
+      "blacklist": [
+        "sodimm",
+        "so-dimm",
+        "so dimm",
+        "rdimm",
+        "lrdimm",
+        "registered",
+        "registrada",
+        "ddr3",
+        "ddr5",
+        "2133mhz",
+        "2133 mhz",
+        "2400mhz",
+        "2400 mhz",
+        "2666mhz",
+        "2666 mhz",
+        "pc completo",
+        "ordenador completo",
+        "equipo completo",
+        "torre completa",
+        "pc gaming completo",
+        "vendo pc",
+        "vendo ordenador",
+        "portatil",
+        "portátil",
+        "laptop",
+        "sin probar",
+        "para piezas",
+        "busco",
+        "compro"
+      ],
+      "shipping_tier": "standard"
+    },
+    {
+      "id": "pc_cases",
+      "name": "🧩 Cajas ATX Fractal (Define R5 / Define R6 / Meshify 2)",
+      "enabled": true,
+      "mode": "resale",
+      "alert_rule": "price_cap",
+      "product_kind": "pc_component",
+      "require_submodel_match": true,
+      "must_contain_in_title": true,
+      "tier": "standard",
+      "offer_sniping": false,
+      "platforms": [
+        "wallapop",
+        "milanuncios"
+      ],
+      "keywords": "fractal define r5 fractal define r6 fractal meshify 2",
+      "wallapop_keywords": [
+        "fractal define r5",
+        "fractal define r6",
+        "fractal meshify 2"
+      ],
+      "multi_keywords": [
+        "fractal define r5",
+        "fractal define r6",
+        "fractal meshify 2"
+      ],
+      "min_price": 10,
+      "max_price": 60,
+      "submodel_price_caps": [
+        {
+          "match_any": [
+            "define r5"
+          ],
+          "max_price": 35,
+          "ref_price": 60
+        },
+        {
+          "match_any": [
+            "define r6"
+          ],
+          "max_price": 40,
+          "ref_price": 70
+        },
+        {
+          "match_any": [
+            "meshify 2"
+          ],
+          "max_price": 60,
+          "ref_price": 95
+        }
+      ],
+      "cex_cash_ref": "CeX no compra cajas de PC: reventa P2P",
+      "est_resale": "Define R5 50-70€ | Define R6 55-80€ | Meshify 2 80-110€",
+      "ai_valuation_guide": "RECHAZA versiones Compact/Mini/Nano/Lite, PCs montados con componentes, cristal roto o piezas sueltas. La torre vacía ES el producto: Fractal Design Define R5, Define R6 o Meshify 2 completa (paneles y frontal). identified_model exacto ('Fractal Design Define R5'). Valora ventiladores y accesorios incluidos.",
+      "must_contain_any": [
+        "define r5",
+        "define r6",
+        "meshify 2"
+      ],
+      "blacklist": [
+        "meshify 2 compact",
+        "meshify 2 mini",
+        "meshify 2 nano",
+        "meshify 2 lite",
+        "meshify 2 rgb compact",
+        "solo panel",
+        "solo el panel",
+        "solo frontal",
+        "con componentes",
+        "pc completo",
+        "ordenador completo",
+        "equipo completo",
+        "torre completa",
+        "pc gaming completo",
+        "vendo pc",
+        "vendo ordenador",
+        "portatil",
+        "portátil",
+        "laptop",
+        "sin probar",
+        "para piezas",
+        "busco",
+        "compro"
+      ],
+      "shipping_tier": "heavy"
+    },
+    {
+      "id": "pc_coolers",
+      "name": "🧩 Disipador Thermalright Peerless Assassin 120 SE",
+      "enabled": true,
+      "mode": "resale",
+      "alert_rule": "price_cap",
+      "product_kind": "pc_component",
+      "require_submodel_match": true,
+      "must_contain_in_title": true,
+      "tier": "standard",
+      "offer_sniping": false,
+      "platforms": [
+        "wallapop",
+        "milanuncios"
+      ],
+      "keywords": "peerless assassin",
+      "wallapop_keywords": [
+        "peerless assassin"
+      ],
+      "multi_keywords": [
+        "peerless assassin"
+      ],
+      "min_price": 5,
+      "max_price": 15,
+      "submodel_price_caps": [
+        {
+          "match_any": [
+            "peerless assassin",
+            "peerless"
+          ],
+          "max_price": 15,
+          "ref_price": 20
+        }
+      ],
+      "cex_cash_ref": "CeX no compra disipadores: reventa P2P",
+      "est_resale": "~20€",
+      "ai_valuation_guide": "RECHAZA ventiladores sueltos, solo anclajes o disipadores de otros modelos. Solo el disipador Thermalright Peerless Assassin 120 (SE, White o Digital) completo, con sus dos ventiladores y anclajes. identified_model exacto ('Thermalright Peerless Assassin 120 SE').",
+      "must_contain_any": [
+        "peerless assassin",
+        "peerless"
+      ],
+      "blacklist": [
+        "solo ventilador",
+        "ventilador suelto",
+        "solo kit",
+        "solo bracket",
+        "solo anclajes",
+        "pc completo",
+        "ordenador completo",
+        "equipo completo",
+        "torre completa",
+        "pc gaming completo",
+        "vendo pc",
+        "vendo ordenador",
+        "portatil",
+        "portátil",
+        "laptop",
+        "sin probar",
+        "para piezas",
+        "busco",
+        "compro"
       ],
       "shipping_tier": "standard"
     },
@@ -1660,8 +2435,8 @@
     },
     {
       "id": "ps5_consoles_gta6",
-      "name": "🎮 PlayStation 5 (Fat / Slim / Digital) - Alta Demanda GTA 6",
-      "enabled": true,
+      "name": "🎮 PlayStation 5 (Pausado: el 76 % de las alertas de Wallapop desaparecía sin venderse, red de estafas)",
+      "enabled": false,
       "mode": "resale",
       "tier": "hot",
       "offer_sniping": false,

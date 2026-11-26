@@ -165,6 +165,16 @@ class TestAlertPayload(unittest.TestCase):
         self.assertNotIn("flags", payload)
         self.assertEqual([f["name"] for f in embed["fields"]], ["Veredicto IA", "CeX", "Vendedor", "Acción"])
 
+    def test_snapshot_price_cap_alert_shows_cap_and_usual_price(self):
+        ai = {"deal_score": 8, "deal_type": "direct_chollo", "identified_model": "Intel Core i5-12400",
+              "visual_confidence": "alta", "visual_notes": "Procesador con su caja.", "price_cap_hit": True,
+              "price_cap": 65.0, "ref_price": 90.0}
+        payload = self._send_discord(ai_data=ai, price=60.0, landed_cost=64.0, net_profit=26.0, optimal_price=90.0,
+                                     cex_data={}, should_push=False, quiet_reason="margen < 40€")
+        _lines, embed = self._assert_common_discord_snapshot(payload, "Intel Core i5-12400", "60 €", "+26 €")
+        cex_field = next(f["value"] for f in embed["fields"] if f["name"] == "CeX")
+        self.assertTrue(cex_field.startswith("🎯 Tope de chollo: **65 €** · precio habitual **90 €**"), cex_field)
+
     def test_snapshot_offer_alert(self):
         ai = {
             "deal_score": 8,

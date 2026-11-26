@@ -7,7 +7,8 @@ from fraud_signals import evaluate_fraud_risk
 from text_rules import has_token, norm
 
 CFG = ce.load_config()
-TARGETS = {t["id"]: t for t in CFG["targets"]}
+# El radar de PS5 está pausado desde el 26/11/2026 (enabled=false); sus reglas de texto se siguen probando.
+TARGETS = {t["id"]: dict(t, enabled=True) for t in CFG["targets"]}
 GB = CFG["global_blacklist"]
 
 

@@ -37,6 +37,7 @@ HTTP_SESSION.mount("http://", _adapter)
 
 from text_rules import norm as _norm_text, has_token as _has_token, first_token as _first_token, classify_console_listing, redact_secrets as _redact_secrets
 from text_rules import ACCESSORY_TITLE_PREFIXES, GAME_TITLE_PREFIXES, is_game_radar, excluded_title_prefixes
+from text_rules import PC_COMPONENT_WORDS, is_pc_component_radar
 from fraud_signals import (
     evaluate_fraud_risk, log_fraud_event, detect_phone_number,
     calculate_dhash, check_and_record_image_hash,
@@ -2533,6 +2534,8 @@ SPARE_PARTS_AND_COMPONENTS = (
     "modulo wifi", "módulo wifi", "flex de encendido", "ventilador interno", "disipador",
     "fuente de alimentacion", "fuente de alimentación", "chasis interno"
 )
+# En radares de componentes de PC la placa, el disipador o la fuente son el producto; el despiece no.
+SPARE_PARTS_FOR_PC_COMPONENTS = tuple(t for t in SPARE_PARTS_AND_COMPONENTS if t not in PC_COMPONENT_WORDS)
 
 CONSOLE_STANDALONE_ACCESSORIES = (
     r"(?:^|[^\w\+\&])(?:mando|controller|manette|gamepad)\s+(?:rematch|pro|wireless|inalambrico|inalámbrico|bluetooth|usb|cable|para|pour|for|sans fil|sans-fil)\b",
@@ -2633,7 +2636,9 @@ def passes_filters(title, description, price, target, global_blacklist, extra_te
     radar_id = target.get("id", "")
 
     # Descarte de componentes internos, placas base y despiece (P7-1)
-    if _first_token(text_n, SPARE_PARTS_AND_COMPONENTS, negatable=False):
+    is_pc_component = is_pc_component_radar(target)
+    spare_tokens = SPARE_PARTS_FOR_PC_COMPONENTS if is_pc_component else SPARE_PARTS_AND_COMPONENTS
+    if _first_token(text_n, spare_tokens, negatable=False):
         return False
 
     # Descarte de mandos o docks sueltos en radares de consolas (P7-1)
@@ -2643,7 +2648,8 @@ def passes_filters(title, description, price, target, global_blacklist, extra_te
                 return False
 
     # Motor determinista de detección de fraude en capas (Capa 1: reglas de contacto/pago, Capa 2: vendedor)
-    f_res = evaluate_fraud_risk(clean_title, f"{clean_desc} {extra_text}", price, radar_id=radar_id, seller=seller)
+    f_res = evaluate_fraud_risk(clean_title, f"{clean_desc} {extra_text}", price, radar_id=radar_id, seller=seller,
+                                product_kind=target.get("product_kind", ""))
     if f_res["is_fraud"]:
         return False
 
@@ -2679,19 +2685,30 @@ def passes_filters(title, description, price, target, global_blacklist, extra_te
         return False
 
     must_any = target.get("must_contain_any", [])
-    if must_any and not _first_token(text_n, must_any, negatable=False, prefix=True):
+    # must_contain_in_title: el modelo debe ir en el título (una descripción con «también vendo una 3060»
+    # o «ddr4» no convierte una Xbox o un Chromebook en candidato).
+    must_text = _norm_text(clean_title) if target.get("must_contain_in_title") else text_n
+    if must_any and not _first_token(must_text, must_any, negatable=False, prefix=True):
         return False
 
     # Topes por submodelo (permitiendo hasta +30% para candidatos a Oferta/Regateo, salvo topes de bloqueo <= 5€)
+    require_model = bool(target.get("require_submodel_match"))
+    model_matched = False
     for cap_rule in target.get("submodel_price_caps", []):
         max_sub_p = float(cap_rule.get("max_price", 9999))
         allowed_sub_max = max_sub_p if max_sub_p <= 5 else round(max_sub_p * offer_mult)
-        if price > allowed_sub_max:
+        if price > allowed_sub_max or (require_model and max_sub_p > 5 and not model_matched):
             match_tokens = cap_rule.get("match_any", [])
             unless_tokens = cap_rule.get("unless_any", [])
             if any(_has_token(text_n, mt, negatable=False, prefix=True) for mt in match_tokens):
                 if not (unless_tokens and any(_has_token(text_n, ut, negatable=False, prefix=True) for ut in unless_tokens)):
-                    return False
+                    if price > allowed_sub_max:
+                        return False
+                    model_matched = True
+
+    # require_submodel_match: sin ningún modelo de los topes en el texto no hay a qué precio compararlo
+    if require_model and not model_matched:
+        return False
 
     return True
 
@@ -2720,12 +2737,23 @@ RADAR_ALLOWED_CEX_CATEGORIES = {
     "pokemon_ds_3ds_gba": ("juegos", "nintendo ds", "gameboy", "game boy", "3ds", "nintendo 3ds", "switch", "playstation"),
     "apple_high_liquidity": ("apple ipad", "tablets", "pc sobremesa - apple", "apple mac"),
     "rtx_gpus": ("tarjetas graficas", "componentes"),
+    # Componentes de PC: solo su categoría (una búsqueda «DDR4 32GB» en CeX devuelve PCs completos).
+    # CeX no cataloga placas base, cajas ni disipadores: sin ficha, el radar usa su ref_price.
+    "pc_cpus": ("procesadores",),
+    "pc_motherboards": ("placas base",),
+    "pc_ram": ("memoria",),
+    "pc_cases": ("cajas",),
+    "pc_coolers": ("refrigeracion", "disipadores"),
+    "hdd_server_storage": ("disco duro - 3.5", "discos duros 3.5"),
     "simracing_wheels": ("accesorios", "volantes", "playstation", "pc", "xbox"),
     "kindle_ereaders": ("ereaders", "tablets"),
     "switch2_consoles": ("consolas",),
     "psp_consoles": ("consolas",),
     "meta_quest_vr": ("vr",),
 }
+
+# Intel Core de 10.ª a 14.ª generación con su sufijo (12400, 12400f, 12600k, 12600kf, 13500t...)
+_CPU_MODEL_RE = re.compile(r"\b(1[0-4]\d{3}(?:kf|k|f|t|hx|h)?)\b")
 
 # Modelos de PSP que CeX paga distinto (E1000 «Street» ~37 € frente a ~80 € la 3000)
 _PSP_MODEL_TOKENS = ("1000", "2000", "3000", "e1000", "go")
@@ -2756,7 +2784,8 @@ CEX_CONSOLE_ACCESSORY_REJECT = (
 STRICT_MODEL_TOKENS = (
     "a6000", "a6100", "a6400", "zv-e10", "zve10", "x-t10", "xt10", "x-t20", "xt20",
     "x-t30", "xt30", "x100", "g7x", "g9x", "g5x", "sx720", "sx730", "sx740", "rx100",
-    "3060", "3070", "3080", "4060", "4070", "g29", "g920", "g923", "t300",
+    "3060", "3070", "3080", "4060", "4070", "5060", "3090", "g29", "g920", "g923", "t300",
+    "12400", "12600k", "13500",
     "heartgold", "soulsilver", "platino", "blanco 2", "negro 2", "esmeralda",
     "cristal", "rojo fuego", "verde hoja", "ags-001", "ags-101", "micro",
     "dsi xl", "steam deck", "rog ally", "legion go", "paperwhite", "oasis"
@@ -2902,6 +2931,17 @@ def _box_matches_query_and_radar(bname=None, cat="", clean_q=None, target=None, 
         if "super" in bname_norm.split() and "super" not in ctx_norm.split():
             return False
         if "12gb" in bname_l and ("8gb" in ctx_norm or "8 gb" in ctx_norm):
+            return False
+        # 4060 Ti / 5060 Ti existen con 8 y 16 GB y CeX paga muy distinto
+        if "8gb" in bname_l and ("16gb" in ctx_norm or "16 gb" in ctx_norm):
+            return False
+        if "16gb" in bname_l and ("8gb" in ctx_norm or "8 gb" in ctx_norm):
+            return False
+
+    if radar_id == "pc_cpus":
+        # i5-12400 frente a 12400F/12400T: CeX los paga distinto y solo el primero trae gráfica integrada
+        q_cpus, b_cpus = set(_CPU_MODEL_RE.findall(ctx_norm)), set(_CPU_MODEL_RE.findall(bname_norm))
+        if q_cpus and not (q_cpus & b_cpus):
             return False
 
     if radar_id == "simracing_wheels":
@@ -4130,6 +4170,9 @@ def _prescreen_not_product_examples(target):
     if is_game_radar(target):
         return ("caja vacía sin el juego, solo manual, reproducción o copia no original, funda, cables; "
                 "un juego original es el producto buscado")
+    if is_pc_component_radar(target):
+        return ("solo el embalaje sin el componente, solo manual o cables, PC completo, portátil, despiece; "
+                "el componente suelto es el producto buscado y en cajas de PC la torre es el producto")
     return "caja vacía, funda, manual, cables, juego suelto"
 
 
@@ -4138,6 +4181,10 @@ def _vision_photo_rule(target):
     if is_game_radar(target):
         return ("1. FOTOS: Radar de JUEGOS: un cartucho o juego original es el producto buscado. Si es reproducción o "
                 "copia, caja vacía sin el juego, o solo manual/funda -> is_valid_deal=false, has_defect_or_missing_parts=true.\n")
+    if is_pc_component_radar(target):
+        return ("1. FOTOS: Radar de COMPONENTES DE PC: el componente suelto es el producto (en cajas de PC, la torre). "
+                "Si solo hay embalaje, manual o cables, o es un PC completo o portátil -> is_valid_deal=false, "
+                "has_defect_or_missing_parts=true.\n")
     return ("1. FOTOS: Si solo hay juego/funda/caja vacía o consola incompleta (ej: Switch sin Joy-Cons) "
             "-> is_valid_deal=false, has_defect_or_missing_parts=true.\n")
 
@@ -4371,6 +4418,8 @@ def pre_gate_cex_offer_margin(conn, item, target, config=None):
 
     if price <= 0.0 or target.get("mode") == "personal":
         return True, "personal_or_no_price"
+    if is_price_cap_radar(target):
+        return True, "price_cap_radar"
 
     title = str(item.get("title") or "")
     desc = str(item.get("description") or item.get("desc") or "")
@@ -4983,6 +5032,50 @@ def classify_deal_tier(
     }
 
 
+def is_price_cap_radar(target) -> bool:
+    """Radar que avisa por tope de chollo por modelo: config.json -> targets[].alert_rule = "price_cap"."""
+    return isinstance(target, dict) and str(target.get("alert_rule") or "").strip().lower() == "price_cap"
+
+
+def _evaluate_price_cap_deal(price, landed_cost, target, ai_data, cex_data, cap, cap_rule, ai_est_price,
+                             vis_conf, mode):
+    """Veredicto de un radar «price_cap» ya validado por la IA (modelo correcto, sin defectos).
+
+    - Aprueba si price <= tope del submodelo identificado; no hay zona de regateo.
+    - Precio de referencia: ref_price del submodelo -> estimación de la IA -> PVP de CeX -> el propio precio.
+    - Nota 10 (compra asistida) solo si el efectivo de CeX cubre el coste puesto en casa + 12 € (arbitraje
+      real de nivel 1) y el radar no es personal; si no, 9 cuando el precio queda <= 85 % del tope y 8 en el resto.
+    """
+    ref_price = float((cap_rule or {}).get("ref_price") or 0)
+    cex_cash = float((cex_data or {}).get("cash") or 0) if isinstance(cex_data, dict) else 0.0
+    cex_sell = float((cex_data or {}).get("sell") or 0) if isinstance(cex_data, dict) else 0.0
+    optimal_price = round(ref_price or ai_est_price or cex_sell or float(price or 0), 2)
+    net = round(optimal_price - float(landed_cost or 0), 2)
+    ai_data["price_cap"] = cap
+    ai_data["ref_price"] = optimal_price
+    ai_data["recommended_offer"] = 0
+
+    if price > cap:
+        return False, 5, optimal_price, net, 0.0, f"Precio {price:.0f}€ por encima del tope de chollo ({cap:.0f}€)"
+
+    ai_data["price_cap_hit"] = True
+    if optimal_price >= 150.0 and 0 < price < 0.35 * optimal_price:
+        ai_data["deal_score"] = 7
+        ai_data["deal_type"] = "high_risk_opportunity"
+        ai_data["is_anomalously_low"] = True
+        return True, 7, optimal_price, net, 0.0, "OK_PRECIO_ANOMALO"
+
+    if mode != "personal" and vis_conf == "alta" and cex_cash >= float(landed_cost or 0) + 12.0:
+        score = 10
+    elif price <= 0.85 * cap:
+        score = 9
+    else:
+        score = 8
+    ai_data["deal_score"] = score
+    ai_data["deal_type"] = "direct_chollo"
+    return True, score, optimal_price, net, 0.0, "OK_TOPE_CHOLLO"
+
+
 def evaluate_deal_math_and_score(
     price, landed_cost, target, ai_data, cex_data,
     min_profit=None, min_personal_savings=25.0, min_score=8, filter_pro_seller=True,
@@ -5019,6 +5112,7 @@ def evaluate_deal_math_and_score(
     direct_max_cap = float(target.get("direct_buy_max_price") or target.get("max_price", 9999))
     id_text = f"{identified} {ai_data.get('cex_search_query', '')}".lower()
 
+    matched_cap_rule = None
     for cap_rule in target.get("submodel_price_caps", []):
         max_sub_p = float(cap_rule.get("max_price", 9999))
         match_tokens = cap_rule.get("match_any", [])
@@ -5027,11 +5121,23 @@ def evaluate_deal_math_and_score(
             if not (unless_tokens and any(_token_in_text(ut, id_text, prefix=True) for ut in unless_tokens)):
                 if max_sub_p <= 5:
                     return False, 1, 0.0, 0.0, 0.0, f"Submodelo '{identified}' bloqueado por configuración"
+                if matched_cap_rule is None or max_sub_p < direct_max_cap:
+                    matched_cap_rule = cap_rule
                 direct_max_cap = min(direct_max_cap, max_sub_p)
+
+    if target.get("require_submodel_match") and matched_cap_rule is None:
+        return False, 3, 0.0, 0.0, 0.0, f"Modelo '{identified or 'sin identificar'}' fuera de los buscados por el radar"
 
     ai_est_price = float(ai_data.get("estimated_resale_price", 0) or 0)
     allow_offers = bool(target.get("offer_sniping", True))
     max_haggle_discount_pct = float(target.get("max_haggle_discount_pct", 35.0))
+
+    # ==================== TOPE DE CHOLLO POR MODELO (alert_rule = "price_cap") ====================
+    # El usuario fija para cada modelo el precio de chollo (max_price) y el precio al que suele
+    # venderse (ref_price). Se avisa si el precio no supera el tope, sin exigir margen mínimo.
+    if is_price_cap_radar(target):
+        return _evaluate_price_cap_deal(price, landed_cost, target, ai_data, cex_data,
+                                        direct_max_cap, matched_cap_rule, ai_est_price, vis_conf, mode)
 
     # ==================== MODO COMPRA PERSONAL (SERVIDOR HOMELAB) ====================
     if mode == "personal":
@@ -5693,7 +5799,7 @@ def is_top_deal(deal_type, score, mode="resale"):
 
 
 def decide_alert_push(conn, platform, deal_type, net_profit, mode="resale", seller=None, valuation_confidence=None,
-                      score=None):
+                      score=None, price_cap_hit=False):
     """Decide si una alerta final debe sonar. Devuelve (push: bool, motivo_silencio: str)."""
     pol = get_notification_policy()
     plat = str(platform or "").upper()
@@ -5713,6 +5819,8 @@ def decide_alert_push(conn, platform, deal_type, net_profit, mode="resale", sell
         required = max(required, float(pol.get("push_offer_min_profit_eur", 80)))
     if top:
         required = float(pol.get("push_top_deal_min_profit_eur", 25))
+    if mode == "personal" and price_cap_hit:
+        required = float("-inf")  # compra para uso propio: el tope de chollo ya es el criterio
     if profit < required:
         reason = "regateo con margen" if deal_type == "offer_opportunity" else "margen"
         return False, f"{reason} < {required:g}€"
@@ -6715,7 +6823,7 @@ def send_discord_alert(
     )
     should_push, quiet_reason = decide_alert_push(conn, plat, deal_type, net_profit, mode=mode, seller=seller,
                                                 valuation_confidence=ai_data.get("valuation_confidence"),
-                                                score=score)
+                                                score=score, price_cap_hit=bool(ai_data.get("price_cap_hit")))
     ai_data["_alert_push"] = should_push
     top_deal = is_top_deal(deal_type, score, mode)
     save_alert_context(conn, deal_id, seller=seller, ai_data=ai_data, fraud_banner=fraud_banner,
@@ -6893,6 +7001,10 @@ def send_discord_alert(
             f"{_compact_text(target.get('cex_cash_ref', 'Sin referencia CeX'), 80)}\n"
             f"📈 Reventa P2P: **{p2p_market:.0f} €** (`{sign_p}{p2p_net:.0f} €`, ROI {p2p_roi:.0f}%) · [Buscar en CeX]({cex_link})"
         )[:450]
+
+    if ai_data.get("price_cap_hit"):  # radares por tope: el criterio del usuario, antes que CeX
+        cex_summary = (f"🎯 Tope de chollo: **{float(ai_data.get('price_cap') or 0):.0f} €** · "
+                       f"precio habitual **{float(ai_data.get('ref_price') or 0):.0f} €**\n{cex_summary}")[:450]
 
     seller_val = f"{_compact_text(seller_line.strip(), 170)}\n{loc_badge} · {ship_badge}"[:320]
 

@@ -167,8 +167,29 @@ def is_game_radar(target) -> bool:
     return isinstance(target, dict) and str(target.get("product_kind") or "").strip().lower() == "game"
 
 
+# Radares de componentes de PC (placas base, cajas, disipadores...): el «repuesto» es el producto.
+# config.json -> targets[].product_kind = "pc_component".
+PC_COMPONENT_TITLE_PREFIXES = ("caja ", "placa base ", "placa madre ", "motherboard ")
+PC_COMPONENT_WORDS = (
+    "placa base", "placa madre", "motherboard", "carte mere", "carte mère", "scheda madre", "mainboard",
+    "disipador", "ventilador interno", "fuente de alimentacion", "fuente de alimentación",
+)
+
+
+def is_pc_component_kind(product_kind) -> bool:
+    return str(product_kind or "").strip().lower() == "pc_component"
+
+
+def is_pc_component_radar(target) -> bool:
+    """Radar cuyo producto es un componente suelto de PC: config.json -> targets[].product_kind = "pc_component"."""
+    return isinstance(target, dict) and is_pc_component_kind(target.get("product_kind"))
+
+
 def excluded_title_prefixes(target) -> tuple:
-    """Prefijos que descartan un anuncio en este radar: sin los de juego si el radar busca juegos."""
+    """Prefijos que descartan un anuncio en este radar: sin los de juego si el radar busca juegos y
+    sin los de componente («caja », «placa base ») si el radar busca componentes de PC."""
     if is_game_radar(target):
         return tuple(p for p in ACCESSORY_TITLE_PREFIXES if p not in GAME_TITLE_PREFIXES)
+    if is_pc_component_radar(target):
+        return tuple(p for p in ACCESSORY_TITLE_PREFIXES if p not in PC_COMPONENT_TITLE_PREFIXES)
     return ACCESSORY_TITLE_PREFIXES

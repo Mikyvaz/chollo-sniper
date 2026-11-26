@@ -951,7 +951,8 @@ def main():
                     fraud_eval = evaluate_fraud_risk(
                         title, desc, base_price, radar_id=target.get("id", ""),
                         conn=conn, platform="VINTED", item_id=item_id,
-                        seller=item.get("seller"), cex_cash=item["_pre_cex"].get("cash", 0)
+                        seller=item.get("seller"), cex_cash=item["_pre_cex"].get("cash", 0),
+                        product_kind=target.get("product_kind", ""),
                     )
 
                     if fraud_eval.get("is_fraud") or fraud_eval.get("should_block") or fraud_eval.get("risk", 0) >= 4:

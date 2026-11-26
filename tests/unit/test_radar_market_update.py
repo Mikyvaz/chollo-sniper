@@ -31,6 +31,7 @@ class TestReloadKeepsOfferZone(unittest.TestCase):
             for t in cfg0["targets"]:
                 if t["id"] == "ps5_consoles_gta6":
                     t["offer_sniping"] = True
+                    t["enabled"] = True  # pausado en el repo desde el 26/11/2026; aquí solo importa la recarga
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(cfg0, f, ensure_ascii=False, indent=2)
             os.utime(path, (1000, 1000))

@@ -1,5 +1,38 @@
 # Hoja de ruta
 
+## 26/11/2026 · Fuera la PS5; radares de componentes de PC y HDD por tope de chollo
+
+**Datos del 31/10 al 26/11** (944 alertas):
+- La PS5 generaba el 58 % de las alertas y el 68 % de los bloqueos antifraude.
+- En Wallapop, el 76 % de sus alertas desaparecía sin marcarse como vendido.
+- Los 22 vendedores baneados o con la cuenta borrada eran de PS5.
+- Se llevaba 79 de los 135 avisos sonoros, mientras que en la New 3DS se escapaban chollos por llegar tarde.
+- Radar en pausa (`enabled:false`), sin borrarlo.
+
+**`alert_rule: "price_cap"`** (`_evaluate_price_cap_deal`):
+- Cada submodelo tiene un `max_price` (tope de chollo) y un `ref_price` (precio habitual).
+- Se aprueba si el precio no supera el tope del modelo que identifica la IA, sin margen mínimo ni regateo.
+- `require_submodel_match` descarta los modelos que no están en la lista. `must_contain_in_title` exige el modelo en el título.
+- La nota 10 (compra asistida) solo se da con el efectivo de CeX ≥ coste + 12 €.
+- En modo personal (HDD), llegar al tope basta para el aviso sonoro. Las reglas de 0 valoraciones y alto riesgo se mantienen.
+
+**`product_kind: "pc_component"`**: placa base, caja, disipador y fuente dejan de contarse como despiece en tres sitios: prefijos de título, `SPARE_PARTS_AND_COMPONENTS` y `DEFECT_TOKENS`. Las Puertas 1 y 2 tienen texto propio para estos radares. El resto de radares conserva su texto byte a byte, para no invalidar su caché de IA.
+
+**Radares**:
+- `rtx_gpus` reescrito con la 3060 12GB, la 4060 Ti 16GB, la 5060 Ti 16GB y la 3090. CeX paga hoy 207-268 € por una 3060 y 891-978 € por una 3090; los topes antiguos (3060 ≤115 €) estaban muertos.
+- Nuevos: `pc_cpus`, `pc_motherboards`, `pc_ram`, `pc_cases` y `pc_coolers`.
+- `hdd_server_storage`: solo Exos, Ultrastar y Toshiba MG de 3 a 16 TB, sin SAS. Los topes de 3 a 10 TB salen de la mediana de precios pedidos vista en `market_seen_items`.
+
+**Pruebas**: 491/491 (`test_pc_components.py`, más una prueba de la alerta con tope). Búsqueda real de solo lectura: la oferta es muy escasa (en toda España, «seagate exos» devuelve 2 anuncios y «fractal define r5» 1). La simulación del planificador no ralentiza los radares `hot`.
+
+**Pendiente de desplegar.** Esta rama lleva también A-063 a A-070, que tampoco están en producción.
+
+**Pendientes**:
+- eBay no lee ningún anuncio desde el 19/11 (DataDome 403 y pausas de 12 h; 19 fallos seguidos).
+- Milanuncios sigue pausado hasta el 02/12. Las cajas y los disipadores dependen hoy solo de Wallapop.
+- `market_seen_items` es común a todos los radares: un anuncio que descarta un radar queda visto para los demás que lo reciban en la misma búsqueda.
+- `ai_text` en `send_discord_alert` se construye y no se usa.
+
 ## 24/11/2026 · Vinted ciego a las 24 h de cada arranque (A-071)
 
 Desde el 19/11, el catálogo de Vinted usaba una sesión `requests` permanente. El JWT de `access_token_web` caduca a las 24 h y Vinted redirige entonces a `/session-refresh` (HTTP 200, sin anuncios). Hubo dos cortes: del 20/11 19:49 al 23/11 y desde el 24/11 09:45. `VintedDocClient` renueva la sesión antes de que caduque el token y repite una vez la petición si llega la redirección. Tres lecturas fallidas de catálogo pausan y descartan la sesión. Cada consulta registra `catalog_outcome` y `http_status`. Incluye también las correcciones de pausas, fichas, radar vacío y restauración de copias (ver `AUDIT_CONCLUSION.md`). Las rachas de lecturas fallidas avisan en Discord una vez (pausa) y al recuperarse. 460/460 pruebas. **Pendiente de desplegar** y de comprobar la captura pasadas 24 h. El *healthcheck* de Docker sigue midiendo solo el latido.
