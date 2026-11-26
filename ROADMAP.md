@@ -27,7 +27,7 @@
 
 **Pruebas**: 491/491 (`test_pc_components.py`, más una prueba de la alerta con tope). Búsqueda real de solo lectura: la oferta es muy escasa (en toda España, «seagate exos» devuelve 2 anuncios y «fractal define r5» 1). La simulación del planificador no ralentiza los radares `hot`.
 
-**Pendiente de desplegar.** Esta rama lleva también A-063 a A-070, que tampoco están en producción.
+**Desplegado como `v2026.11.26-componentes`** el 26/11 a las 13:00 (491/491 pruebas sobre la etiqueta). Incluye A-063 a A-070. La configuración se aplicó con `config_diff.py --apply` y la versión anterior quedó en `config_history`. Los cinco servicios pasaron el control de salud. En los 5 minutos siguientes no hubo errores, no se buscó ninguna PS5 y todas las consultas nuevas se sondearon. Vinted trajo 88 anuncios de «seagate exos» y 219 de «ultrastar»; ninguno entraba en los topes. Para volver atrás: `tools/deploy.sh v2026.11.24-vinted-sesion --skip-tests` y restaurar el `config_history/*pre-apply.json`.
 
 **A-071 comprobado en producción** (`v2026.11.24-vinted-sesion`, desplegado el 24/11 a las 17:17): más de 40 h después, Vinted sigue leyendo (480 anuncios nuevos entre las 05:00 y las 11:00 del 26/11) y avisando (34 alertas el 25/11).
 
