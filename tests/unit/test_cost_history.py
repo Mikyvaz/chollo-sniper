@@ -216,7 +216,7 @@ class BudgetCoherenceTest(HistoryBase):
 
     def test_budget_window_survives_rollup_and_purge(self):
         local = datetime.now(MADRID)
-        self.v2(ago(0, hours=0.5))
+        self.v2(ago(0, hours=1 / 60))  # un minuto: dentro del mes salvo en su primer minuto
         before = acct.readonly_budget_snapshot(self.conn, local, 1, 3)["month"]
         self.maintain()
         self.maintain()
