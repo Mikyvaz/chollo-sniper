@@ -293,8 +293,10 @@ class MigrationTest(unittest.TestCase):
                                           ).fetchone()[0])
 
     def test_no_mass_reevaluation_on_production_copy(self):
-        """Repite los anuncios vistos en los últimos 3 días (copia de producción) contra todos los radares activos
-        con el mismo precio y sin reserva: ninguno debe volver a evaluarse."""
+        """Repite los anuncios heredados (anteriores a 4A.1, sin huella ni first_seen_at) vistos en los últimos 3 días
+        contra todos los radares activos con el mismo precio y sin reserva: ninguno debe volver a evaluarse. Las filas
+        que 4A.1 ya ha tocado en producción (huella con descripción, anuncios nuevos) no se pueden reproducir con
+        solo el título y se excluyen."""
         src = os.environ.get("DB_PATH")
         if not src or not os.path.exists(src):
             self.skipTest("sin copia de la BD de producción")
@@ -309,19 +311,24 @@ class MigrationTest(unittest.TestCase):
             conn = fresh_db(path)
             rows = conn.execute("SELECT platform, item_id, title, price FROM market_seen_items WHERE platform IN "
                                 "('WALLAPOP', 'VINTED') AND state = 'seen' AND seen_at >= datetime('now', '-3 days')"
+                                "  AND first_seen_at IS NULL AND content_sig IS NULL"
                                 ).fetchall()
             targets = [t for t in ce.load_config().get("targets", []) if t.get("enabled", True)]
             if not rows or not targets:
                 self.skipTest("copia sin anuncios recientes o sin radares activos")
-            evaluate, t0, changes = 0, time.perf_counter(), conn.total_changes
+            evaluate, reasons, t0, changes = 0, {}, time.perf_counter(), conn.total_changes
             for plat, item_id, title, price in rows:
                 obs = evs.observe(conn, plat, item_id, title, price, content_sig=evs.content_signature(title))
                 for target in targets:
                     if plat.lower() in target.get("platforms", ["wallapop", "vinted"]):
-                        evaluate += evs.decide(conn, obs, target).action == "evaluate"
+                        dec = evs.decide(conn, obs, target)
+                        if dec.action == "evaluate":
+                            evaluate += 1
+                            reasons[dec.reason] = reasons.get(dec.reason, 0) + 1
             elapsed = time.perf_counter() - t0
             print(f"\n[4A.1] reproducción: {len(rows)} anuncios x {len(targets)} radares -> {evaluate} reevaluaciones,"
                   f" {conn.total_changes - changes} escrituras (huella de referencia, una vez), {elapsed:.2f} s")
+            print(reasons)
             self.assertEqual(evaluate, 0)
             conn.close()
         finally:
