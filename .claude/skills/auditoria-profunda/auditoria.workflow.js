@@ -19,22 +19,22 @@ const MAX_MENORES_POR_AREA = 5
 
 const AREAS = [
   { clave: 'captura', nombre: 'Captura',
-    alcance: 'sniper.py, vinted_sniper.py, multi_sniper.py, antiban.py',
+    alcance: 'app/sniper.py, app/vinted_sniper.py, app/antiban.py, app/http_client.py',
     foco: 'anuncios perdidos o duplicados, paginación, parsers que devuelven vacío sin avisar, sesiones y cookies caducadas, reintentos, cola Fast-Lane, rate limiting que frena de más o de menos' },
   { clave: 'antifraude', nombre: 'Antifraude y vendedores',
-    alcance: 'fraud_signals.py y su uso desde los escáneres y core_engine.py',
+    alcance: 'app/fraud_signals.py y su uso desde los escáneres y app/core_engine.py',
     foco: 'chollos legítimos bloqueados, estafas que pasan, normalización de ratings, falta de datos del vendedor tratada como dato negativo, dHash, reputación histórica' },
   { clave: 'ia', nombre: 'Pipeline de IA',
-    alcance: 'core_engine.py: prescreen_item_text, analyze_and_generate_kit, deduplicación semántica, cachés de IA, ai_cost_log; model routing en config.json',
+    alcance: 'app/core_engine.py: prescreen_item_text, analyze_and_generate_kit, deduplicación semántica, cachés de IA, ai_cost_log; model routing en config.json',
     foco: 'fallbacks, fail-open, cachés envenenadas o que no aciertan, respuestas mal parseadas, llamadas redundantes, coste por chollo útil, routing por ticket' },
   { clave: 'rentabilidad', nombre: 'Rentabilidad',
-    alcance: 'core_engine.py: fetch_cex_live, cex_cache, 3 niveles de chollo, price_history; config.json: precios tope y radares',
+    alcance: 'app/core_engine.py: fetch_cex_live, cex_cache, 3 niveles de chollo, price_history; config.json: precios tope y radares',
     foco: 'emparejamiento con el modelo equivocado de CeX, márgenes y comisiones mal calculados, datos caducados, topes de config incoherentes con el mercado, niveles mal asignados' },
   { clave: 'datos', nombre: 'Datos y concurrencia',
     alcance: 'init_db, get_db y todo acceso a SQLite; locks, hilos y estado compartido en todos los módulos',
     foco: 'conexiones compartidas entre hilos, carreras, escrituras perdidas, tablas que crecen sin límite, índices ausentes en consultas frecuentes, degradación tras días de funcionamiento continuo' },
   { clave: 'alertas', nombre: 'Alertas y operación',
-    alcance: 'bot.py, alertas ntfy/Telegram/Discord en core_engine.py, logger.py, healthcheck.py, Dockerfile, docker-compose.yml',
+    alcance: 'app/bot.py, app/outcome_tracker.py, alertas ntfy/Discord en app/core_engine.py, app/logger.py, app/healthcheck.py, Dockerfile, docker-compose.yml, tools/deploy.sh',
     foco: 'alertas perdidas o duplicadas, botones 1-Tap rotos, estados de deals incoherentes, healthchecks que dan verde con el servicio parado, arranque y reinicio, logs que ocultan fallos' },
 ]
 
@@ -48,10 +48,10 @@ const ENFOQUES = [
 const CRITERIOS = 'pierde_o_inventa_chollos, corrompe_datos_o_caida, rompe_invariante, impacto_claro'
 
 const ENTORNO = `ENTORNO
-- Lee el código con Read, Glob y Grep en Z:\\opt_servidor.
-- Windows no tiene el runtime: cualquier comando va por SSH desde la herramienta Bash: ssh servidor "cd /opt/wallapop-sniper && <comando>".
-- La base de datos real es /opt/wallapop-sniper/data/sniper.db. Consúltala siempre en solo lectura, con Python y un heredoc:
-  ssh servidor python3 - <<'PY'
+- Se audita el código desplegado: léelo con Read, Glob y Grep en /opt/wallapop-sniper (Z:\\opt_servidor desde el portátil). El código de los servicios está en app/.
+- Si estás en el servidor (Linux, hostname miky-p6657es) ejecuta los comandos directamente; desde el portátil, por SSH: ssh servidor "cd /opt/wallapop-sniper && <comando>". Windows no tiene el runtime.
+- La base de datos real es /opt/wallapop-sniper/data/sniper.db. Consúltala siempre en solo lectura, con Python y un heredoc (desde el portátil, anteponiendo ssh servidor):
+  python3 - <<'PY'
   import sqlite3
   c = sqlite3.connect('file:/opt/wallapop-sniper/data/sniper.db?mode=ro', uri=True)
   print(c.execute('SELECT count(*) FROM deals').fetchall())
@@ -210,7 +210,7 @@ Recoge:
 1. Estado de los servicios y si ejecutan el código actual de /opt/wallapop-sniper o una imagen construida antes (compara Dockerfile, docker-compose.yml y volúmenes).
 2. Últimas 24 h de logs por servicio: recuentos de errores, excepciones, 403/429 y fallos de IA, con los mensajes más repetidos.
 3. Base de datos: filas por tabla, tamaño, últimas escrituras, deals por estado y coste en ai_cost_log.
-4. Tests en tests/. Lee cada uno antes de ejecutarlo. Ejecuta solo los que puedas demostrar que no usan red ni escriben en data/sniper.db ni en ningún archivo persistente. En cualquier otro caso, omítelo e indica el motivo; test_all_stores.py va omitido salvo prueba de lo contrario. Usa el intérprete con las dependencias del contenedor si hace falta y un timeout de 120 s por test.`
+4. Suite unitaria en un contenedor sin red con copia de la BD: cd /home/miky/wallapop-sniper-dev && REPO=/opt/wallapop-sniper tools/run_isolated.sh -m unittest discover -s tests/unit -p 'test_*.py' (timeout 300 s). No ejecutes ningún otro script de pruebas.`
 
 const promptAuditor = (area, enfoque, evidencia, yaTratados) => `Eres un auditor sénior de una plataforma Python 24/7 que detecta chollos en mercados de segunda mano. Audita un área real que ya funciona en producción.
 
