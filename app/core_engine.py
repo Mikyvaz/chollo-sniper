@@ -53,6 +53,7 @@ from http_client import cex_client, image_client
 import ai_accounting as _acct
 import evaluation_state as _evs
 import notification_outbox as _outbox
+import service_health as _svc
 
 _ORIG_REQUESTS_GET = requests.get
 
@@ -747,6 +748,7 @@ def init_db(conn=None):
         _evs.ensure_schema(conn)
         # 4A.2: bandeja de salida de avisos (vacía al migrar: el histórico no se reenvía)
         _outbox.ensure_schema(conn)
+        _svc.ensure_schema(conn)
 
         run_db_maintenance(conn)
 
@@ -3788,8 +3790,8 @@ def maybe_sync_cex_mirror(conn, *, now=None):
     try:
         ensure_cex_sync_table(conn)
         mode, _q = cex_sync_plan(conn, now=now)
-    except sqlite3.OperationalError as e:
-        print(f"[CEX SYNC] comprobación: {e}")
+    except Exception as e:  # nunca tumba el escáner
+        print(f"[CEX SYNC] comprobación: {type(e).__name__}: {e}")
         return False
     if not mode or not _cex_sync_running.acquire(blocking=False):
         return False
@@ -7877,6 +7879,11 @@ def dispatch_notification_jobs(conn, job_ids=None, *, owner=None, limit=10, quic
     return states
 
 
+def health_report(conn, now=None):
+    """Salud funcional (4A.2): servicios, bandeja de avisos, espejo CeX y aplazados. Solo lectura de la BD."""
+    return _svc.report(conn, outbox=_outbox.health(conn, now=now), cex=cex_sync_health(conn, now=now), now=now)
+
+
 def drain_notification_outbox(conn, *, force=False):
     """Barrido periódico desde los escáneres (como mucho cada 15 s): reintentos vencidos y reclamaciones abandonadas.
     Una consulta indexada cuando no hay nada que hacer."""
@@ -7887,7 +7894,7 @@ def drain_notification_outbox(conn, *, force=False):
     _OUTBOX_LAST_DRAIN = now
     try:
         return dispatch_notification_jobs(conn, None)
-    except sqlite3.OperationalError as e:
+    except Exception as e:  # el barrido nunca tumba el escáner; lo pendiente sigue en la BD
         if "no such table" not in str(e):
-            print(f"[OUTBOX] barrido: {e}")
+            print(f"[OUTBOX] barrido: {type(e).__name__}: {e}")
         return {}

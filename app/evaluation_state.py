@@ -74,6 +74,7 @@ RADAR_EVALUATIONS_SQL = """CREATE TABLE IF NOT EXISTS radar_evaluations (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
     decided_at REAL,
+    recovered INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (platform, item_id, radar_id)
 )"""
 
@@ -114,6 +115,12 @@ def ensure_schema(conn):
                     if "duplicate column" not in str(e).lower():
                         raise
     c.execute(RADAR_EVALUATIONS_SQL)
+    if "recovered" not in {r[1] for r in c.execute("PRAGMA table_info(radar_evaluations)")}:
+        try:  # 4A.2: aplazado o abandonado que llegó a decidirse (salud funcional)
+            c.execute("ALTER TABLE radar_evaluations ADD COLUMN recovered INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e).lower():
+                raise
     c.execute(NOTIFICATION_CLAIMS_SQL)
     c.execute("CREATE INDEX IF NOT EXISTS idx_radar_eval_status ON radar_evaluations(status, next_attempt_at)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_radar_eval_updated ON radar_evaluations(updated_at)")
@@ -457,9 +464,10 @@ def finish(conn, decision, owner, status, *, stage, reason="", price=None, cap=N
     content_sig = merge_signature((decision.row or {}).get("content_sig"), content_sig)
     sets = ["status = ?", "stage = ?", "reason = ?", "price = ?", "cap = ?", "content_sig = COALESCE(?, content_sig)",
             "criteria_version = ?", "pipeline_version = ?", "outcome_json = ?", "attempts = 0", "defer_reason = NULL",
-            "deferred_since = NULL", "next_attempt_at = NULL", "decided_at = ?"]
+            "deferred_since = NULL", "next_attempt_at = NULL", "decided_at = ?", "recovered = ?"]
     params = [status, stage, str(reason or "")[:200], price, cap, content_sig, criteria, pipeline_version,
-              json.dumps(outcome, ensure_ascii=False, separators=(",", ":"), default=str) if outcome else None, now]
+              json.dumps(outcome, ensure_ascii=False, separators=(",", ":"), default=str) if outcome else None, now,
+              1 if decision.was_deferred else 0]
     return _update_owned(conn, decision, owner, sets, params, now)
 
 

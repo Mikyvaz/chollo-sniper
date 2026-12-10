@@ -26,6 +26,7 @@ from antiban import (
 )
 from logger import setup_logger, log_metric, compute_pipeline_ms
 import evaluation_state as evs
+import service_health as _svc
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL, PROXY_URL, CONFIG_PATH,
     init_db, load_config, run_db_maintenance,
@@ -789,6 +790,7 @@ def main():
     drop_pct = float(config.get("price_drop_threshold_pct", 15))
     drop_eur = float(config.get("price_drop_min_eur", 10))
 
+    _svc.record_start(conn, "vinted-sniper", platform="VINTED")  # 4A.2: salud funcional
     last_maintenance = time.time()
     round_start = time.time()
     round_new = 0
@@ -801,6 +803,7 @@ def main():
     while True:
         touch_heartbeat()
         drain_notification_outbox(conn)  # 4A.2: reintentos y reclamaciones abandonadas (cada 15 s)
+        _svc.beat(conn, "vinted-sniper")
         if time.time() - last_maintenance > 21600:
             run_db_maintenance(conn)
             last_maintenance = time.time()
@@ -824,6 +827,7 @@ def main():
         rem = vinted.remaining_pause()
         if rem > 0:
             print(f"[VINTED EN COOLDOWN] Restan {rem // 60}m {rem % 60}s. Saltando consulta sin bloquear proceso...")
+            _svc.beat(conn, "vinted-sniper", cooldown_s=rem)
             sleep_with_heartbeat(min(SCAN_INTERVAL, max(5, rem)))
             continue
 
@@ -1391,6 +1395,8 @@ def main():
             )
 
             print(f"[VINTED] Ciclo #{round_num} ({queries_in_round} consultas) en {duration}s ({round_new} nuevos, {round_evaluated} IA). {reason}.\n")
+            _svc.record_round(conn, "vinted-sniper", items=round_total_fetched, new=round_new,
+                              evaluated=round_evaluated, duration_s=duration)
             round_start = time.time()
             round_new = 0
             round_evaluated = 0

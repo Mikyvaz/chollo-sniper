@@ -32,8 +32,9 @@ from discord.ext import commands, tasks
 from curl_cffi import requests as cffi_requests
 
 from logger import setup_logger, log_metric
+import service_health
 from core_engine import (
-    DB_PATH, CONFIG_PATH, KITS_DIR,
+    DB_PATH, CONFIG_PATH, KITS_DIR, health_report,
     init_db, get_db, ensure_learning_tables, preserve_learning_data, load_config, load_raw_config, save_config as engine_save_config, fetch_cex_live,
     download_item_images, enhance_and_clean_image,
     build_kit_folder_name, save_resale_kit,
@@ -2103,9 +2104,26 @@ async def _handle_deal_action(interaction: discord.Interaction, action, deal_id)
 
 # ==================== EVENTOS Y SLASH COMMANDS ====================
 
+def _bot_functional_beat():
+    """4A.2: latido funcional del bot en service_health (como mucho cada minuto; nunca rompe el bot)."""
+    try:
+        conn = get_db()
+        try:
+            if not getattr(_bot_functional_beat, "started", False):
+                service_health.record_start(conn, "relister-bot")
+                _bot_functional_beat.started = True
+            else:
+                service_health.beat(conn, "relister-bot")
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f"[WARN] latido funcional: {e}")
+
+
 @tasks.loop(seconds=30)
 async def bot_heartbeat():
     touch_heartbeat()
+    await asyncio.to_thread(_bot_functional_beat)
 
 
 @tasks.loop(time=dt_time(hour=21, minute=0, tzinfo=ZoneInfo("Europe/Madrid")))
@@ -2881,15 +2899,19 @@ def _fetch_estado_data():
                FROM deals ORDER BY created_at DESC LIMIT 5"""
         )
         recent_deals = c.fetchall()
+        try:
+            health_text = service_health.render(health_report(conn))
+        except Exception as e:
+            health_text = f"Salud funcional no disponible: {e}"
     finally:
         conn.close()
-    return counts, cex_cnt, mirror_cnt, prescreen_cnt, today_ai_cost, today_ai_calls, recent_deals
+    return counts, cex_cnt, mirror_cnt, prescreen_cnt, today_ai_cost, today_ai_calls, recent_deals, health_text
 
 
 @bot.tree.command(name="estado", description="Estado en tiempo real de los escáneres (Wallapop y Vinted), IA y base de datos")
 async def slash_estado(interaction: discord.Interaction):
     data = await asyncio.to_thread(_fetch_estado_data)
-    counts, cex_cnt, mirror_cnt, prescreen_cnt, today_ai_cost, today_ai_calls, recent_deals = data
+    counts, cex_cnt, mirror_cnt, prescreen_cnt, today_ai_cost, today_ai_calls, recent_deals, health_text = data
 
     kits_cnt = len(get_recent_kits(100))
     cfg = load_config()
@@ -2921,6 +2943,8 @@ async def slash_estado(interaction: discord.Interaction):
     )
     if deal_lines:
         embed.add_field(name="🔥 Últimos 5 Chollos y Oportunidades de Oferta", value="\n".join(deal_lines)[:1020], inline=False)
+    embed.add_field(name="🩺 Salud funcional (4A.2)", value=health_text.replace("**Salud funcional**\n", "")[:1020],
+                    inline=False)
     embed.set_footer(text=f"Servidor Linux Homelab • {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}")
     await interaction.response.send_message(embed=embed)
 

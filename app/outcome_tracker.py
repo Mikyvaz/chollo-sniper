@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 
 
 import core_engine
+import service_health
 from core_engine import get_db, touch_heartbeat
 from http_client import SharedPauseResponse, marketplace_requires_pause, wallapop_client, vinted_doc_client
 
@@ -508,6 +509,7 @@ def main():
     touch_heartbeat()
     conn = get_db()
     ensure_outcome_tables(conn)
+    service_health.record_start(conn, "outcome-tracker")  # 4A.2: salud funcional (solo latido)
     while True:
         try:
             stats = run_cycle(conn)
@@ -523,6 +525,7 @@ def main():
             time.sleep(10)
             conn = get_db()
         touch_heartbeat()
+        service_health.beat(conn, "outcome-tracker")
         time.sleep(LOOP_SLEEP)
 
 

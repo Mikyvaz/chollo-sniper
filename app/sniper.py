@@ -23,6 +23,7 @@ from antiban import (
 from http_client import wallapop_client
 from logger import setup_logger, log_metric, compute_pipeline_ms
 import evaluation_state as evs
+import service_health as _svc
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL, PROXY_URL, LOCAL_KEYWORDS, CONFIG_PATH,
     init_db, load_config, purge_old_kits, run_db_maintenance, maybe_sync_cex_mirror,
@@ -463,6 +464,7 @@ def main():
     drop_pct = float(config.get("price_drop_threshold_pct", 15))
     drop_eur = float(config.get("price_drop_min_eur", 10))
 
+    _svc.record_start(conn, "wallapop-sniper", platform="WALLAPOP")  # 4A.2: salud funcional
     last_kit_purge = time.time()
     round_start = time.time()
     round_new = 0
@@ -475,6 +477,7 @@ def main():
     while True:
         touch_heartbeat()
         drain_notification_outbox(conn)  # 4A.2: reintentos y reclamaciones abandonadas (cada 15 s)
+        _svc.beat(conn, "wallapop-sniper")
         if time.time() - last_kit_purge > 21600:
             purge_old_kits(max_days=30)
             run_db_maintenance(conn)
@@ -500,6 +503,7 @@ def main():
         if health_monitor.is_in_cooldown():
             rem = health_monitor.get_remaining_cooldown()
             print(f"[WALLAPOP EN COOLDOWN] Restan {rem // 60}m {rem % 60}s. Saltando consulta sin bloquear proceso...")
+            _svc.beat(conn, "wallapop-sniper", cooldown_s=rem)
             sleep_with_heartbeat(min(SCAN_INTERVAL, max(5, rem)))
             continue
 
@@ -1051,6 +1055,8 @@ def main():
             )
 
             print(f"[WALLAPOP] Ciclo #{round_num} ({queries_in_round} consultas) en {duration}s ({round_new} nuevos, {round_evaluated} IA). {reason}.\n")
+            _svc.record_round(conn, "wallapop-sniper", items=round_total_items, new=round_new,
+                              evaluated=round_evaluated, duration_s=duration)
             round_start = time.time()
             round_new = 0
             round_evaluated = 0
