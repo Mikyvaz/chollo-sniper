@@ -61,26 +61,6 @@ class MarketplacePauseTests(unittest.TestCase):
                 sleep.assert_called_once_with(vinted_sniper.SCAN_INTERVAL)
                 scheduler.return_value.next.assert_not_called()
 
-    def test_secondary_stores_make_one_request_on_denial(self):
-        import core_engine
-        import multi_sniper
-
-        for store in multi_sniper.STORE_PIPELINE:
-            platform = store["platform"]
-            with self.subTest(store=platform), tempfile.TemporaryDirectory() as directory:
-                client = http_client.MarketplaceClient(platform, directory)
-                denial = mock.Mock(status_code=403, headers={"Retry-After": "3600"})
-                with mock.patch.dict(http_client.secondary_clients, {platform: client}), \
-                        mock.patch.object(core_engine, "_pace_milanuncios"), \
-                        mock.patch.object(http_client.standard_http.Session, "get", return_value=denial) as get:
-                    target = {"keywords": "gtx 1660", "multi_keywords": ["gtx 1660", "rtx 2060"],
-                              "min_price": 10, "max_price": 95}
-                    _, batches, error = multi_sniper.fetch_store_for_target(store, target)
-                    self.assertIsInstance(error, core_engine.WafBlockedError)
-                    self.assertEqual(batches, [])
-                    self.assertEqual(client.get("https://example.test/photo").status_code, 429)
-                    get.assert_called_once()
-
     def test_cex_post_respects_retry_after(self):
         with tempfile.TemporaryDirectory() as directory:
             client = http_client.MarketplaceClient("cex", directory)

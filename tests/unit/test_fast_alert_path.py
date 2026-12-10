@@ -226,7 +226,7 @@ class TestEagerImagePrefetch(unittest.TestCase):
     def test_scanners_prefetch_before_text_gate_and_collect_before_vision(self):
         import os
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        for fname in ("sniper.py", "vinted_sniper.py", "multi_sniper.py"):
+        for fname in ("sniper.py", "vinted_sniper.py"):
             with open(os.path.join(root, fname), "r", encoding="utf-8") as fh:
                 src = fh.read()
             i_prefetch = src.index("eager=True")

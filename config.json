@@ -28,13 +28,6 @@
       "prior_per_hour": 0.5
     }
   },
-  "stores": {
-    "milanuncios": {"enabled": false,
-      "paused_note": "S1.2: pausa de dos semanas decidida el 18/11/2026 (0 alertas útiles, 44 bloqueos en 16 h); revisar el 02/12/2026"},
-    "cashconverters": {"enabled": true, "interval_s": 1800},
-    "ebay": {"enabled": true, "interval_s": 300},
-    "todocoleccion": {"enabled": true, "interval_s": 3600}
-  },
   "vinted_shipping_eur": {
     "ES": 3.29,
     "PT": 5.5,
@@ -158,10 +151,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "ebay",
-        "milanuncios",
-        "cashconverters"
+        "vinted"
       ],
       "keywords": "seagate exos ultrastar toshiba mg",
       "wallapop_keywords": [
@@ -609,7 +599,7 @@
       "tier": "hot",
       "offer_sniping": false,
       "min_savings_eur": 20,
-      "platforms": ["wallapop", "vinted", "ebay", "milanuncios", "cashconverters"],
+      "platforms": ["wallapop", "vinted"],
       "keywords": "gtx 1660",
       "wallapop_keywords": ["gtx 1060 6gb", "gtx 1660", "rtx 2060"],
       "vinted_keywords": ["gtx 1060 6gb", "gtx 1660", "rtx 2060"],
@@ -635,10 +625,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters",
-        "todocoleccion"
+        "vinted"
       ],
       "keywords": "nintendo 3ds consola",
       "wallapop_keywords": [
@@ -732,9 +719,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters"
+        "vinted"
       ],
       "keywords": "nintendo switch oled",
       "wallapop_keywords": [
@@ -787,10 +772,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters",
-        "ebay"
+        "vinted"
       ],
       "keywords": "steam deck rog ally legion go",
       "wallapop_keywords": [
@@ -870,11 +852,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters",
-        "ebay",
-        "todocoleccion"
+        "vinted"
       ],
       "keywords": "canon g7x sx740 sx730 rx100",
       "wallapop_keywords": [
@@ -1006,10 +984,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters",
-        "ebay"
+        "vinted"
       ],
       "keywords": "sony a6000 zv-e10 fujifilm x-t20 x-t30",
       "wallapop_keywords": [
@@ -1135,9 +1110,7 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "wallapop",
-        "todocoleccion",
-        "milanuncios"
+        "wallapop"
       ],
       "keywords": "pokemon nintendo ds",
       "wallapop_keywords": [
@@ -1203,9 +1176,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters"
+        "vinted"
       ],
       "keywords": "mac mini m1 m2 ipad 9 ipad 10 ipad air m1",
       "wallapop_keywords": [
@@ -1397,9 +1368,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters"
+        "vinted"
       ],
       "keywords": "consola nintendo switch",
       "wallapop_keywords": [
@@ -1472,10 +1441,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters",
-        "ebay"
+        "vinted"
       ],
       "keywords": "rtx 3060 12gb 4060 ti 16gb 5060 ti 3090",
       "wallapop_keywords": [
@@ -1666,10 +1632,7 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "wallapop",
-        "milanuncios",
-        "ebay",
-        "cashconverters"
+        "wallapop"
       ],
       "keywords": "i5 12400 i5 12600k i5 13500",
       "wallapop_keywords": [
@@ -1763,10 +1726,7 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "wallapop",
-        "milanuncios",
-        "ebay",
-        "cashconverters"
+        "wallapop"
       ],
       "keywords": "prime b760-plus prime h770-plus pro z690-a",
       "wallapop_keywords": [
@@ -1849,10 +1809,7 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "wallapop",
-        "milanuncios",
-        "ebay",
-        "cashconverters"
+        "wallapop"
       ],
       "keywords": "ddr4 32gb 3200 ddr4 64gb",
       "wallapop_keywords": [
@@ -1966,8 +1923,7 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "wallapop",
-        "milanuncios"
+        "wallapop"
       ],
       "keywords": "fractal define r5 fractal define r6 fractal meshify 2",
       "wallapop_keywords": [
@@ -2052,8 +2008,7 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "wallapop",
-        "milanuncios"
+        "wallapop"
       ],
       "keywords": "peerless assassin",
       "wallapop_keywords": [
@@ -2113,10 +2068,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters",
-        "todocoleccion"
+        "vinted"
       ],
       "keywords": "ps vita",
       "wallapop_keywords": [
@@ -2166,10 +2118,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters",
-        "todocoleccion"
+        "vinted"
       ],
       "keywords": "game boy advance sp gameboy micro nintendo dsi xl",
       "wallapop_keywords": [
@@ -2233,9 +2182,7 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "wallapop",
-        "milanuncios",
-        "cashconverters"
+        "wallapop"
       ],
       "keywords": "volante logitech g29 t300",
       "wallapop_keywords": [
@@ -2308,9 +2255,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters"
+        "vinted"
       ],
       "keywords": "kindle paperwhite",
       "wallapop_keywords": [
@@ -2381,10 +2326,7 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "ebay",
-        "wallapop",
-        "milanuncios",
-        "cashconverters"
+        "wallapop"
       ],
       "keywords": "thinkcentre tiny elitedesk mini optiplex micro",
       "wallapop_keywords": [
@@ -2424,9 +2366,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters"
+        "vinted"
       ],
       "keywords": "hp prime ti-nspire cx ti-84 plus ce",
       "wallapop_keywords": [
@@ -2464,9 +2404,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters"
+        "vinted"
       ],
       "keywords": "consola playstation 5 ps5",
       "wallapop_keywords": [
@@ -2550,8 +2488,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios"
+        "vinted"
       ],
       "keywords": "nintendo switch 2",
       "wallapop_keywords": [
@@ -2601,10 +2538,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters",
-        "todocoleccion"
+        "vinted"
       ],
       "keywords": "psp",
       "wallapop_keywords": [
@@ -2659,9 +2593,7 @@
       "offer_sniping": false,
       "platforms": [
         "wallapop",
-        "vinted",
-        "milanuncios",
-        "cashconverters"
+        "vinted"
       ],
       "keywords": "meta quest 3",
       "wallapop_keywords": [

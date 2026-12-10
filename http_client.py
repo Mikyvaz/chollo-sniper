@@ -367,7 +367,6 @@ class VintedDocClient(MarketplaceClient):
 
 wallapop_client = MarketplaceClient("wallapop")
 vinted_doc_client = VintedDocClient("vinted")
-secondary_clients = {name: MarketplaceClient(name) for name in ("MILANUNCIOS", "EBAY", "CASHCONVERTERS", "TODOCOLECCION")}
 cex_client = MarketplaceClient("cex")
 
 image_client = PlatformClient(

@@ -71,11 +71,24 @@ def _dockerfile_copied():
     return copied
 
 
+EXPECTED_SERVICES = {"wallapop-sniper", "vinted-sniper", "relister-bot", "outcome-tracker"}
+
+
+def _deploy_services():
+    m = re.search(r"^SERVICES=\(([^)]*)\)", _read("tools/deploy.sh"), re.MULTILINE)
+    return set(m.group(1).split()) if m else set()
+
+
 class TestModulosDesplegados(unittest.TestCase):
+    def test_deploy_espera_a_los_servicios_de_compose(self):
+        """deploy.sh espera a 'healthy' exactamente los servicios que define docker-compose.yml."""
+        self.assertEqual(_deploy_services(), set(_compose_services()))
+        self.assertIn("--remove-orphans", _read("tools/deploy.sh"))
+
     def test_compose_monta_dependencias_locales(self):
         local = _root_modules()
         services = _compose_services()
-        self.assertGreaterEqual(len(services), 5)
+        self.assertEqual(set(services), EXPECTED_SERVICES)
         for name, items in services.items():
             mounted = {i for i in items if not i.startswith("@")}
             entries = [i[1:] for i in items if i.startswith("@")]

@@ -29,13 +29,6 @@ class TestFraudSampling(unittest.TestCase):
             self.assertIsNone(profile["seller_reviews_count"])
             get.assert_not_called()
 
-    def test_ebay_forbidden_records_unknown_and_pauses_tracker(self):
-        with mock.patch.dict(ot._backoff_until, {}, clear=True), mock.patch.object(
-                ot.secondary_clients["EBAY"], "get", return_value=mock.Mock(status_code=403)):
-            result = ot.check_ebay("item")
-            self.assertEqual((result["status"], result["http"]), ("unknown", 403))
-            self.assertGreater(ot._backoff_until["EBAY"], ot.time.time())
-
     def test_sampling_rate_10pct_over_1000_ids_and_deterministic(self):
         hits_first = [ce.should_sample_fraud_block("WALLAPOP", f"item_{i}") for i in range(1000)]
         hits_second = [ce.should_sample_fraud_block("wallapop", f"item_{i}") for i in range(1000)]
@@ -159,9 +152,9 @@ class TestFraudSampling(unittest.TestCase):
             self.conn.execute(
                 """
                 INSERT INTO fraud_samples (platform, item_id, seller_id, risk, codes, created_at)
-                VALUES ('EBAY', ?, ?, 6, 'ZERO_REP', datetime('now', ?))
+                VALUES ('VINTED', ?, ?, 6, 'ZERO_REP', datetime('now', ?))
                 """,
-                (f"eb_{i}", f"eb_s_{i}", f"-{30 + i} hours"),
+                (f"vin_{i}", f"vin_s_{i}", f"-{30 + i} hours"),
             )
         self.conn.execute(
             """
@@ -172,20 +165,20 @@ class TestFraudSampling(unittest.TestCase):
         self.conn.commit()
 
         fake_res = {"status": "available", "http": 200, "price": None, "views": None, "favorites": None, "conversations": None, "detail": ""}
-        ebay_mock = mock.Mock(return_value=fake_res)
+        vinted_mock = mock.Mock(return_value=fake_res)
         wal_mock = mock.Mock(return_value=fake_res)
-        with mock.patch.dict(ot.CHECKERS, {"EBAY": ebay_mock, "WALLAPOP": wal_mock}), \
+        with mock.patch.dict(ot.CHECKERS, {"VINTED": vinted_mock, "WALLAPOP": wal_mock}), \
              mock.patch.object(ot, "check_seller", return_value="active") as seller_mock, \
              mock.patch.object(ot, "_wait_pace"):
             ot._backoff_until.clear()
-            ot._backoff_until["EBAY"] = _t.time() + 3600
+            ot._backoff_until["VINTED"] = _t.time() + 3600
             try:
                 checked = ot.check_pending_fraud_samples(self.conn, limit=10)
             finally:
                 ot._backoff_until.clear()
 
         self.assertEqual(checked, 1)
-        ebay_mock.assert_not_called()
+        vinted_mock.assert_not_called()
         wal_mock.assert_called_once_with("wal_ok_1")
         seller_mock.assert_called_once_with("WALLAPOP", "wal_s_1")
         wal_chk = self.conn.execute(

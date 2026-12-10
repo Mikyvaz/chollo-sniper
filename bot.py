@@ -8,7 +8,7 @@ Incluye:
 - /tasar   : Tasador en vivo CeX España (Algolia) + Auditoría IA de precio de reventa en 48h y compra máxima recomendada.
 - /radares : Panel de control en vivo para activar/pausar nichos y editar precios/filtros de config.json desde Discord.
 - /cartera : Contabilidad de arbitraje (Stock comprado, Registrar Venta, Capital invertido, Beneficio Neto Real y ROI %).
-- /estado  : Telemetría en tiempo real de los 6 mercados (Wallapop, Vinted, Milanuncios, CashConverters, TodoColección, eBay).
+- /estado  : Telemetría en tiempo real de Wallapop y Vinted, IA y base de datos.
 - /guia y /ayuda
 """
 
@@ -2724,7 +2724,7 @@ def _fetch_estado_data():
     conn = get_db()
     try:
         c = conn.cursor()
-        platforms = ["WALLAPOP", "VINTED", "MILANUNCIOS", "CASHCONVERTERS", "TODOCOLECCION", "EBAY"]
+        platforms = ["WALLAPOP", "VINTED"]
         counts = {}
         for p in platforms:
             c.execute("SELECT COUNT(*) FROM market_seen_items WHERE platform = ?", (p,))
@@ -2752,7 +2752,7 @@ def _fetch_estado_data():
     return counts, cex_cnt, mirror_cnt, prescreen_cnt, today_ai_cost, today_ai_calls, recent_deals
 
 
-@bot.tree.command(name="estado", description="Estado en tiempo real de los 6 motores de escaneo, IA y base de datos")
+@bot.tree.command(name="estado", description="Estado en tiempo real de los escáneres (Wallapop y Vinted), IA y base de datos")
 async def slash_estado(interaction: discord.Interaction):
     data = await asyncio.to_thread(_fetch_estado_data)
     counts, cex_cnt, mirror_cnt, prescreen_cnt, today_ai_cost, today_ai_calls, recent_deals = data
@@ -2764,10 +2764,6 @@ async def slash_estado(interaction: discord.Interaction):
     plat_lines = [
         f"• **Wallapop Engine:** `{counts['WALLAPOP']:,}` anuncios indexados",
         f"• **Vinted Engine:** `{counts['VINTED']:,}` anuncios indexados",
-        f"• **Milanuncios:** `{counts['MILANUNCIOS']:,}` anuncios indexados",
-        f"• **Cash Converters ES:** `{counts['CASHCONVERTERS']:,}` artículos indexados",
-        f"• **TodoColección:** `{counts['TODOCOLECCION']:,}` lotes indexados",
-        f"• **eBay España (¡Cómpralo Ya!):** `{counts['EBAY']:,}` anuncios indexados"
     ]
 
     deal_lines = []

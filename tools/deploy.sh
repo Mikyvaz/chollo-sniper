@@ -20,7 +20,7 @@ set -euo pipefail
 PROD="${PROD:-/opt/wallapop-sniper}"
 HOST_EXPECTED="${HOST_EXPECTED:-miky-p6657es}"
 HEALTH_TIMEOUT_S="${HEALTH_TIMEOUT_S:-240}"
-SERVICES=(wallapop-sniper vinted-sniper multi-sniper relister-bot outcome-tracker)
+SERVICES=(wallapop-sniper vinted-sniper relister-bot outcome-tracker)
 
 say() { printf '[deploy] %b\n' "$*"; }
 die() { printf '[deploy] ERROR: %b\n' "$*" >&2; exit 1; }
@@ -118,8 +118,9 @@ git checkout -q --detach "$TAG"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || die "tras el checkout, producción no está limpia"
 
 # 6. Recrear y esperar a healthy
-say "docker compose up -d --build --force-recreate…"
-docker compose up -d --build --force-recreate
+say "docker compose up -d --build --force-recreate --remove-orphans…"
+# --remove-orphans retira los servicios que ya no están en docker-compose.yml (p. ej. multi-sniper, retirado en 2026-12)
+docker compose up -d --build --force-recreate --remove-orphans
 HEALTH="ok"
 deadline=$(( $(date +%s) + HEALTH_TIMEOUT_S ))
 while :; do

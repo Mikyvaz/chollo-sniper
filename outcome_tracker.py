@@ -23,14 +23,13 @@ from datetime import datetime, timedelta
 
 import core_engine
 from core_engine import get_db, touch_heartbeat
-from http_client import SharedPauseResponse, marketplace_requires_pause, wallapop_client, vinted_doc_client, secondary_clients
+from http_client import SharedPauseResponse, marketplace_requires_pause, wallapop_client, vinted_doc_client
 
-SUPPORTED_PLATFORMS = ("WALLAPOP", "VINTED", "EBAY")
+SUPPORTED_PLATFORMS = ("WALLAPOP", "VINTED")
 CHECKPOINTS_MIN = [15, 60, 180, 360, 1440, 4320]
 FINAL_STATUSES = ("sold", "gone")
-PACE_SECONDS = {"WALLAPOP": 6.0, "VINTED": 20.0, "EBAY": 60.0}
-# eBay es <3% de las alertas y su escáner es sensible: pocas peticiones y retirada larga
-BACKOFF_SECONDS = {"WALLAPOP": 15 * 60, "VINTED": 30 * 60, "EBAY": 120 * 60}
+PACE_SECONDS = {"WALLAPOP": 6.0, "VINTED": 20.0}
+BACKOFF_SECONDS = {"WALLAPOP": 15 * 60, "VINTED": 30 * 60}
 BACKFILL_DAYS = int(os.environ.get("OUTCOME_BACKFILL_DAYS", "14"))
 LOOP_SLEEP = 30
 BATCH = 25
@@ -278,32 +277,7 @@ def check_vinted(item_id):
     return _result(status, 200, favorites=fav, detail=detail)
 
 
-def check_ebay(item_id):
-    r = secondary_clients["EBAY"].get(f"https://www.ebay.es/itm/{item_id}", timeout=15)
-    if r.status_code in (404, 410):
-        return _result("gone", r.status_code)
-    if r.status_code in (401, 403):
-        _backoff_until["EBAY"] = time.time() + BACKOFF_SECONDS["EBAY"]
-        return _result("unknown", r.status_code, detail="acceso denegado")
-    if r.status_code == 429:
-        raise Throttled(f"EBAY HTTP {r.status_code}")
-    if r.status_code != 200:
-        return _result("unknown", r.status_code)
-    t = r.text
-    avail = re.findall(r'"availability":"https?://schema\.org/(\w+)"', t)
-    if "InStock" in avail or "LimitedAvailability" in avail:
-        return _result("available", 200)
-    if avail:
-        return _result("sold", 200, detail=",".join(sorted(set(avail))))
-    if "ha finalizado" in t:
-        return _result("sold", 200, detail="ha finalizado")
-    if len(t) < 60000:
-        secondary_clients["EBAY"].pause(BACKOFF_SECONDS["EBAY"])
-        raise Throttled("EBAY página de verificación")
-    return _result("unknown", 200, detail="sin schema.org availability")
-
-
-CHECKERS = {"WALLAPOP": check_wallapop, "VINTED": check_vinted, "EBAY": check_ebay}
+CHECKERS = {"WALLAPOP": check_wallapop, "VINTED": check_vinted}
 
 
 def check_seller(plat, seller_id):
