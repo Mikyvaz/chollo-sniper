@@ -645,3 +645,42 @@ def status_counts(conn):
     except sqlite3.OperationalError:
         return {}, {}
     return by_status, deferred
+
+
+def downgrade_signatures(conn):
+    """Solo para VOLVER A 4A.1 (antes de desplegar la etiqueta anterior): el código de 4A.1 compara las huellas como
+    texto y leería cada huella v2 como un cambio de contenido (una ola de reevaluaciones). Sustituye cada huella v2
+    por la de 4A.1 que lleva dentro (la completa o, si no la hay, la del título), que es lo que 4A.1 calcula para la
+    misma observación. Idempotente. Devuelve las filas convertidas por tabla. 4A.2 acepta las huellas de 4A.1."""
+    out = {}
+    for table in ("market_seen_items", "radar_evaluations"):
+        try:
+            rows = conn.execute(f"SELECT rowid, content_sig FROM {table} WHERE content_sig LIKE 'v2:%'").fetchall()
+        except sqlite3.OperationalError:
+            continue
+        conv = []
+        for rid, sig in rows:
+            p = _parse_sig(sig)
+            conv.append((p[3] or p[4], rid))
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.executemany(f"UPDATE {table} SET content_sig = ? WHERE rowid = ?", conv)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        out[table] = len(conv)
+    return out
+
+
+if __name__ == "__main__":  # docker exec wallapop-sniper python evaluation_state.py --downgrade-signatures
+    import sys
+    if sys.argv[1:] == ["--downgrade-signatures"]:
+        import core_engine
+        _c = core_engine.get_db()
+        try:
+            print(downgrade_signatures(_c))
+        finally:
+            _c.close()
+    else:
+        print("uso: python evaluation_state.py --downgrade-signatures   (solo antes de volver a 4A.1)")

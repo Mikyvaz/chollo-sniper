@@ -145,6 +145,23 @@ class ContentSignatureTest(unittest.TestCase):
     def _decide(self, **kw):
         return evs.decide(self.conn, observe(self.conn, **kw), RADAR_A)
 
+    def test_downgrade_for_rollback_restores_4a1_signatures(self):
+        full = evs.content_signature("Nintendo Switch OLED", "Como nueva, con caja")
+        part = evs.content_signature("Nintendo Switch OLED")
+        for iid, sig in (("1", full), ("2", part)):
+            self.conn.execute("INSERT INTO market_seen_items (platform, item_id, title, price, content_sig) "
+                              "VALUES ('WALLAPOP', ?, 't', 100, ?)", (iid, sig))
+        self.conn.commit()
+        self.assertEqual(evs.downgrade_signatures(self.conn)["market_seen_items"], 2)
+        got = dict(self.conn.execute("SELECT item_id, content_sig FROM market_seen_items WHERE item_id IN ('1','2')"))
+        # Exactamente lo que calculaba 4A.1 para la misma observación
+        self.assertEqual(got["1"], evs._legacy_signature("Nintendo Switch OLED", "Como nueva, con caja"))
+        self.assertEqual(got["2"], evs._legacy_signature("Nintendo Switch OLED"))
+        self.assertEqual(evs.downgrade_signatures(self.conn)["market_seen_items"], 0)  # idempotente
+        # Y 4A.2 sigue aceptándolas al volver a desplegarse
+        self.assertFalse(evs.signature_changed(got["1"], full))
+        self.assertFalse(evs.signature_changed(got["2"], part))
+
     def test_new_listing_full_signature_identical_content_is_not_reevaluated(self):
         run_to_decision(self.conn, RADAR_A, desc="Como nueva, con caja")
         for _ in range(3):

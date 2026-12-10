@@ -143,7 +143,7 @@ class FailureTest(CexSyncBase):
         self.assertEqual((run["status"], run["queries_failed"]), ("error", 3))
         self.assertIn("HTTP 503", run["error"])
 
-    def test_partial_sync_keeps_failed_rows_and_retries_only_failed_queries_with_limit(self):
+    def test_partial_sync_keeps_failed_rows_and_no_purge(self):
         self.seed_mirror()
         self.answers["PSP"] = TimeoutError("lento")
         self.assertEqual(self.sync(), 6)
@@ -154,28 +154,13 @@ class FailureTest(CexSyncBase):
         self.assertIn("OLD", m)           # sin purga tras una parcial
         now = time.time()
         self.assertEqual(ce.cex_sync_plan(self.conn, now=now + 60, master_queries=QUERIES), (None, []))
-        self.assertEqual(ce.cex_sync_plan(self.conn, now=now + ce.CEX_SYNC_RETRY_S[0] + 1, master_queries=QUERIES),
+        self.assertEqual(ce.cex_sync_plan(self.conn, now=now + ce.CEX_SYNC_RETRY_S + 1, master_queries=QUERIES),
                          ("retry", ["PSP"]))
-        # Reintento que vuelve a fallar
-        self.age_runs(ce.CEX_SYNC_RETRY_S[0] + 1)
-        self.calls.clear()
-        self.sync()
-        self.assertEqual(self.calls, ["PSP"])
-        self.age_runs(ce.CEX_SYNC_RETRY_S[1] + 1)
-        self.calls.clear()
-        self.sync()
-        self.assertEqual(self.calls, ["PSP"])
-        # Reintentos agotados: nada hasta 12 h después del primer fallo del ciclo
-        self.age_runs(ce.CEX_SYNC_RETRY_S[1] + 1)
-        self.assertEqual(ce.cex_sync_plan(self.conn, master_queries=QUERIES), (None, []))
-        self.age_runs(ce.CEX_SYNC_INTERVAL_S)
-        self.assertEqual(ce.cex_sync_plan(self.conn, master_queries=QUERIES)[0], "full")
-        self.assertEqual(ce.cex_sync_health(self.conn)["consecutive_failures"], 3)
 
     def test_retry_that_succeeds_closes_the_cycle(self):
         self.answers["PSP"] = Resp(500)
         self.sync()
-        self.age_runs(ce.CEX_SYNC_RETRY_S[0] + 1)
+        self.age_runs(ce.CEX_SYNC_RETRY_S + 1)
         self.answers["PSP"] = Resp(200, [hit("PSP-9", "PSP 3000")])
         self.assertEqual(self.sync(), 1)
         self.assertEqual(self.runs()[-1]["status"], "ok")
@@ -183,6 +168,49 @@ class FailureTest(CexSyncBase):
         h = ce.cex_sync_health(self.conn)
         self.assertEqual((h["consecutive_failures"], h["last_status"], h["due"]), (0, "ok", None))
         self.assertLess(h["last_ok_age_h"], 0.1)
+
+
+class ClockTest(CexSyncBase):
+    """Reloj simulado que avanza de 30 en 30 min durante 48 h, con el bucle llamando a la sincronización en cada
+    paso (como maybe_sync_cex_mirror): cuenta las peticiones reales a CeX."""
+
+    def simulate(self, hours=48, step_min=30):
+        clock = [time.time()]
+        log = []  # (hora relativa, consultas pedidas en ese paso)
+        with mock.patch("time.time", side_effect=lambda: clock[0]):
+            t0 = clock[0]
+            for _ in range(int(hours * 60 / step_min) + 1):
+                before = len(self.calls)
+                self.sync()
+                if len(self.calls) > before:
+                    log.append(((clock[0] - t0) / 3600.0, list(self.calls[before:])))
+                clock[0] += step_min * 60
+        return log
+
+    def assert_max_per_window(self, log, per_6h):
+        for t, _q in log:
+            window = sum(len(q) for t2, q in log if t <= t2 < t + 6)
+            self.assertLessEqual(window, per_6h, f"más de {per_6h} consultas en 6 h desde la hora {t}")
+
+    def test_one_query_always_failing(self):
+        self.answers["PSP"] = Resp(503)
+        log = self.simulate()
+        self.assertEqual([(t, q) for t, q in log],
+                         [(0.0, QUERIES), (6.0, ["PSP"]), (12.0, QUERIES), (18.0, ["PSP"]), (24.0, QUERIES),
+                          (30.0, ["PSP"]), (36.0, QUERIES), (42.0, ["PSP"]), (48.0, QUERIES)])
+        self.assert_max_per_window(log, len(QUERIES))
+
+    def test_cex_down_makes_no_more_requests_than_the_old_6h_timer(self):
+        for q in QUERIES:
+            self.answers[q] = Resp(503)
+        log = self.simulate()
+        self.assertEqual([t for t, _q in log], [0.0, 6.0, 12.0, 18.0, 24.0, 30.0, 36.0, 42.0, 48.0])
+        self.assert_max_per_window(log, len(QUERIES))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cex_catalog_mirror").fetchone()[0], 0)
+
+    def test_healthy_cex_syncs_every_12h_regardless_of_restarts(self):
+        log = self.simulate()
+        self.assertEqual([t for t, _q in log], [0.0, 12.0, 24.0, 36.0, 48.0])
 
 
 class ConcurrencyTest(CexSyncBase):

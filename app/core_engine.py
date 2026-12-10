@@ -3577,16 +3577,17 @@ def _score_cex_candidate(box_or_boxes, clean_q="", radar_id="generic", full_ctx=
     return 0.0
 
 
-# ---- Sincronización del espejo CeX (4A.2): programada por la última sincronización CORRECTA guardada en la BD ----
-# Política (sin más peticiones que antes): una sincronización completa (15 consultas) cada 12 h contadas desde la
-# última correcta, no desde el arranque del contenedor; ningún reinicio la adelanta ni la retrasa. Si alguna
-# consulta falla, la sincronización es parcial: se guardan las fichas de las consultas correctas, no se purga nada
-# y se reintentan SOLO las fallidas a las 2 h y a las 4 h; después se espera al ciclo siguiente. Concesión en la BD
-# (una sola sincronización a la vez entre los cuatro contenedores) y ninguna transacción abierta durante la red.
-# Antes (hasta 4A.1): intento en cada arranque de cualquier servicio (bloqueo por fichero) y cada 6 h desde el
-# arranque de wallapop-sniper, con «al día» = cualquier ficha escrita en las últimas 12 h, aunque fuera parcial.
+# ---- Sincronización del espejo CeX (4A.2): programada por la última sincronización COMPLETA guardada en la BD ----
+# Política (6 h / 12 h, sin más peticiones que antes): una sincronización completa (15 consultas) cada 12 h contadas
+# desde el fin de la anterior completa, no desde el arranque del contenedor; ningún reinicio la adelanta ni la
+# retrasa. Si alguna consulta falla, la completa queda «partial» (o «error» si fallan todas): se guardan las fichas
+# de las consultas correctas, no se purga nada y 6 h después se reintentan UNA vez solo las fallidas; luego, la
+# completa siguiente a las 12 h. Peor caso (CeX caído): 15 consultas cada 6 h, como el temporizador anterior.
+# Concesión en la BD (una sola sincronización a la vez entre los cuatro contenedores) y ninguna transacción abierta
+# durante la red. Antes (hasta 4A.1): intento en cada arranque de cualquier servicio (bloqueo por fichero) y cada 6 h
+# desde el arranque de wallapop-sniper, con «al día» = cualquier ficha escrita en las últimas 12 h, aunque fuera parcial.
 CEX_SYNC_INTERVAL_S = 12 * 3600.0
-CEX_SYNC_RETRY_S = (2 * 3600.0, 4 * 3600.0)
+CEX_SYNC_RETRY_S = 6 * 3600.0
 CEX_SYNC_LEASE_S = 15 * 60.0
 CEX_SYNC_CHECK_S = 300.0
 CEX_PURGE_DAYS = 7
@@ -3637,31 +3638,29 @@ def _last_cex_ok(conn):
 
 
 def cex_sync_plan(conn, now=None, master_queries=None):
-    """¿Toca sincronizar? Devuelve (modo, consultas): ('full', todas), ('retry', fallidas) o (None, [])."""
+    """¿Toca sincronizar? Devuelve (modo, consultas): ('full', todas), ('retry', fallidas) o (None, []).
+    El ciclo se ancla en la última completa terminada: completa a +12 h; si no fue correcta, un reintento de las
+    consultas fallidas a +6 h (solo uno por ciclo)."""
     now = time.time() if now is None else float(now)
     queries = list(master_queries if master_queries is not None else CEX_MASTER_QUERIES)
-    last_ok = _last_cex_ok(conn)
-    if last_ok is None or now - last_ok >= CEX_SYNC_INTERVAL_S:
-        # Reintentos de la sincronización parcial de este ciclo
-        since = last_ok or 0.0
-        rows = conn.execute("SELECT status, finished_at, failed_queries, mode FROM cex_sync_runs "
-                            "WHERE status IN ('partial', 'error') AND finished_at > ? ORDER BY id",
-                            (max(since, now - CEX_SYNC_INTERVAL_S),)).fetchall()
-        if not rows:
-            return "full", queries
-        retries = len(rows) - 1  # intentos tras el primer fallo del ciclo
-        last_status, last_end, failed, _mode = rows[-1]
-        if retries >= len(CEX_SYNC_RETRY_S):
-            # Reintentos agotados: la siguiente completa, 12 h después del primer fallo del ciclo
-            return ("full", queries) if now - float(rows[0][1]) >= CEX_SYNC_INTERVAL_S else (None, [])
-        if now - float(last_end) < CEX_SYNC_RETRY_S[retries]:
-            return None, []
-        try:
-            failed = [q for q in json.loads(failed or "[]") if q in queries]
-        except ValueError:
-            failed = []
-        return ("retry", failed) if (last_status == "partial" and failed) else ("full", queries)
-    return None, []
+    full = conn.execute("SELECT id, status, finished_at, failed_queries FROM cex_sync_runs "
+                        "WHERE mode = 'full' AND status != 'running' ORDER BY id DESC LIMIT 1").fetchone()
+    if not full:
+        last_ok = _last_cex_ok(conn)  # primer arranque con 4A.2: el espejo que dejó 4A.1
+        return ("full", queries) if last_ok is None or now - last_ok >= CEX_SYNC_INTERVAL_S else (None, [])
+    full_id, status, end, failed = full
+    end = float(end or 0.0)
+    if now - end >= CEX_SYNC_INTERVAL_S:
+        return "full", queries
+    if status == "ok" or now - end < CEX_SYNC_RETRY_S:
+        return None, []
+    if conn.execute("SELECT 1 FROM cex_sync_runs WHERE mode = 'retry' AND id > ?", (full_id,)).fetchone():
+        return None, []  # ya hubo reintento en este ciclo
+    try:
+        failed = [q for q in json.loads(failed or "[]") if q in queries]
+    except ValueError:
+        failed = []
+    return "retry", (failed or queries)
 
 
 def _begin_cex_sync(conn, owner, mode, n_queries, now):
