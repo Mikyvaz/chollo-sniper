@@ -14,10 +14,13 @@ from fraud_signals import evaluate_fraud_risk
 CFG = ce.load_config()
 TARGETS = {t["id"]: t for t in CFG["targets"]}
 GB = CFG["global_blacklist"]
+# Pausados en la iteración 2 (10/12/2026). Sus filtros se siguen probando sobre una copia activa.
+PAUSED_IT2 = ("pc_cpus", "pc_motherboards", "pc_ram", "pc_cases", "pc_coolers", "rtx_gpus")
 
 
 def passes(radar, title, desc, price):
-    return ce.passes_filters(title, desc, price, TARGETS[radar], GB)
+    target = dict(TARGETS[radar], enabled=True) if radar in PAUSED_IT2 else TARGETS[radar]
+    return ce.passes_filters(title, desc, price, target, GB)
 
 
 def ai(model, valid=True, conf="alta", est=0):
@@ -43,7 +46,7 @@ class TestConfig(unittest.TestCase):
         for tid in ("pc_cpus", "pc_motherboards", "pc_ram", "pc_cases", "pc_coolers", "rtx_gpus", "hdd_server_storage"):
             t = TARGETS[tid]
             with self.subTest(radar=tid):
-                self.assertTrue(t["enabled"])
+                self.assertEqual(t["enabled"], tid not in PAUSED_IT2)
                 self.assertEqual(t["alert_rule"], "price_cap")
                 self.assertEqual(t["product_kind"], "pc_component")
                 self.assertTrue(t["require_submodel_match"])

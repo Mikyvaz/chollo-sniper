@@ -13,6 +13,12 @@ import core_engine as ce
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+# Iteración 2 (10/12/2026): radares pausados en el repositorio
+PAUSED_IT2 = ("digicams_premium", "mirrorless_cameras", "simracing_wheels", "meta_quest_vr", "personal_gpus",
+              "rtx_gpus", "pc_cpus", "pc_motherboards", "pc_ram", "pc_cases", "pc_coolers")
+PAUSED_UNTIL_F14 = ("kindle_ereaders", "minipc_homelab", "graphing_calculators")
+
+
 def targets():
     cfg = ce.load_config()
     return cfg, {t["id"]: t for t in cfg["targets"]}
@@ -76,7 +82,7 @@ class TestRepoConfig(unittest.TestCase):
         self.assertIn("ipad air", T["apple_high_liquidity"]["wallapop_keywords"])
         self.assertIn("ipad air", T["apple_high_liquidity"]["vinted_keywords"])
         for tid, tier in (("switch2_consoles", "hot"), ("psp_consoles", "standard"), ("meta_quest_vr", "standard")):
-            self.assertTrue(T[tid]["enabled"])
+            self.assertEqual(T[tid]["enabled"], tid not in PAUSED_IT2)
             self.assertEqual(T[tid]["tier"], tier)
             self.assertIn(tid, ce.RADAR_ALLOWED_CEX_CATEGORIES)
         self.assertIn("switch2_consoles", ce.CONSOLE_RADAR_IDS)
@@ -98,6 +104,15 @@ class TestRepoConfig(unittest.TestCase):
         # La Puerta 1 solo ve los primeros 250 caracteres y la visión 450
         self.assertIn("EXISTE", s2["ai_valuation_guide"][:250])
         self.assertLessEqual(len(s2["ai_valuation_guide"]), 450)
+
+    def test_iteration2_pauses(self):
+        _cfg, T = targets()
+        for tid in PAUSED_IT2 + PAUSED_UNTIL_F14 + ("ps5_consoles_gta6",):
+            self.assertFalse(T[tid]["enabled"], tid)
+        active = {tid for tid, t in T.items() if t.get("enabled", True)}
+        self.assertEqual(active, {"hdd_server_storage", "new_3ds_family", "switch_oled", "steam_deck_handhelds",
+                                  "pokemon_ds_gba", "apple_high_liquidity", "switch_std_lite", "ps_vita",
+                                  "retro_handhelds", "switch2_consoles", "psp_consoles"})
 
     def test_every_enabled_radar_is_well_formed(self):
         _cfg, T = targets()
@@ -121,7 +136,8 @@ class TestNewRadarFilters(unittest.TestCase):
         self.cfg, self.T = targets()
 
     def ok(self, tid, title, desc, price):
-        return ce.passes_filters(title, desc, price, self.T[tid], self.cfg["global_blacklist"])
+        target = dict(self.T[tid], enabled=True) if tid in PAUSED_IT2 else self.T[tid]  # filtros de pausados
+        return ce.passes_filters(title, desc, price, target, self.cfg["global_blacklist"])
 
     def test_personal_gpu_prices_and_priority(self):
         for tid in ("hdd_server_storage", "personal_gpus"):

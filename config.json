@@ -594,7 +594,7 @@
     {
       "id": "personal_gpus",
       "name": "🖥️ [PERSONAL] GTX 1060 6 GB / GTX 1660 / Super / RTX 2060",
-      "enabled": true,
+      "enabled": false,
       "mode": "personal",
       "tier": "hot",
       "offer_sniping": false,
@@ -846,7 +846,7 @@
     {
       "id": "digicams_premium",
       "name": "📸 Digicams Cotizadas (Canon G7X / SX740 / SX730 / Sony RX100)",
-      "enabled": true,
+      "enabled": false,
       "mode": "resale",
       "tier": "standard",
       "offer_sniping": false,
@@ -978,7 +978,7 @@
     {
       "id": "mirrorless_cameras",
       "name": "📷 Mirrorless & Vlogging (Sony A6000/ZV-E10 / Fujifilm X-T20/X-T30)",
-      "enabled": true,
+      "enabled": false,
       "mode": "resale",
       "tier": "standard",
       "offer_sniping": false,
@@ -1431,7 +1431,7 @@
     {
       "id": "rtx_gpus",
       "name": "🧠 [PERSONAL] Gráficas RTX (3060 12GB / 4060 Ti 16GB / 5060 Ti 16GB / 3090 24GB)",
-      "enabled": true,
+      "enabled": false,
       "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
@@ -1623,7 +1623,7 @@
     {
       "id": "pc_cpus",
       "name": "🧩 [PERSONAL] Procesadores Intel con gráfica (i5-12400 / i5-12600K / i5-13500)",
-      "enabled": true,
+      "enabled": false,
       "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
@@ -1717,7 +1717,7 @@
     {
       "id": "pc_motherboards",
       "name": "🧩 [PERSONAL] Placas base DDR4 (ASUS PRIME B760-PLUS D4 / H770-PLUS D4 / MSI PRO Z690-A DDR4)",
-      "enabled": true,
+      "enabled": false,
       "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
@@ -1800,7 +1800,7 @@
     {
       "id": "pc_ram",
       "name": "🧩 [PERSONAL] RAM DDR4 3200 sobremesa (32GB 2x16 / 64GB 2x32 · Kingston / Crucial / Samsung / Corsair)",
-      "enabled": true,
+      "enabled": false,
       "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
@@ -1914,7 +1914,7 @@
     {
       "id": "pc_cases",
       "name": "🧩 [PERSONAL] Cajas ATX Fractal (Define R5 / Define R6 / Meshify 2)",
-      "enabled": true,
+      "enabled": false,
       "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
@@ -1999,7 +1999,7 @@
     {
       "id": "pc_coolers",
       "name": "🧩 [PERSONAL] Disipador Thermalright Peerless Assassin 120 SE",
-      "enabled": true,
+      "enabled": false,
       "mode": "personal",
       "alert_rule": "price_cap",
       "product_kind": "pc_component",
@@ -2177,7 +2177,7 @@
     {
       "id": "simracing_wheels",
       "name": "🏎️ Volantes SimRacing (Logitech G29 / G923 / Thrustmaster T300)",
-      "enabled": true,
+      "enabled": false,
       "mode": "resale",
       "tier": "standard",
       "offer_sniping": false,
@@ -2587,7 +2587,7 @@
     {
       "id": "meta_quest_vr",
       "name": "🥽 Meta Quest 3 / 3S (Realidad Virtual)",
-      "enabled": true,
+      "enabled": false,
       "mode": "resale",
       "tier": "standard",
       "offer_sniping": false,
