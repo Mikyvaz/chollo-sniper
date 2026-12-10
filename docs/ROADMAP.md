@@ -19,7 +19,8 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 - Suite: 491 → 467 pruebas, todas OK. Las que faltan probaban módulos eliminados.
 
 **Para desplegarlo** (decisión del propietario):
-1. `tools/deploy.sh <etiqueta> --dry-run` y después el despliegue, **lanzado desde el checkout de desarrollo**: la copia de `tools/deploy.sh` en producción todavía espera a `multi-sniper` y no retira el contenedor.
+1. Poner el checkout de desarrollo (`/home/miky/wallapop-sniper-dev`, hoy en `plan-fase-3`) en `main` (`git switch main`), etiquetar y lanzar desde ahí `tools/deploy.sh <etiqueta> --dry-run` y después el despliegue. El `deploy.sh` debe ser el de este saneamiento (commit 962426d o posterior): el de producción y el de `plan-fase-3` todavía esperan a `multi-sniper` y no retiran el contenedor.
+   - Si se desplegó con el `deploy.sh` antiguo: `docker rm -f multi-sniper` en producción y comprobar que en la raíz de `/opt/wallapop-sniper` no han aparecido directorios vacíos con nombre `*.py` (Docker los crea si reinicia ese contenedor con sus volúmenes antiguos, y romperían la vuelta atrás).
 2. `python3 -I tools/config_diff.py` y `--apply` para quitar de `data/config.json` el bloque `stores` y las plataformas retiradas. Mientras no se aplique, esas entradas no hacen nada.
 3. Vuelta atrás: `tools/deploy.sh v2026.11.26-componentes --skip-tests`.
 

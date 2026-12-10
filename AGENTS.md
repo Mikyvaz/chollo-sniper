@@ -29,7 +29,7 @@ El proyecto reside en el servidor Linux `miky-p6657es` (`100.114.8.117`). Desde 
 ## Despliegue
 
 1. Commit y etiqueta en desarrollo.
-2. `tools/deploy.sh <etiqueta> --dry-run` y, con el visto bueno del usuario, `tools/deploy.sh <etiqueta>`: tests sobre la etiqueta, copia de la BD, checkout, `docker compose up -d --build --force-recreate --remove-orphans` y espera a *healthy*. Lánzalo siempre desde el checkout de desarrollo (la copia de `tools/` en producción es la de la etiqueta anterior).
+2. `tools/deploy.sh <etiqueta> --dry-run` y, con el visto bueno del usuario, `tools/deploy.sh <etiqueta>`: tests sobre la etiqueta, copia de la BD, checkout, `docker compose up -d --build --force-recreate --remove-orphans` y espera a *healthy*. Lánzalo desde el checkout de desarrollo con `main` al día, nunca desde la copia de `tools/` de producción, que es la de la etiqueta anterior.
 3. Nunca `docker compose restart` a mano: se salta los tests, la copia y el registro en `data/deploys.log`.
 4. Volver atrás: `tools/deploy.sh <etiqueta anterior> --skip-tests`.
 
