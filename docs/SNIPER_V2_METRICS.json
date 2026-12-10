@@ -1,0 +1,6345 @@
+{
+ "generated_from": "copia consistente (API backup SQLite) de data/sniper.db de producción",
+ "reference_utc": "2026-12-10 10:28:27",
+ "history_start_utc": {
+  "deals": "2026-10-31 01:45:51",
+  "ai_cost_log": "2026-11-03 14:40:03",
+  "alert_feedback": "2026-11-10 15:18:04",
+  "alert_outcomes": "2026-10-31 01:45:51",
+  "price_history": "2026-11-05 19:24:03",
+  "fraud_samples": "2026-11-12 20:17:55",
+  "market_seen_items": "2026-10-27 09:08:27",
+  "item_embeddings": "2026-11-10 07:12:56"
+ },
+ "note_windows": "La BD empieza el 2026-10-31: la ventana de 90 días coincide con el histórico completo ('all'). 'since_cfg_2026-11-26' = configuración vigente (PS5 pausada, radares de PC añadidos). Vinted estuvo ciego 24 h tras cada arranque entre el 20/11 y el 24/11 (A-071).",
+ "production_tag": "v2026.11.26-componentes (data/deploys.log)",
+ "alerts_30d": {
+  "total": {
+   "alerts": 562,
+   "by_deal_type": {
+    "direct_chollo": 266,
+    "offer_opportunity": 264,
+    "high_risk_opportunity": 32
+   },
+   "feedback": {
+    "good": 20,
+    "bad": 4,
+    "risky_inconclusive": 7,
+    "coverage_pct": 5.5
+   },
+   "outcomes": {
+    "sold_platform_flag": 292,
+    "gone_unknown_reason": 148,
+    "available_last_seen": 72,
+    "reserved_last_seen": 43,
+    "unknown": 3,
+    "no_tracking": 3,
+    "pending": 1
+   },
+   "tracked_non_backfill": 544,
+   "unavailable_cumulative_sold_flag": {
+    "n": 286,
+    "by_15m_check": 167,
+    "by_1h_check": 215,
+    "by_3h_check": 234,
+    "by_6h_check": 242,
+    "by_24h_check": 263,
+    "by_72h_check": 285
+   },
+   "unavailable_cumulative_gone": {
+    "n": 141,
+    "by_15m_check": 52,
+    "by_1h_check": 81,
+    "by_3h_check": 97,
+    "by_6h_check": 106,
+    "by_24h_check": 128,
+    "by_72h_check": 141
+   },
+   "estimated_net_profit_eur_per_alert": {
+    "n": 562,
+    "p25": 35.2,
+    "p50": 36.4,
+    "p75": 69.0
+   },
+   "bundle_extras_applied": 75
+  },
+  "by_radar": {
+   "ps5_consoles_gta6": {
+    "alerts": 289,
+    "by_deal_type": {
+     "direct_chollo": 92,
+     "offer_opportunity": 178,
+     "high_risk_opportunity": 19
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 1,
+     "risky_inconclusive": 4,
+     "coverage_pct": 1.7
+    },
+    "outcomes": {
+     "sold_platform_flag": 146,
+     "gone_unknown_reason": 101,
+     "reserved_last_seen": 11,
+     "available_last_seen": 29,
+     "no_tracking": 2
+    },
+    "tracked_non_backfill": 277,
+    "unavailable_cumulative_sold_flag": {
+     "n": 142,
+     "by_15m_check": 97,
+     "by_1h_check": 116,
+     "by_3h_check": 125,
+     "by_6h_check": 130,
+     "by_24h_check": 137,
+     "by_72h_check": 142
+    },
+    "unavailable_cumulative_gone": {
+     "n": 96,
+     "by_15m_check": 43,
+     "by_1h_check": 63,
+     "by_3h_check": 74,
+     "by_6h_check": 79,
+     "by_24h_check": 90,
+     "by_72h_check": 96
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 289,
+     "p25": 35.6,
+     "p50": 42.3,
+     "p75": 132.7
+    },
+    "bundle_extras_applied": 25
+   },
+   "apple_high_liquidity": {
+    "alerts": 47,
+    "by_deal_type": {
+     "offer_opportunity": 35,
+     "direct_chollo": 12
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 2.1
+    },
+    "outcomes": {
+     "available_last_seen": 13,
+     "gone_unknown_reason": 11,
+     "sold_platform_flag": 23
+    },
+    "tracked_non_backfill": 45,
+    "unavailable_cumulative_sold_flag": {
+     "n": 23,
+     "by_15m_check": 8,
+     "by_1h_check": 9,
+     "by_3h_check": 9,
+     "by_6h_check": 11,
+     "by_24h_check": 13,
+     "by_72h_check": 22
+    },
+    "unavailable_cumulative_gone": {
+     "n": 10,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 3,
+     "by_6h_check": 3,
+     "by_24h_check": 9,
+     "by_72h_check": 10
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 47,
+     "p25": 35.2,
+     "p50": 35.9,
+     "p75": 41.4
+    },
+    "bundle_extras_applied": 0
+   },
+   "new_3ds_family": {
+    "alerts": 45,
+    "by_deal_type": {
+     "direct_chollo": 33,
+     "high_risk_opportunity": 7,
+     "offer_opportunity": 5
+    },
+    "feedback": {
+     "good": 13,
+     "bad": 1,
+     "risky_inconclusive": 1,
+     "coverage_pct": 33.3
+    },
+    "outcomes": {
+     "gone_unknown_reason": 10,
+     "sold_platform_flag": 30,
+     "reserved_last_seen": 2,
+     "available_last_seen": 2,
+     "pending": 1
+    },
+    "tracked_non_backfill": 44,
+    "unavailable_cumulative_sold_flag": {
+     "n": 30,
+     "by_15m_check": 23,
+     "by_1h_check": 26,
+     "by_3h_check": 28,
+     "by_6h_check": 28,
+     "by_24h_check": 30,
+     "by_72h_check": 30
+    },
+    "unavailable_cumulative_gone": {
+     "n": 9,
+     "by_15m_check": 3,
+     "by_1h_check": 6,
+     "by_3h_check": 6,
+     "by_6h_check": 7,
+     "by_24h_check": 8,
+     "by_72h_check": 9
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 45,
+     "p25": 30.6,
+     "p50": 47.0,
+     "p75": 69.0
+    },
+    "bundle_extras_applied": 14
+   },
+   "psp_consoles": {
+    "alerts": 43,
+    "by_deal_type": {
+     "direct_chollo": 43
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 2.3
+    },
+    "outcomes": {
+     "sold_platform_flag": 24,
+     "reserved_last_seen": 7,
+     "gone_unknown_reason": 3,
+     "available_last_seen": 9
+    },
+    "tracked_non_backfill": 43,
+    "unavailable_cumulative_sold_flag": {
+     "n": 24,
+     "by_15m_check": 8,
+     "by_1h_check": 17,
+     "by_3h_check": 21,
+     "by_6h_check": 21,
+     "by_24h_check": 22,
+     "by_72h_check": 24
+    },
+    "unavailable_cumulative_gone": {
+     "n": 3,
+     "by_15m_check": 1,
+     "by_1h_check": 2,
+     "by_3h_check": 2,
+     "by_6h_check": 2,
+     "by_24h_check": 2,
+     "by_72h_check": 3
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 43,
+     "p25": 15.2,
+     "p50": 23.1,
+     "p75": 32.0
+    },
+    "bundle_extras_applied": 12
+   },
+   "switch_std_lite": {
+    "alerts": 28,
+    "by_deal_type": {
+     "direct_chollo": 24,
+     "high_risk_opportunity": 4
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 1,
+     "coverage_pct": 3.6
+    },
+    "outcomes": {
+     "sold_platform_flag": 18,
+     "gone_unknown_reason": 6,
+     "available_last_seen": 2,
+     "reserved_last_seen": 2
+    },
+    "tracked_non_backfill": 28,
+    "unavailable_cumulative_sold_flag": {
+     "n": 18,
+     "by_15m_check": 12,
+     "by_1h_check": 17,
+     "by_3h_check": 17,
+     "by_6h_check": 17,
+     "by_24h_check": 18,
+     "by_72h_check": 18
+    },
+    "unavailable_cumulative_gone": {
+     "n": 6,
+     "by_15m_check": 3,
+     "by_1h_check": 4,
+     "by_3h_check": 5,
+     "by_6h_check": 5,
+     "by_24h_check": 6,
+     "by_72h_check": 6
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 28,
+     "p25": 13.8,
+     "p50": 39.4,
+     "p75": 43.6
+    },
+    "bundle_extras_applied": 8
+   },
+   "switch_oled": {
+    "alerts": 19,
+    "by_deal_type": {
+     "offer_opportunity": 6,
+     "direct_chollo": 12,
+     "high_risk_opportunity": 1
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 5.3
+    },
+    "outcomes": {
+     "gone_unknown_reason": 2,
+     "available_last_seen": 2,
+     "reserved_last_seen": 2,
+     "sold_platform_flag": 13
+    },
+    "tracked_non_backfill": 19,
+    "unavailable_cumulative_sold_flag": {
+     "n": 13,
+     "by_15m_check": 9,
+     "by_1h_check": 12,
+     "by_3h_check": 12,
+     "by_6h_check": 12,
+     "by_24h_check": 13,
+     "by_72h_check": 13
+    },
+    "unavailable_cumulative_gone": {
+     "n": 2,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 1,
+     "by_72h_check": 2
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 19,
+     "p25": 35.4,
+     "p50": 35.9,
+     "p75": 49.5
+    },
+    "bundle_extras_applied": 9
+   },
+   "steam_deck_handhelds": {
+    "alerts": 18,
+    "by_deal_type": {
+     "offer_opportunity": 16,
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 5.6
+    },
+    "outcomes": {
+     "sold_platform_flag": 12,
+     "reserved_last_seen": 3,
+     "gone_unknown_reason": 2,
+     "unknown": 1
+    },
+    "tracked_non_backfill": 16,
+    "unavailable_cumulative_sold_flag": {
+     "n": 10,
+     "by_15m_check": 0,
+     "by_1h_check": 3,
+     "by_3h_check": 3,
+     "by_6h_check": 4,
+     "by_24h_check": 8,
+     "by_72h_check": 10
+    },
+    "unavailable_cumulative_gone": {
+     "n": 2,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 2
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 18,
+     "p25": 36.3,
+     "p50": 56.5,
+     "p75": 92.1
+    },
+    "bundle_extras_applied": 0
+   },
+   "pokemon_ds_gba": {
+    "alerts": 16,
+    "by_deal_type": {
+     "high_risk_opportunity": 1,
+     "direct_chollo": 14,
+     "offer_opportunity": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 1,
+     "risky_inconclusive": 0,
+     "coverage_pct": 6.2
+    },
+    "outcomes": {
+     "available_last_seen": 5,
+     "gone_unknown_reason": 3,
+     "reserved_last_seen": 7,
+     "sold_platform_flag": 1
+    },
+    "tracked_non_backfill": 16,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 3,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 1,
+     "by_6h_check": 2,
+     "by_24h_check": 2,
+     "by_72h_check": 3
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 16,
+     "p25": 27.7,
+     "p50": 43.7,
+     "p75": 56.8
+    },
+    "bundle_extras_applied": 0
+   },
+   "ps_vita": {
+    "alerts": 9,
+    "by_deal_type": {
+     "offer_opportunity": 3,
+     "direct_chollo": 6
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 11.1
+    },
+    "outcomes": {
+     "sold_platform_flag": 5,
+     "reserved_last_seen": 3,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 9,
+    "unavailable_cumulative_sold_flag": {
+     "n": 5,
+     "by_15m_check": 3,
+     "by_1h_check": 5,
+     "by_3h_check": 5,
+     "by_6h_check": 5,
+     "by_24h_check": 5,
+     "by_72h_check": 5
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 9,
+     "p25": 19.7,
+     "p50": 27.3,
+     "p75": 35.3
+    },
+    "bundle_extras_applied": 3
+   },
+   "switch2_consoles": {
+    "alerts": 9,
+    "by_deal_type": {
+     "offer_opportunity": 5,
+     "direct_chollo": 4
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 11.1
+    },
+    "outcomes": {
+     "sold_platform_flag": 5,
+     "available_last_seen": 3,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 9,
+    "unavailable_cumulative_sold_flag": {
+     "n": 5,
+     "by_15m_check": 2,
+     "by_1h_check": 2,
+     "by_3h_check": 4,
+     "by_6h_check": 4,
+     "by_24h_check": 5,
+     "by_72h_check": 5
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 9,
+     "p25": 35.3,
+     "p50": 35.6,
+     "p75": 69.3
+    },
+    "bundle_extras_applied": 4
+   },
+   "personal_gpus": {
+    "alerts": 8,
+    "by_deal_type": {
+     "direct_chollo": 8
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "gone_unknown_reason": 4,
+     "reserved_last_seen": 1,
+     "sold_platform_flag": 3
+    },
+    "tracked_non_backfill": 8,
+    "unavailable_cumulative_sold_flag": {
+     "n": 3,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 2,
+     "by_6h_check": 2,
+     "by_24h_check": 3,
+     "by_72h_check": 3
+    },
+    "unavailable_cumulative_gone": {
+     "n": 4,
+     "by_15m_check": 1,
+     "by_1h_check": 2,
+     "by_3h_check": 2,
+     "by_6h_check": 3,
+     "by_24h_check": 4,
+     "by_72h_check": 4
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 8,
+     "p25": 22.5,
+     "p50": 24.1,
+     "p75": 30.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "mirrorless_cameras": {
+    "alerts": 7,
+    "by_deal_type": {
+     "offer_opportunity": 5,
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 1,
+     "risky_inconclusive": 0,
+     "coverage_pct": 14.3
+    },
+    "outcomes": {
+     "available_last_seen": 4,
+     "sold_platform_flag": 3
+    },
+    "tracked_non_backfill": 7,
+    "unavailable_cumulative_sold_flag": {
+     "n": 3,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 2,
+     "by_72h_check": 3
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 7,
+     "p25": 35.2,
+     "p50": 35.4,
+     "p75": 41.9
+    },
+    "bundle_extras_applied": 0
+   },
+   "rtx_gpus": {
+    "alerts": 5,
+    "by_deal_type": {
+     "direct_chollo": 5
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 20.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 1,
+     "gone_unknown_reason": 1,
+     "reserved_last_seen": 3
+    },
+    "tracked_non_backfill": 5,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 5,
+     "p25": 85.5,
+     "p50": 106.5,
+     "p75": 106.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "hdd_server_storage": {
+    "alerts": 4,
+    "by_deal_type": {
+     "offer_opportunity": 3,
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "reserved_last_seen": 1,
+     "sold_platform_flag": 1,
+     "unknown": 1,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 4,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 4,
+     "p25": 24.7,
+     "p50": 44.9,
+     "p75": 76.1
+    },
+    "bundle_extras_applied": 0
+   },
+   "retro_handhelds": {
+    "alerts": 4,
+    "by_deal_type": {
+     "offer_opportunity": 1,
+     "direct_chollo": 3
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 4
+    },
+    "tracked_non_backfill": 4,
+    "unavailable_cumulative_sold_flag": {
+     "n": 4,
+     "by_15m_check": 2,
+     "by_1h_check": 3,
+     "by_3h_check": 3,
+     "by_6h_check": 3,
+     "by_24h_check": 3,
+     "by_72h_check": 4
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 4,
+     "p25": 34.2,
+     "p50": 35.6,
+     "p75": 42.2
+    },
+    "bundle_extras_applied": 0
+   },
+   "simracing_wheels": {
+    "alerts": 4,
+    "by_deal_type": {
+     "offer_opportunity": 2,
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "available_last_seen": 2,
+     "sold_platform_flag": 2
+    },
+    "tracked_non_backfill": 4,
+    "unavailable_cumulative_sold_flag": {
+     "n": 2,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 2
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 4,
+     "p25": 35.7,
+     "p50": 38.2,
+     "p75": 41.4
+    },
+    "bundle_extras_applied": 0
+   },
+   "meta_quest_vr": {
+    "alerts": 4,
+    "by_deal_type": {
+     "offer_opportunity": 3,
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 1,
+     "coverage_pct": 25.0
+    },
+    "outcomes": {
+     "reserved_last_seen": 1,
+     "no_tracking": 1,
+     "available_last_seen": 1,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 3,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 4,
+     "p25": 36.1,
+     "p50": 37.7,
+     "p75": 52.6
+    },
+    "bundle_extras_applied": 0
+   },
+   "digicams_premium": {
+    "alerts": 2,
+    "by_deal_type": {
+     "offer_opportunity": 1,
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "unknown": 1,
+     "sold_platform_flag": 1
+    },
+    "tracked_non_backfill": 2,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 2,
+     "p25": 38.6,
+     "p50": 42.0,
+     "p75": 45.3
+    },
+    "bundle_extras_applied": 0
+   },
+   "pc_ram": {
+    "alerts": 1,
+    "by_deal_type": {
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 1,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 1,
+     "p25": 42.5,
+     "p50": 42.5,
+     "p75": 42.5
+    },
+    "bundle_extras_applied": 0
+   }
+  },
+  "by_platform": {
+   "VINTED": {
+    "alerts": 354,
+    "by_deal_type": {
+     "direct_chollo": 184,
+     "offer_opportunity": 141,
+     "high_risk_opportunity": 29
+    },
+    "feedback": {
+     "good": 15,
+     "bad": 2,
+     "risky_inconclusive": 3,
+     "coverage_pct": 5.6
+    },
+    "outcomes": {
+     "sold_platform_flag": 252,
+     "gone_unknown_reason": 74,
+     "available_last_seen": 26,
+     "reserved_last_seen": 1,
+     "pending": 1
+    },
+    "tracked_non_backfill": 344,
+    "unavailable_cumulative_sold_flag": {
+     "n": 246,
+     "by_15m_check": 163,
+     "by_1h_check": 205,
+     "by_3h_check": 218,
+     "by_6h_check": 223,
+     "by_24h_check": 234,
+     "by_72h_check": 245
+    },
+    "unavailable_cumulative_gone": {
+     "n": 70,
+     "by_15m_check": 34,
+     "by_1h_check": 46,
+     "by_3h_check": 53,
+     "by_6h_check": 58,
+     "by_24h_check": 67,
+     "by_72h_check": 70
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 354,
+     "p25": 35.2,
+     "p50": 41.7,
+     "p75": 89.2
+    },
+    "bundle_extras_applied": 57
+   },
+   "WALLAPOP": {
+    "alerts": 202,
+    "by_deal_type": {
+     "offer_opportunity": 117,
+     "direct_chollo": 82,
+     "high_risk_opportunity": 3
+    },
+    "feedback": {
+     "good": 5,
+     "bad": 2,
+     "risky_inconclusive": 4,
+     "coverage_pct": 5.4
+    },
+    "outcomes": {
+     "gone_unknown_reason": 74,
+     "available_last_seen": 46,
+     "reserved_last_seen": 42,
+     "sold_platform_flag": 40
+    },
+    "tracked_non_backfill": 197,
+    "unavailable_cumulative_sold_flag": {
+     "n": 40,
+     "by_15m_check": 4,
+     "by_1h_check": 10,
+     "by_3h_check": 16,
+     "by_6h_check": 19,
+     "by_24h_check": 29,
+     "by_72h_check": 40
+    },
+    "unavailable_cumulative_gone": {
+     "n": 71,
+     "by_15m_check": 18,
+     "by_1h_check": 35,
+     "by_3h_check": 44,
+     "by_6h_check": 48,
+     "by_24h_check": 61,
+     "by_72h_check": 71
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 202,
+     "p25": 35.2,
+     "p50": 35.6,
+     "p75": 45.5
+    },
+    "bundle_extras_applied": 18
+   },
+   "EBAY": {
+    "alerts": 3,
+    "by_deal_type": {
+     "offer_opportunity": 3
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "unknown": 3
+    },
+    "tracked_non_backfill": 3,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 3,
+     "p25": 35.6,
+     "p50": 35.9,
+     "p75": 50.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "MILANUNCIOS": {
+    "alerts": 3,
+    "by_deal_type": {
+     "offer_opportunity": 3
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "no_tracking": 3
+    },
+    "tracked_non_backfill": 0,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 3,
+     "p25": 40.0,
+     "p50": 43.6,
+     "p75": 46.4
+    },
+    "bundle_extras_applied": 0
+   }
+  },
+  "by_radar_platform_counts": {
+   "ps5_consoles_gta6|VINTED": 183,
+   "ps5_consoles_gta6|WALLAPOP": 104,
+   "apple_high_liquidity|VINTED": 40,
+   "new_3ds_family|VINTED": 36,
+   "switch_std_lite|VINTED": 22,
+   "psp_consoles|VINTED": 22,
+   "psp_consoles|WALLAPOP": 21,
+   "switch_oled|VINTED": 17,
+   "pokemon_ds_gba|WALLAPOP": 16,
+   "steam_deck_handhelds|VINTED": 9,
+   "new_3ds_family|WALLAPOP": 9,
+   "steam_deck_handhelds|WALLAPOP": 8,
+   "apple_high_liquidity|WALLAPOP": 7,
+   "ps_vita|VINTED": 6,
+   "mirrorless_cameras|WALLAPOP": 6,
+   "switch2_consoles|VINTED": 6,
+   "switch_std_lite|WALLAPOP": 6,
+   "simracing_wheels|WALLAPOP": 4,
+   "personal_gpus|WALLAPOP": 4,
+   "rtx_gpus|WALLAPOP": 4,
+   "personal_gpus|VINTED": 4,
+   "retro_handhelds|VINTED": 3,
+   "ps_vita|WALLAPOP": 3,
+   "switch2_consoles|WALLAPOP": 3,
+   "ps5_consoles_gta6|MILANUNCIOS": 2,
+   "hdd_server_storage|VINTED": 2,
+   "switch_oled|WALLAPOP": 2,
+   "meta_quest_vr|WALLAPOP": 2,
+   "hdd_server_storage|WALLAPOP": 1,
+   "digicams_premium|EBAY": 1,
+   "mirrorless_cameras|VINTED": 1,
+   "steam_deck_handhelds|EBAY": 1,
+   "meta_quest_vr|VINTED": 1,
+   "meta_quest_vr|MILANUNCIOS": 1,
+   "hdd_server_storage|EBAY": 1,
+   "rtx_gpus|VINTED": 1,
+   "digicams_premium|VINTED": 1,
+   "pc_ram|WALLAPOP": 1,
+   "retro_handhelds|WALLAPOP": 1
+  }
+ },
+ "alerts_since_cfg_2026-11-26": {
+  "total": {
+   "alerts": 104,
+   "by_deal_type": {
+    "direct_chollo": 99,
+    "high_risk_opportunity": 5
+   },
+   "feedback": {
+    "good": 9,
+    "bad": 2,
+    "risky_inconclusive": 3,
+    "coverage_pct": 13.5
+   },
+   "outcomes": {
+    "gone_unknown_reason": 16,
+    "sold_platform_flag": 58,
+    "available_last_seen": 15,
+    "reserved_last_seen": 14,
+    "pending": 1
+   },
+   "tracked_non_backfill": 104,
+   "unavailable_cumulative_sold_flag": {
+    "n": 58,
+    "by_15m_check": 24,
+    "by_1h_check": 41,
+    "by_3h_check": 49,
+    "by_6h_check": 50,
+    "by_24h_check": 56,
+    "by_72h_check": 58
+   },
+   "unavailable_cumulative_gone": {
+    "n": 16,
+    "by_15m_check": 5,
+    "by_1h_check": 9,
+    "by_3h_check": 11,
+    "by_6h_check": 11,
+    "by_24h_check": 14,
+    "by_72h_check": 16
+   },
+   "estimated_net_profit_eur_per_alert": {
+    "n": 104,
+    "p25": 20.2,
+    "p50": 33.0,
+    "p75": 48.8
+   },
+   "bundle_extras_applied": 26
+  },
+  "by_radar": {
+   "psp_consoles": {
+    "alerts": 30,
+    "by_deal_type": {
+     "direct_chollo": 30
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 3.3
+    },
+    "outcomes": {
+     "sold_platform_flag": 16,
+     "available_last_seen": 8,
+     "gone_unknown_reason": 2,
+     "reserved_last_seen": 4
+    },
+    "tracked_non_backfill": 30,
+    "unavailable_cumulative_sold_flag": {
+     "n": 16,
+     "by_15m_check": 5,
+     "by_1h_check": 12,
+     "by_3h_check": 15,
+     "by_6h_check": 15,
+     "by_24h_check": 16,
+     "by_72h_check": 16
+    },
+    "unavailable_cumulative_gone": {
+     "n": 2,
+     "by_15m_check": 1,
+     "by_1h_check": 2,
+     "by_3h_check": 2,
+     "by_6h_check": 2,
+     "by_24h_check": 2,
+     "by_72h_check": 2
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 30,
+     "p25": 16.7,
+     "p50": 23.4,
+     "p75": 31.5
+    },
+    "bundle_extras_applied": 9
+   },
+   "switch_std_lite": {
+    "alerts": 17,
+    "by_deal_type": {
+     "direct_chollo": 15,
+     "high_risk_opportunity": 2
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 1,
+     "coverage_pct": 5.9
+    },
+    "outcomes": {
+     "gone_unknown_reason": 4,
+     "available_last_seen": 1,
+     "sold_platform_flag": 10,
+     "reserved_last_seen": 2
+    },
+    "tracked_non_backfill": 17,
+    "unavailable_cumulative_sold_flag": {
+     "n": 10,
+     "by_15m_check": 4,
+     "by_1h_check": 9,
+     "by_3h_check": 9,
+     "by_6h_check": 9,
+     "by_24h_check": 10,
+     "by_72h_check": 10
+    },
+    "unavailable_cumulative_gone": {
+     "n": 4,
+     "by_15m_check": 2,
+     "by_1h_check": 2,
+     "by_3h_check": 3,
+     "by_6h_check": 3,
+     "by_24h_check": 4,
+     "by_72h_check": 4
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 17,
+     "p25": 13.2,
+     "p50": 35.6,
+     "p75": 46.1
+    },
+    "bundle_extras_applied": 4
+   },
+   "new_3ds_family": {
+    "alerts": 14,
+    "by_deal_type": {
+     "direct_chollo": 12,
+     "high_risk_opportunity": 2
+    },
+    "feedback": {
+     "good": 4,
+     "bad": 1,
+     "risky_inconclusive": 1,
+     "coverage_pct": 42.9
+    },
+    "outcomes": {
+     "available_last_seen": 2,
+     "sold_platform_flag": 6,
+     "gone_unknown_reason": 4,
+     "reserved_last_seen": 1,
+     "pending": 1
+    },
+    "tracked_non_backfill": 14,
+    "unavailable_cumulative_sold_flag": {
+     "n": 6,
+     "by_15m_check": 3,
+     "by_1h_check": 4,
+     "by_3h_check": 5,
+     "by_6h_check": 5,
+     "by_24h_check": 6,
+     "by_72h_check": 6
+    },
+    "unavailable_cumulative_gone": {
+     "n": 4,
+     "by_15m_check": 2,
+     "by_1h_check": 3,
+     "by_3h_check": 3,
+     "by_6h_check": 3,
+     "by_24h_check": 3,
+     "by_72h_check": 4
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 14,
+     "p25": 21.6,
+     "p50": 31.8,
+     "p75": 63.8
+    },
+    "bundle_extras_applied": 3
+   },
+   "switch_oled": {
+    "alerts": 10,
+    "by_deal_type": {
+     "high_risk_opportunity": 1,
+     "direct_chollo": 9
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 10.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 10
+    },
+    "tracked_non_backfill": 10,
+    "unavailable_cumulative_sold_flag": {
+     "n": 10,
+     "by_15m_check": 7,
+     "by_1h_check": 9,
+     "by_3h_check": 9,
+     "by_6h_check": 9,
+     "by_24h_check": 10,
+     "by_72h_check": 10
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 10,
+     "p25": 18.0,
+     "p50": 40.1,
+     "p75": 46.0
+    },
+    "bundle_extras_applied": 7
+   },
+   "pokemon_ds_gba": {
+    "alerts": 6,
+    "by_deal_type": {
+     "direct_chollo": 6
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 1,
+     "reserved_last_seen": 3,
+     "available_last_seen": 2
+    },
+    "tracked_non_backfill": 6,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 6,
+     "p25": 21.4,
+     "p50": 31.7,
+     "p75": 49.6
+    },
+    "bundle_extras_applied": 0
+   },
+   "rtx_gpus": {
+    "alerts": 5,
+    "by_deal_type": {
+     "direct_chollo": 5
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 20.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 1,
+     "gone_unknown_reason": 1,
+     "reserved_last_seen": 3
+    },
+    "tracked_non_backfill": 5,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 5,
+     "p25": 85.5,
+     "p50": 106.5,
+     "p75": 106.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "switch2_consoles": {
+    "alerts": 4,
+    "by_deal_type": {
+     "direct_chollo": 4
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 25.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 4
+    },
+    "tracked_non_backfill": 4,
+    "unavailable_cumulative_sold_flag": {
+     "n": 4,
+     "by_15m_check": 2,
+     "by_1h_check": 2,
+     "by_3h_check": 4,
+     "by_6h_check": 4,
+     "by_24h_check": 4,
+     "by_72h_check": 4
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 4,
+     "p25": 66.8,
+     "p50": 84.3,
+     "p75": 113.8
+    },
+    "bundle_extras_applied": 3
+   },
+   "personal_gpus": {
+    "alerts": 4,
+    "by_deal_type": {
+     "direct_chollo": 4
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 3,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 4,
+    "unavailable_cumulative_sold_flag": {
+     "n": 3,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 2,
+     "by_6h_check": 2,
+     "by_24h_check": 3,
+     "by_72h_check": 3
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 4,
+     "p25": 22.0,
+     "p50": 23.2,
+     "p75": 23.9
+    },
+    "bundle_extras_applied": 0
+   },
+   "apple_high_liquidity": {
+    "alerts": 2,
+    "by_deal_type": {
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 50.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 1,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 2,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 2,
+     "p25": 42.4,
+     "p50": 45.2,
+     "p75": 48.0
+    },
+    "bundle_extras_applied": 0
+   },
+   "ps_vita": {
+    "alerts": 2,
+    "by_deal_type": {
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "reserved_last_seen": 1,
+     "sold_platform_flag": 1
+    },
+    "tracked_non_backfill": 2,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 2,
+     "p25": 13.8,
+     "p50": 15.2,
+     "p75": 16.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "mirrorless_cameras": {
+    "alerts": 2,
+    "by_deal_type": {
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 1,
+     "risky_inconclusive": 0,
+     "coverage_pct": 50.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 1,
+     "available_last_seen": 1
+    },
+    "tracked_non_backfill": 2,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 2,
+     "p25": 74.8,
+     "p50": 101.5,
+     "p75": 128.3
+    },
+    "bundle_extras_applied": 0
+   },
+   "retro_handhelds": {
+    "alerts": 2,
+    "by_deal_type": {
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 2
+    },
+    "tracked_non_backfill": 2,
+    "unavailable_cumulative_sold_flag": {
+     "n": 2,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 2
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 2,
+     "p25": 32.4,
+     "p50": 33.6,
+     "p75": 34.8
+    },
+    "bundle_extras_applied": 0
+   },
+   "hdd_server_storage": {
+    "alerts": 1,
+    "by_deal_type": {
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 1,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 1,
+     "p25": 109.3,
+     "p50": 109.3,
+     "p75": 109.3
+    },
+    "bundle_extras_applied": 0
+   },
+   "steam_deck_handhelds": {
+    "alerts": 1,
+    "by_deal_type": {
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 1
+    },
+    "tracked_non_backfill": 1,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 1,
+     "p25": 112.8,
+     "p50": 112.8,
+     "p75": 112.8
+    },
+    "bundle_extras_applied": 0
+   },
+   "meta_quest_vr": {
+    "alerts": 1,
+    "by_deal_type": {
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 1,
+     "coverage_pct": 100.0
+    },
+    "outcomes": {
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 1,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 1,
+     "p25": 93.5,
+     "p50": 93.5,
+     "p75": 93.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "digicams_premium": {
+    "alerts": 1,
+    "by_deal_type": {
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 1
+    },
+    "tracked_non_backfill": 1,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 1,
+     "p25": 48.6,
+     "p50": 48.6,
+     "p75": 48.6
+    },
+    "bundle_extras_applied": 0
+   },
+   "pc_ram": {
+    "alerts": 1,
+    "by_deal_type": {
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 1,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 1,
+     "p25": 42.5,
+     "p50": 42.5,
+     "p75": 42.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "simracing_wheels": {
+    "alerts": 1,
+    "by_deal_type": {
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "available_last_seen": 1
+    },
+    "tracked_non_backfill": 1,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 1,
+     "p25": 40.5,
+     "p50": 40.5,
+     "p75": 40.5
+    },
+    "bundle_extras_applied": 0
+   }
+  },
+  "by_platform": {
+   "VINTED": {
+    "alerts": 65,
+    "by_deal_type": {
+     "direct_chollo": 61,
+     "high_risk_opportunity": 4
+    },
+    "feedback": {
+     "good": 7,
+     "bad": 1,
+     "risky_inconclusive": 1,
+     "coverage_pct": 13.8
+    },
+    "outcomes": {
+     "gone_unknown_reason": 10,
+     "sold_platform_flag": 50,
+     "available_last_seen": 4,
+     "pending": 1
+    },
+    "tracked_non_backfill": 65,
+    "unavailable_cumulative_sold_flag": {
+     "n": 50,
+     "by_15m_check": 24,
+     "by_1h_check": 41,
+     "by_3h_check": 47,
+     "by_6h_check": 48,
+     "by_24h_check": 50,
+     "by_72h_check": 50
+    },
+    "unavailable_cumulative_gone": {
+     "n": 10,
+     "by_15m_check": 5,
+     "by_1h_check": 7,
+     "by_3h_check": 8,
+     "by_6h_check": 8,
+     "by_24h_check": 10,
+     "by_72h_check": 10
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 65,
+     "p25": 19.4,
+     "p50": 33.3,
+     "p75": 48.7
+    },
+    "bundle_extras_applied": 21
+   },
+   "WALLAPOP": {
+    "alerts": 39,
+    "by_deal_type": {
+     "direct_chollo": 38,
+     "high_risk_opportunity": 1
+    },
+    "feedback": {
+     "good": 2,
+     "bad": 1,
+     "risky_inconclusive": 2,
+     "coverage_pct": 12.8
+    },
+    "outcomes": {
+     "sold_platform_flag": 8,
+     "reserved_last_seen": 14,
+     "gone_unknown_reason": 6,
+     "available_last_seen": 11
+    },
+    "tracked_non_backfill": 39,
+    "unavailable_cumulative_sold_flag": {
+     "n": 8,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 2,
+     "by_6h_check": 2,
+     "by_24h_check": 6,
+     "by_72h_check": 8
+    },
+    "unavailable_cumulative_gone": {
+     "n": 6,
+     "by_15m_check": 0,
+     "by_1h_check": 2,
+     "by_3h_check": 3,
+     "by_6h_check": 3,
+     "by_24h_check": 4,
+     "by_72h_check": 6
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 39,
+     "p25": 21.3,
+     "p50": 31.0,
+     "p75": 50.3
+    },
+    "bundle_extras_applied": 5
+   }
+  },
+  "by_radar_platform_counts": {
+   "psp_consoles|VINTED": 16,
+   "psp_consoles|WALLAPOP": 14,
+   "switch_std_lite|VINTED": 13,
+   "switch_oled|VINTED": 10,
+   "new_3ds_family|VINTED": 10,
+   "pokemon_ds_gba|WALLAPOP": 6,
+   "switch2_consoles|VINTED": 4,
+   "switch_std_lite|WALLAPOP": 4,
+   "new_3ds_family|WALLAPOP": 4,
+   "rtx_gpus|WALLAPOP": 4,
+   "personal_gpus|VINTED": 4,
+   "apple_high_liquidity|VINTED": 2,
+   "mirrorless_cameras|WALLAPOP": 2,
+   "hdd_server_storage|VINTED": 1,
+   "steam_deck_handhelds|VINTED": 1,
+   "meta_quest_vr|WALLAPOP": 1,
+   "ps_vita|WALLAPOP": 1,
+   "rtx_gpus|VINTED": 1,
+   "digicams_premium|VINTED": 1,
+   "pc_ram|WALLAPOP": 1,
+   "retro_handhelds|WALLAPOP": 1,
+   "retro_handhelds|VINTED": 1,
+   "simracing_wheels|WALLAPOP": 1,
+   "ps_vita|VINTED": 1
+  }
+ },
+ "alerts_all": {
+  "total": {
+   "alerts": 1052,
+   "by_deal_type": {
+    "direct_chollo": 415,
+    "offer_opportunity": 596,
+    "high_risk_opportunity": 41
+   },
+   "feedback": {
+    "good": 20,
+    "bad": 4,
+    "risky_inconclusive": 7,
+    "coverage_pct": 2.9
+   },
+   "outcomes": {
+    "available_last_seen": 114,
+    "gone_unknown_reason": 384,
+    "sold_platform_flag": 478,
+    "reserved_last_seen": 68,
+    "unknown": 4,
+    "no_tracking": 3,
+    "pending": 1
+   },
+   "tracked_non_backfill": 544,
+   "unavailable_cumulative_sold_flag": {
+    "n": 286,
+    "by_15m_check": 167,
+    "by_1h_check": 215,
+    "by_3h_check": 234,
+    "by_6h_check": 242,
+    "by_24h_check": 263,
+    "by_72h_check": 285
+   },
+   "unavailable_cumulative_gone": {
+    "n": 141,
+    "by_15m_check": 52,
+    "by_1h_check": 81,
+    "by_3h_check": 97,
+    "by_6h_check": 106,
+    "by_24h_check": 128,
+    "by_72h_check": 141
+   },
+   "estimated_net_profit_eur_per_alert": {
+    "n": 1052,
+    "p25": 35.6,
+    "p50": 53.8,
+    "p75": 116.5
+   },
+   "bundle_extras_applied": 86
+  },
+  "by_radar": {
+   "ps5_consoles_gta6": {
+    "alerts": 553,
+    "by_deal_type": {
+     "direct_chollo": 136,
+     "offer_opportunity": 395,
+     "high_risk_opportunity": 22
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 1,
+     "risky_inconclusive": 4,
+     "coverage_pct": 0.9
+    },
+    "outcomes": {
+     "gone_unknown_reason": 284,
+     "sold_platform_flag": 221,
+     "available_last_seen": 33,
+     "reserved_last_seen": 13,
+     "no_tracking": 2
+    },
+    "tracked_non_backfill": 277,
+    "unavailable_cumulative_sold_flag": {
+     "n": 142,
+     "by_15m_check": 97,
+     "by_1h_check": 116,
+     "by_3h_check": 125,
+     "by_6h_check": 130,
+     "by_24h_check": 137,
+     "by_72h_check": 142
+    },
+    "unavailable_cumulative_gone": {
+     "n": 96,
+     "by_15m_check": 43,
+     "by_1h_check": 63,
+     "by_3h_check": 74,
+     "by_6h_check": 79,
+     "by_24h_check": 90,
+     "by_72h_check": 96
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 553,
+     "p25": 36.0,
+     "p50": 93.6,
+     "p75": 151.6
+    },
+    "bundle_extras_applied": 31
+   },
+   "new_3ds_family": {
+    "alerts": 83,
+    "by_deal_type": {
+     "direct_chollo": 59,
+     "offer_opportunity": 14,
+     "high_risk_opportunity": 10
+    },
+    "feedback": {
+     "good": 13,
+     "bad": 1,
+     "risky_inconclusive": 1,
+     "coverage_pct": 18.1
+    },
+    "outcomes": {
+     "available_last_seen": 4,
+     "gone_unknown_reason": 30,
+     "sold_platform_flag": 45,
+     "reserved_last_seen": 3,
+     "pending": 1
+    },
+    "tracked_non_backfill": 44,
+    "unavailable_cumulative_sold_flag": {
+     "n": 30,
+     "by_15m_check": 23,
+     "by_1h_check": 26,
+     "by_3h_check": 28,
+     "by_6h_check": 28,
+     "by_24h_check": 30,
+     "by_72h_check": 30
+    },
+    "unavailable_cumulative_gone": {
+     "n": 9,
+     "by_15m_check": 3,
+     "by_1h_check": 6,
+     "by_3h_check": 6,
+     "by_6h_check": 7,
+     "by_24h_check": 8,
+     "by_72h_check": 9
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 83,
+     "p25": 36.2,
+     "p50": 48.8,
+     "p75": 65.1
+    },
+    "bundle_extras_applied": 16
+   },
+   "apple_high_liquidity": {
+    "alerts": 82,
+    "by_deal_type": {
+     "direct_chollo": 21,
+     "offer_opportunity": 61
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 1.2
+    },
+    "outcomes": {
+     "gone_unknown_reason": 15,
+     "sold_platform_flag": 48,
+     "available_last_seen": 17,
+     "reserved_last_seen": 2
+    },
+    "tracked_non_backfill": 45,
+    "unavailable_cumulative_sold_flag": {
+     "n": 23,
+     "by_15m_check": 8,
+     "by_1h_check": 9,
+     "by_3h_check": 9,
+     "by_6h_check": 11,
+     "by_24h_check": 13,
+     "by_72h_check": 22
+    },
+    "unavailable_cumulative_gone": {
+     "n": 10,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 3,
+     "by_6h_check": 3,
+     "by_24h_check": 9,
+     "by_72h_check": 10
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 82,
+     "p25": 35.4,
+     "p50": 37.2,
+     "p75": 45.7
+    },
+    "bundle_extras_applied": 0
+   },
+   "switch_std_lite": {
+    "alerts": 50,
+    "by_deal_type": {
+     "direct_chollo": 38,
+     "offer_opportunity": 8,
+     "high_risk_opportunity": 4
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 1,
+     "coverage_pct": 2.0
+    },
+    "outcomes": {
+     "available_last_seen": 8,
+     "gone_unknown_reason": 9,
+     "sold_platform_flag": 31,
+     "reserved_last_seen": 2
+    },
+    "tracked_non_backfill": 28,
+    "unavailable_cumulative_sold_flag": {
+     "n": 18,
+     "by_15m_check": 12,
+     "by_1h_check": 17,
+     "by_3h_check": 17,
+     "by_6h_check": 17,
+     "by_24h_check": 18,
+     "by_72h_check": 18
+    },
+    "unavailable_cumulative_gone": {
+     "n": 6,
+     "by_15m_check": 3,
+     "by_1h_check": 4,
+     "by_3h_check": 5,
+     "by_6h_check": 5,
+     "by_24h_check": 6,
+     "by_72h_check": 6
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 50,
+     "p25": 35.5,
+     "p50": 42.3,
+     "p75": 61.0
+    },
+    "bundle_extras_applied": 10
+   },
+   "steam_deck_handhelds": {
+    "alerts": 43,
+    "by_deal_type": {
+     "direct_chollo": 13,
+     "offer_opportunity": 30
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 2.3
+    },
+    "outcomes": {
+     "sold_platform_flag": 23,
+     "gone_unknown_reason": 9,
+     "available_last_seen": 3,
+     "reserved_last_seen": 6,
+     "unknown": 2
+    },
+    "tracked_non_backfill": 16,
+    "unavailable_cumulative_sold_flag": {
+     "n": 10,
+     "by_15m_check": 0,
+     "by_1h_check": 3,
+     "by_3h_check": 3,
+     "by_6h_check": 4,
+     "by_24h_check": 8,
+     "by_72h_check": 10
+    },
+    "unavailable_cumulative_gone": {
+     "n": 2,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 2
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 43,
+     "p25": 37.4,
+     "p50": 88.3,
+     "p75": 128.0
+    },
+    "bundle_extras_applied": 0
+   },
+   "psp_consoles": {
+    "alerts": 43,
+    "by_deal_type": {
+     "direct_chollo": 43
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 2.3
+    },
+    "outcomes": {
+     "sold_platform_flag": 24,
+     "reserved_last_seen": 7,
+     "gone_unknown_reason": 3,
+     "available_last_seen": 9
+    },
+    "tracked_non_backfill": 43,
+    "unavailable_cumulative_sold_flag": {
+     "n": 24,
+     "by_15m_check": 8,
+     "by_1h_check": 17,
+     "by_3h_check": 21,
+     "by_6h_check": 21,
+     "by_24h_check": 22,
+     "by_72h_check": 24
+    },
+    "unavailable_cumulative_gone": {
+     "n": 3,
+     "by_15m_check": 1,
+     "by_1h_check": 2,
+     "by_3h_check": 2,
+     "by_6h_check": 2,
+     "by_24h_check": 2,
+     "by_72h_check": 3
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 43,
+     "p25": 15.2,
+     "p50": 23.1,
+     "p75": 32.0
+    },
+    "bundle_extras_applied": 12
+   },
+   "switch_oled": {
+    "alerts": 42,
+    "by_deal_type": {
+     "direct_chollo": 21,
+     "offer_opportunity": 20,
+     "high_risk_opportunity": 1
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 2.4
+    },
+    "outcomes": {
+     "sold_platform_flag": 28,
+     "gone_unknown_reason": 8,
+     "available_last_seen": 4,
+     "reserved_last_seen": 2
+    },
+    "tracked_non_backfill": 19,
+    "unavailable_cumulative_sold_flag": {
+     "n": 13,
+     "by_15m_check": 9,
+     "by_1h_check": 12,
+     "by_3h_check": 12,
+     "by_6h_check": 12,
+     "by_24h_check": 13,
+     "by_72h_check": 13
+    },
+    "unavailable_cumulative_gone": {
+     "n": 2,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 1,
+     "by_72h_check": 2
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 42,
+     "p25": 36.5,
+     "p50": 47.0,
+     "p75": 59.3
+    },
+    "bundle_extras_applied": 10
+   },
+   "hdd_server_storage": {
+    "alerts": 38,
+    "by_deal_type": {
+     "offer_opportunity": 28,
+     "direct_chollo": 9,
+     "high_risk_opportunity": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "reserved_last_seen": 8,
+     "sold_platform_flag": 22,
+     "available_last_seen": 2,
+     "gone_unknown_reason": 5,
+     "unknown": 1
+    },
+    "tracked_non_backfill": 4,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 38,
+     "p25": 24.6,
+     "p50": 31.6,
+     "p75": 41.9
+    },
+    "bundle_extras_applied": 0
+   },
+   "pokemon_ds_gba": {
+    "alerts": 33,
+    "by_deal_type": {
+     "direct_chollo": 27,
+     "high_risk_opportunity": 3,
+     "offer_opportunity": 3
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 1,
+     "risky_inconclusive": 0,
+     "coverage_pct": 3.0
+    },
+    "outcomes": {
+     "reserved_last_seen": 12,
+     "gone_unknown_reason": 8,
+     "available_last_seen": 10,
+     "sold_platform_flag": 3
+    },
+    "tracked_non_backfill": 16,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 3,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 1,
+     "by_6h_check": 2,
+     "by_24h_check": 2,
+     "by_72h_check": 3
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 33,
+     "p25": 40.8,
+     "p50": 52.5,
+     "p75": 64.0
+    },
+    "bundle_extras_applied": 0
+   },
+   "mirrorless_cameras": {
+    "alerts": 14,
+    "by_deal_type": {
+     "direct_chollo": 6,
+     "offer_opportunity": 8
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 1,
+     "risky_inconclusive": 0,
+     "coverage_pct": 7.1
+    },
+    "outcomes": {
+     "available_last_seen": 9,
+     "sold_platform_flag": 4,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 7,
+    "unavailable_cumulative_sold_flag": {
+     "n": 3,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 2,
+     "by_72h_check": 3
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 14,
+     "p25": 35.3,
+     "p50": 46.0,
+     "p75": 153.2
+    },
+    "bundle_extras_applied": 0
+   },
+   "simracing_wheels": {
+    "alerts": 12,
+    "by_deal_type": {
+     "direct_chollo": 9,
+     "offer_opportunity": 3
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "available_last_seen": 7,
+     "sold_platform_flag": 4,
+     "reserved_last_seen": 1
+    },
+    "tracked_non_backfill": 4,
+    "unavailable_cumulative_sold_flag": {
+     "n": 2,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 2
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 12,
+     "p25": 43.3,
+     "p50": 47.0,
+     "p75": 54.7
+    },
+    "bundle_extras_applied": 0
+   },
+   "ps_vita": {
+    "alerts": 11,
+    "by_deal_type": {
+     "offer_opportunity": 5,
+     "direct_chollo": 6
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 9.1
+    },
+    "outcomes": {
+     "sold_platform_flag": 6,
+     "reserved_last_seen": 4,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 9,
+    "unavailable_cumulative_sold_flag": {
+     "n": 5,
+     "by_15m_check": 3,
+     "by_1h_check": 5,
+     "by_3h_check": 5,
+     "by_6h_check": 5,
+     "by_24h_check": 5,
+     "by_72h_check": 5
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 11,
+     "p25": 22.2,
+     "p50": 29.4,
+     "p75": 35.6
+    },
+    "bundle_extras_applied": 3
+   },
+   "retro_handhelds": {
+    "alerts": 10,
+    "by_deal_type": {
+     "offer_opportunity": 7,
+     "direct_chollo": 3
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "sold_platform_flag": 8,
+     "reserved_last_seen": 1,
+     "available_last_seen": 1
+    },
+    "tracked_non_backfill": 4,
+    "unavailable_cumulative_sold_flag": {
+     "n": 4,
+     "by_15m_check": 2,
+     "by_1h_check": 3,
+     "by_3h_check": 3,
+     "by_6h_check": 3,
+     "by_24h_check": 3,
+     "by_72h_check": 4
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 10,
+     "p25": 35.4,
+     "p50": 43.1,
+     "p75": 48.8
+    },
+    "bundle_extras_applied": 0
+   },
+   "switch2_consoles": {
+    "alerts": 9,
+    "by_deal_type": {
+     "offer_opportunity": 5,
+     "direct_chollo": 4
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 11.1
+    },
+    "outcomes": {
+     "sold_platform_flag": 5,
+     "available_last_seen": 3,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 9,
+    "unavailable_cumulative_sold_flag": {
+     "n": 5,
+     "by_15m_check": 2,
+     "by_1h_check": 2,
+     "by_3h_check": 4,
+     "by_6h_check": 4,
+     "by_24h_check": 5,
+     "by_72h_check": 5
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 9,
+     "p25": 35.3,
+     "p50": 35.6,
+     "p75": 69.3
+    },
+    "bundle_extras_applied": 4
+   },
+   "rtx_gpus": {
+    "alerts": 8,
+    "by_deal_type": {
+     "offer_opportunity": 3,
+     "direct_chollo": 5
+    },
+    "feedback": {
+     "good": 1,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 12.5
+    },
+    "outcomes": {
+     "sold_platform_flag": 2,
+     "gone_unknown_reason": 2,
+     "reserved_last_seen": 4
+    },
+    "tracked_non_backfill": 5,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 8,
+     "p25": 47.3,
+     "p50": 84.2,
+     "p75": 106.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "personal_gpus": {
+    "alerts": 8,
+    "by_deal_type": {
+     "direct_chollo": 8
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "gone_unknown_reason": 4,
+     "reserved_last_seen": 1,
+     "sold_platform_flag": 3
+    },
+    "tracked_non_backfill": 8,
+    "unavailable_cumulative_sold_flag": {
+     "n": 3,
+     "by_15m_check": 1,
+     "by_1h_check": 1,
+     "by_3h_check": 2,
+     "by_6h_check": 2,
+     "by_24h_check": 3,
+     "by_72h_check": 3
+    },
+    "unavailable_cumulative_gone": {
+     "n": 4,
+     "by_15m_check": 1,
+     "by_1h_check": 2,
+     "by_3h_check": 2,
+     "by_6h_check": 3,
+     "by_24h_check": 4,
+     "by_72h_check": 4
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 8,
+     "p25": 22.5,
+     "p50": 24.1,
+     "p75": 30.5
+    },
+    "bundle_extras_applied": 0
+   },
+   "digicams_premium": {
+    "alerts": 4,
+    "by_deal_type": {
+     "offer_opportunity": 3,
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "available_last_seen": 2,
+     "unknown": 1,
+     "sold_platform_flag": 1
+    },
+    "tracked_non_backfill": 2,
+    "unavailable_cumulative_sold_flag": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 4,
+     "p25": 45.3,
+     "p50": 77.8,
+     "p75": 129.9
+    },
+    "bundle_extras_applied": 0
+   },
+   "meta_quest_vr": {
+    "alerts": 4,
+    "by_deal_type": {
+     "offer_opportunity": 3,
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 1,
+     "coverage_pct": 25.0
+    },
+    "outcomes": {
+     "reserved_last_seen": 1,
+     "no_tracking": 1,
+     "available_last_seen": 1,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 3,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 1,
+     "by_3h_check": 1,
+     "by_6h_check": 1,
+     "by_24h_check": 1,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 4,
+     "p25": 36.1,
+     "p50": 37.7,
+     "p75": 52.6
+    },
+    "bundle_extras_applied": 0
+   },
+   "graphing_calculators": {
+    "alerts": 2,
+    "by_deal_type": {
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "available_last_seen": 1,
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 0,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 2,
+     "p25": 146.3,
+     "p50": 151.5,
+     "p75": 156.8
+    },
+    "bundle_extras_applied": 0
+   },
+   "ssd_sata_server": {
+    "alerts": 2,
+    "by_deal_type": {
+     "direct_chollo": 2
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "gone_unknown_reason": 1,
+     "reserved_last_seen": 1
+    },
+    "tracked_non_backfill": 0,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 2,
+     "p25": 92.2,
+     "p50": 115.3,
+     "p75": 138.4
+    },
+    "bundle_extras_applied": 0
+   },
+   "pc_ram": {
+    "alerts": 1,
+    "by_deal_type": {
+     "direct_chollo": 1
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "gone_unknown_reason": 1
+    },
+    "tracked_non_backfill": 1,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 1,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 1
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 1,
+     "p25": 42.5,
+     "p50": 42.5,
+     "p75": 42.5
+    },
+    "bundle_extras_applied": 0
+   }
+  },
+  "by_platform": {
+   "VINTED": {
+    "alerts": 611,
+    "by_deal_type": {
+     "direct_chollo": 293,
+     "offer_opportunity": 282,
+     "high_risk_opportunity": 36
+    },
+    "feedback": {
+     "good": 15,
+     "bad": 2,
+     "risky_inconclusive": 3,
+     "coverage_pct": 3.3
+    },
+    "outcomes": {
+     "gone_unknown_reason": 148,
+     "sold_platform_flag": 414,
+     "available_last_seen": 46,
+     "reserved_last_seen": 2,
+     "pending": 1
+    },
+    "tracked_non_backfill": 344,
+    "unavailable_cumulative_sold_flag": {
+     "n": 246,
+     "by_15m_check": 163,
+     "by_1h_check": 205,
+     "by_3h_check": 218,
+     "by_6h_check": 223,
+     "by_24h_check": 234,
+     "by_72h_check": 245
+    },
+    "unavailable_cumulative_gone": {
+     "n": 70,
+     "by_15m_check": 34,
+     "by_1h_check": 46,
+     "by_3h_check": 53,
+     "by_6h_check": 58,
+     "by_24h_check": 67,
+     "by_72h_check": 70
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 611,
+     "p25": 35.7,
+     "p50": 53.0,
+     "p75": 105.5
+    },
+    "bundle_extras_applied": 64
+   },
+   "WALLAPOP": {
+    "alerts": 423,
+    "by_deal_type": {
+     "direct_chollo": 116,
+     "offer_opportunity": 302,
+     "high_risk_opportunity": 5
+    },
+    "feedback": {
+     "good": 5,
+     "bad": 2,
+     "risky_inconclusive": 4,
+     "coverage_pct": 2.6
+    },
+    "outcomes": {
+     "available_last_seen": 62,
+     "gone_unknown_reason": 236,
+     "reserved_last_seen": 66,
+     "sold_platform_flag": 59
+    },
+    "tracked_non_backfill": 197,
+    "unavailable_cumulative_sold_flag": {
+     "n": 40,
+     "by_15m_check": 4,
+     "by_1h_check": 10,
+     "by_3h_check": 16,
+     "by_6h_check": 19,
+     "by_24h_check": 29,
+     "by_72h_check": 40
+    },
+    "unavailable_cumulative_gone": {
+     "n": 71,
+     "by_15m_check": 18,
+     "by_1h_check": 35,
+     "by_3h_check": 44,
+     "by_6h_check": 48,
+     "by_24h_check": 61,
+     "by_72h_check": 71
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 423,
+     "p25": 35.6,
+     "p50": 56.3,
+     "p75": 141.1
+    },
+    "bundle_extras_applied": 22
+   },
+   "EBAY": {
+    "alerts": 15,
+    "by_deal_type": {
+     "direct_chollo": 6,
+     "offer_opportunity": 9
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "available_last_seen": 6,
+     "sold_platform_flag": 5,
+     "unknown": 4
+    },
+    "tracked_non_backfill": 3,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 15,
+     "p25": 36.3,
+     "p50": 53.0,
+     "p75": 153.2
+    },
+    "bundle_extras_applied": 0
+   },
+   "MILANUNCIOS": {
+    "alerts": 3,
+    "by_deal_type": {
+     "offer_opportunity": 3
+    },
+    "feedback": {
+     "good": 0,
+     "bad": 0,
+     "risky_inconclusive": 0,
+     "coverage_pct": 0.0
+    },
+    "outcomes": {
+     "no_tracking": 3
+    },
+    "tracked_non_backfill": 0,
+    "unavailable_cumulative_sold_flag": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "unavailable_cumulative_gone": {
+     "n": 0,
+     "by_15m_check": 0,
+     "by_1h_check": 0,
+     "by_3h_check": 0,
+     "by_6h_check": 0,
+     "by_24h_check": 0,
+     "by_72h_check": 0
+    },
+    "estimated_net_profit_eur_per_alert": {
+     "n": 3,
+     "p25": 40.0,
+     "p50": 43.6,
+     "p75": 46.4
+    },
+    "bundle_extras_applied": 0
+   }
+  },
+  "by_radar_platform_counts": {
+   "ps5_consoles_gta6|VINTED": 297,
+   "ps5_consoles_gta6|WALLAPOP": 254,
+   "apple_high_liquidity|VINTED": 73,
+   "new_3ds_family|VINTED": 66,
+   "switch_std_lite|VINTED": 43,
+   "switch_oled|VINTED": 36,
+   "pokemon_ds_gba|WALLAPOP": 33,
+   "steam_deck_handhelds|VINTED": 25,
+   "hdd_server_storage|WALLAPOP": 22,
+   "psp_consoles|VINTED": 22,
+   "psp_consoles|WALLAPOP": 21,
+   "new_3ds_family|WALLAPOP": 17,
+   "steam_deck_handhelds|WALLAPOP": 16,
+   "hdd_server_storage|VINTED": 12,
+   "apple_high_liquidity|WALLAPOP": 9,
+   "simracing_wheels|VINTED": 7,
+   "switch_std_lite|WALLAPOP": 7,
+   "mirrorless_cameras|WALLAPOP": 7,
+   "ps_vita|VINTED": 7,
+   "switch_oled|WALLAPOP": 6,
+   "retro_handhelds|VINTED": 6,
+   "rtx_gpus|WALLAPOP": 6,
+   "switch2_consoles|VINTED": 6,
+   "mirrorless_cameras|EBAY": 5,
+   "simracing_wheels|WALLAPOP": 5,
+   "retro_handhelds|WALLAPOP": 4,
+   "hdd_server_storage|EBAY": 4,
+   "ps_vita|WALLAPOP": 4,
+   "personal_gpus|WALLAPOP": 4,
+   "personal_gpus|VINTED": 4,
+   "digicams_premium|EBAY": 3,
+   "switch2_consoles|WALLAPOP": 3,
+   "graphing_calculators|VINTED": 2,
+   "ssd_sata_server|WALLAPOP": 2,
+   "mirrorless_cameras|VINTED": 2,
+   "steam_deck_handhelds|EBAY": 2,
+   "ps5_consoles_gta6|MILANUNCIOS": 2,
+   "meta_quest_vr|WALLAPOP": 2,
+   "rtx_gpus|EBAY": 1,
+   "meta_quest_vr|VINTED": 1,
+   "meta_quest_vr|MILANUNCIOS": 1,
+   "rtx_gpus|VINTED": 1,
+   "digicams_premium|VINTED": 1,
+   "pc_ram|WALLAPOP": 1
+  }
+ },
+ "feedback": {
+  "rows": 32,
+  "unique_deals": 31,
+  "alerts_total": 1052,
+  "coverage_pct": 2.9,
+  "verdicts": {
+   "risky": 7,
+   "good": 20,
+   "bad": 4
+  },
+  "reasons": {
+   "already_sold": 12,
+   "too_slow": 10,
+   "wrong_model": 7,
+   "good_price": 6,
+   "cex_wrong": 4,
+   "bought_it": 3,
+   "seller_new": 2,
+   "price_not_deal": 2,
+   "ambiguous": 2,
+   "margin_inflated": 2,
+   "trusted_seller": 2,
+   "seller_bad": 1,
+   "scam_signs": 1
+  },
+  "reasons_by_verdict": {
+   "risky": {
+    "seller_new": 2,
+    "wrong_model": 2,
+    "price_not_deal": 1,
+    "cex_wrong": 1,
+    "margin_inflated": 1
+   },
+   "good": {
+    "already_sold": 12,
+    "too_slow": 10,
+    "good_price": 6,
+    "bought_it": 3,
+    "wrong_model": 3,
+    "cex_wrong": 2,
+    "ambiguous": 1,
+    "margin_inflated": 1,
+    "trusted_seller": 2
+   },
+   "bad": {
+    "cex_wrong": 1,
+    "seller_bad": 1,
+    "scam_signs": 1,
+    "wrong_model": 2,
+    "ambiguous": 1,
+    "price_not_deal": 1
+   }
+  },
+  "good_with_error_reasons": 3,
+  "good_with_already_sold": 12,
+  "by_radar": {
+   "ps5_consoles_gta6": 5,
+   "ps_vita": 1,
+   "steam_deck_handhelds": 1,
+   "new_3ds_family": 15,
+   "pokemon_ds_gba": 1,
+   "switch2_consoles": 1,
+   "meta_quest_vr": 1,
+   "apple_high_liquidity": 1,
+   "psp_consoles": 1,
+   "switch_std_lite": 1,
+   "rtx_gpus": 1,
+   "switch_oled": 1,
+   "mirrorless_cameras": 1
+  },
+  "minutes_since_alert_when_rated": {
+   "n": 32,
+   "p25": 2.8,
+   "p50": 17.5,
+   "p75": 59.8
+  }
+ },
+ "transactions": {
+  "status_counts": {
+   "alerted": 1043,
+   "sold": 3,
+   "discarded": 2,
+   "bought": 4
+  },
+  "bought_or_sold": 7,
+  "rows": [
+   {
+    "radar_id": "switch_oled",
+    "platform": "VINTED",
+    "status": "sold",
+    "estimated_net_profit": 37,
+    "bought_price": 145.74,
+    "sold_price": 200.0,
+    "sale_fees": 0.0,
+    "realized_profit": 54.26
+   },
+   {
+    "radar_id": "graphing_calculators",
+    "platform": "VINTED",
+    "status": "sold",
+    "estimated_net_profit": 141,
+    "bought_price": 43.59,
+    "sold_price": 90.0,
+    "sale_fees": 0.0,
+    "realized_profit": 46.41
+   },
+   {
+    "radar_id": "psp_consoles",
+    "platform": "VINTED",
+    "status": "bought",
+    "estimated_net_profit": 36,
+    "bought_price": 39.0,
+    "sold_price": 0.0,
+    "sale_fees": 0.0,
+    "realized_profit": null
+   },
+   {
+    "radar_id": "apple_high_liquidity",
+    "platform": "VINTED",
+    "status": "sold",
+    "estimated_net_profit": 51,
+    "bought_price": 145.2,
+    "sold_price": 170.0,
+    "sale_fees": 0.0,
+    "realized_profit": 24.8
+   },
+   {
+    "radar_id": "retro_handhelds",
+    "platform": "VINTED",
+    "status": "bought",
+    "estimated_net_profit": 36,
+    "bought_price": 44.95,
+    "sold_price": 0.0,
+    "sale_fees": 0.0,
+    "realized_profit": null
+   },
+   {
+    "radar_id": "switch_std_lite",
+    "platform": "WALLAPOP",
+    "status": "bought",
+    "estimated_net_profit": 31,
+    "bought_price": 34.98,
+    "sold_price": 0.0,
+    "sale_fees": 0.0,
+    "realized_profit": null
+   },
+   {
+    "radar_id": "psp_consoles",
+    "platform": "WALLAPOP",
+    "status": "bought",
+    "estimated_net_profit": 31,
+    "bought_price": 35.0,
+    "sold_price": 0.0,
+    "sale_fees": 0.0,
+    "realized_profit": null
+   }
+  ]
+ },
+ "ai_cost": {
+  "30d": {
+   "total": {
+    "calls": 14295,
+    "usd": 1.5124,
+    "tokens_in": 9571131,
+    "tokens_out": 1169004,
+    "tokens_img": 2764293,
+    "tokens_thoughts": 22644
+   },
+   "by_radar": {
+    "ps5_consoles_gta6": {
+     "calls": 2768,
+     "usd": 0.3889,
+     "tokens_in": 2314353,
+     "tokens_out": 265443
+    },
+    "switch_std_lite": {
+     "calls": 3955,
+     "usd": 0.3033,
+     "tokens_in": 1919819,
+     "tokens_out": 262648
+    },
+    "psp_consoles": {
+     "calls": 2341,
+     "usd": 0.2012,
+     "tokens_in": 1290585,
+     "tokens_out": 166500
+    },
+    "apple_high_liquidity": {
+     "calls": 773,
+     "usd": 0.1092,
+     "tokens_in": 688103,
+     "tokens_out": 78415
+    },
+    "new_3ds_family": {
+     "calls": 954,
+     "usd": 0.0946,
+     "tokens_in": 616561,
+     "tokens_out": 78239
+    },
+    "pokemon_ds_gba": {
+     "calls": 802,
+     "usd": 0.0926,
+     "tokens_in": 619754,
+     "tokens_out": 72674
+    },
+    "hdd_server_storage": {
+     "calls": 615,
+     "usd": 0.0748,
+     "tokens_in": 521547,
+     "tokens_out": 55184
+    },
+    "switch_oled": {
+     "calls": 495,
+     "usd": 0.0695,
+     "tokens_in": 435907,
+     "tokens_out": 49456
+    },
+    "retro_handhelds": {
+     "calls": 356,
+     "usd": 0.0406,
+     "tokens_in": 270812,
+     "tokens_out": 31262
+    },
+    "switch2_consoles": {
+     "calls": 278,
+     "usd": 0.0367,
+     "tokens_in": 218094,
+     "tokens_out": 27401
+    },
+    "steam_deck_handhelds": {
+     "calls": 228,
+     "usd": 0.0299,
+     "tokens_in": 204456,
+     "tokens_out": 22224
+    },
+    "ps_vita": {
+     "calls": 335,
+     "usd": 0.0255,
+     "tokens_in": 163400,
+     "tokens_out": 22904
+    },
+    "personal_gpus": {
+     "calls": 81,
+     "usd": 0.0096,
+     "tokens_in": 68356,
+     "tokens_out": 6888
+    },
+    "mirrorless_cameras": {
+     "calls": 71,
+     "usd": 0.0094,
+     "tokens_in": 63367,
+     "tokens_out": 7534
+    },
+    "meta_quest_vr": {
+     "calls": 63,
+     "usd": 0.0081,
+     "tokens_in": 55397,
+     "tokens_out": 6472
+    },
+    "simracing_wheels": {
+     "calls": 71,
+     "usd": 0.008,
+     "tokens_in": 53048,
+     "tokens_out": 6652
+    },
+    "rtx_gpus": {
+     "calls": 40,
+     "usd": 0.0041,
+     "tokens_in": 27674,
+     "tokens_out": 3251
+    },
+    "digicams_premium": {
+     "calls": 34,
+     "usd": 0.0036,
+     "tokens_in": 23658,
+     "tokens_out": 3074
+    },
+    "kindle_ereaders": {
+     "calls": 29,
+     "usd": 0.0022,
+     "tokens_in": 12593,
+     "tokens_out": 2326
+    },
+    "pc_ram": {
+     "calls": 6,
+     "usd": 0.0005,
+     "tokens_in": 3647,
+     "tokens_out": 457
+    }
+   },
+   "by_model": {
+    "gemini-3.5-flash-lite": {
+     "calls": 13377,
+     "usd": 1.2957,
+     "tokens_in": 8688691,
+     "tokens_out": 1065874
+    },
+    "gemini-3.5-flash": {
+     "calls": 21,
+     "usd": 0.0793,
+     "tokens_in": 38083,
+     "tokens_out": 27162
+    },
+    "google/gemini-2.5-flash-lite": {
+     "calls": 737,
+     "usd": 0.0684,
+     "tokens_in": 422286,
+     "tokens_out": 65343
+    },
+    "openai/gpt-4o-mini": {
+     "calls": 146,
+     "usd": 0.0676,
+     "tokens_in": 414519,
+     "tokens_out": 9088
+    },
+    "gemini-flash-lite-latest": {
+     "calls": 14,
+     "usd": 0.0014,
+     "tokens_in": 7552,
+     "tokens_out": 1537
+    }
+   },
+   "by_platform": {
+    "VINTED": {
+     "calls": 9656,
+     "usd": 1.0202,
+     "tokens_in": 6490841,
+     "tokens_out": 782466
+    },
+    "WALLAPOP": {
+     "calls": 4464,
+     "usd": 0.4712,
+     "tokens_in": 2973249,
+     "tokens_out": 368954
+    },
+    "MILANUNCIOS": {
+     "calls": 80,
+     "usd": 0.011,
+     "tokens_in": 38629,
+     "tokens_out": 9401
+    },
+    "EBAY": {
+     "calls": 55,
+     "usd": 0.0065,
+     "tokens_in": 44839,
+     "tokens_out": 5148
+    },
+    "TODOCOLECCION": {
+     "calls": 36,
+     "usd": 0.003,
+     "tokens_in": 19271,
+     "tokens_out": 2605
+    },
+    "CASHCONVERTERS": {
+     "calls": 4,
+     "usd": 0.0006,
+     "tokens_in": 4302,
+     "tokens_out": 430
+    }
+   },
+   "by_call_type": {
+    "vision": {
+     "calls": 3172,
+     "usd": 0.9334,
+     "tokens_in": 5914066,
+     "tokens_out": 642417
+    },
+    "prescreen": {
+     "calls": 11123,
+     "usd": 0.579,
+     "tokens_in": 3657065,
+     "tokens_out": 526587
+    }
+   },
+   "by_radar_call_type": {
+    "ps5_consoles_gta6|vision": {
+     "calls": 877,
+     "usd": 0.2936
+    },
+    "switch_std_lite|prescreen": {
+     "calls": 3522,
+     "usd": 0.1828
+    },
+    "switch_std_lite|vision": {
+     "calls": 433,
+     "usd": 0.1205
+    },
+    "psp_consoles|prescreen": {
+     "calls": 2040,
+     "usd": 0.113
+    },
+    "ps5_consoles_gta6|prescreen": {
+     "calls": 1891,
+     "usd": 0.0953
+    },
+    "psp_consoles|vision": {
+     "calls": 301,
+     "usd": 0.0882
+    },
+    "apple_high_liquidity|vision": {
+     "calls": 272,
+     "usd": 0.0829
+    },
+    "pokemon_ds_gba|vision": {
+     "calls": 240,
+     "usd": 0.0652
+    },
+    "hdd_server_storage|vision": {
+     "calls": 242,
+     "usd": 0.0561
+    },
+    "switch_oled|vision": {
+     "calls": 189,
+     "usd": 0.0558
+    },
+    "new_3ds_family|vision": {
+     "calls": 187,
+     "usd": 0.0534
+    },
+    "new_3ds_family|prescreen": {
+     "calls": 767,
+     "usd": 0.0413
+    },
+    "retro_handhelds|vision": {
+     "calls": 96,
+     "usd": 0.0276
+    },
+    "pokemon_ds_gba|prescreen": {
+     "calls": 562,
+     "usd": 0.0275
+    },
+    "switch2_consoles|vision": {
+     "calls": 90,
+     "usd": 0.0268
+    },
+    "apple_high_liquidity|prescreen": {
+     "calls": 501,
+     "usd": 0.0263
+    },
+    "steam_deck_handhelds|vision": {
+     "calls": 81,
+     "usd": 0.0225
+    },
+    "hdd_server_storage|prescreen": {
+     "calls": 373,
+     "usd": 0.0187
+    },
+    "ps_vita|prescreen": {
+     "calls": 296,
+     "usd": 0.0152
+    },
+    "switch_oled|prescreen": {
+     "calls": 306,
+     "usd": 0.0138
+    },
+    "retro_handhelds|prescreen": {
+     "calls": 260,
+     "usd": 0.0131
+    },
+    "ps_vita|vision": {
+     "calls": 39,
+     "usd": 0.0103
+    },
+    "switch2_consoles|prescreen": {
+     "calls": 188,
+     "usd": 0.0099
+    },
+    "steam_deck_handhelds|prescreen": {
+     "calls": 147,
+     "usd": 0.0074
+    },
+    "personal_gpus|vision": {
+     "calls": 32,
+     "usd": 0.0071
+    },
+    "mirrorless_cameras|vision": {
+     "calls": 24,
+     "usd": 0.0066
+    },
+    "meta_quest_vr|vision": {
+     "calls": 26,
+     "usd": 0.0064
+    },
+    "simracing_wheels|vision": {
+     "calls": 21,
+     "usd": 0.0053
+    },
+    "mirrorless_cameras|prescreen": {
+     "calls": 47,
+     "usd": 0.0028
+    },
+    "simracing_wheels|prescreen": {
+     "calls": 50,
+     "usd": 0.0026
+    },
+    "personal_gpus|prescreen": {
+     "calls": 49,
+     "usd": 0.0025
+    },
+    "digicams_premium|vision": {
+     "calls": 9,
+     "usd": 0.0022
+    },
+    "rtx_gpus|vision": {
+     "calls": 9,
+     "usd": 0.0021
+    },
+    "rtx_gpus|prescreen": {
+     "calls": 31,
+     "usd": 0.002
+    },
+    "meta_quest_vr|prescreen": {
+     "calls": 37,
+     "usd": 0.0018
+    },
+    "kindle_ereaders|prescreen": {
+     "calls": 26,
+     "usd": 0.0015
+    },
+    "digicams_premium|prescreen": {
+     "calls": 25,
+     "usd": 0.0014
+    },
+    "kindle_ereaders|vision": {
+     "calls": 3,
+     "usd": 0.0007
+    },
+    "pc_ram|prescreen": {
+     "calls": 5,
+     "usd": 0.0003
+    },
+    "pc_ram|vision": {
+     "calls": 1,
+     "usd": 0.0002
+    }
+   }
+  },
+  "since_cfg_2026-11-26": {
+   "total": {
+    "calls": 5846,
+    "usd": 0.5553,
+    "tokens_in": 3641109,
+    "tokens_out": 447260,
+    "tokens_img": 967812,
+    "tokens_thoughts": 0
+   },
+   "by_radar": {
+    "switch_std_lite": {
+     "calls": 2186,
+     "usd": 0.1759,
+     "tokens_in": 1122733,
+     "tokens_out": 147940
+    },
+    "psp_consoles": {
+     "calls": 1541,
+     "usd": 0.1301,
+     "tokens_in": 832212,
+     "tokens_out": 109902
+    },
+    "apple_high_liquidity": {
+     "calls": 400,
+     "usd": 0.0502,
+     "tokens_in": 343552,
+     "tokens_out": 38099
+    },
+    "pokemon_ds_gba": {
+     "calls": 386,
+     "usd": 0.0481,
+     "tokens_in": 323930,
+     "tokens_out": 35370
+    },
+    "new_3ds_family": {
+     "calls": 393,
+     "usd": 0.0407,
+     "tokens_in": 267231,
+     "tokens_out": 32267
+    },
+    "switch_oled": {
+     "calls": 263,
+     "usd": 0.0349,
+     "tokens_in": 240033,
+     "tokens_out": 25953
+    },
+    "switch2_consoles": {
+     "calls": 124,
+     "usd": 0.0146,
+     "tokens_in": 96436,
+     "tokens_out": 11029
+    },
+    "steam_deck_handhelds": {
+     "calls": 101,
+     "usd": 0.0128,
+     "tokens_in": 90553,
+     "tokens_out": 9406
+    },
+    "retro_handhelds": {
+     "calls": 117,
+     "usd": 0.0118,
+     "tokens_in": 79868,
+     "tokens_out": 9455
+    },
+    "ps_vita": {
+     "calls": 135,
+     "usd": 0.011,
+     "tokens_in": 72240,
+     "tokens_out": 9480
+    },
+    "personal_gpus": {
+     "calls": 57,
+     "usd": 0.0065,
+     "tokens_in": 45521,
+     "tokens_out": 4706
+    },
+    "mirrorless_cameras": {
+     "calls": 35,
+     "usd": 0.0047,
+     "tokens_in": 32238,
+     "tokens_out": 3721
+    },
+    "simracing_wheels": {
+     "calls": 35,
+     "usd": 0.0037,
+     "tokens_in": 24046,
+     "tokens_out": 3192
+    },
+    "rtx_gpus": {
+     "calls": 27,
+     "usd": 0.0033,
+     "tokens_in": 22548,
+     "tokens_out": 2490
+    },
+    "meta_quest_vr": {
+     "calls": 22,
+     "usd": 0.0032,
+     "tokens_in": 22464,
+     "tokens_out": 2326
+    },
+    "hdd_server_storage": {
+     "calls": 8,
+     "usd": 0.0024,
+     "tokens_in": 15913,
+     "tokens_out": 667
+    },
+    "digicams_premium": {
+     "calls": 10,
+     "usd": 0.0009,
+     "tokens_in": 5944,
+     "tokens_out": 800
+    },
+    "pc_ram": {
+     "calls": 6,
+     "usd": 0.0005,
+     "tokens_in": 3647,
+     "tokens_out": 457
+    }
+   },
+   "by_model": {
+    "gemini-3.5-flash-lite": {
+     "calls": 5186,
+     "usd": 0.4647,
+     "tokens_in": 3083566,
+     "tokens_out": 390380
+    },
+    "google/gemini-2.5-flash-lite": {
+     "calls": 576,
+     "usd": 0.054,
+     "tokens_in": 333248,
+     "tokens_out": 51517
+    },
+    "openai/gpt-4o-mini": {
+     "calls": 79,
+     "usd": 0.0363,
+     "tokens_in": 222617,
+     "tokens_out": 4882
+    },
+    "gemini-flash-lite-latest": {
+     "calls": 5,
+     "usd": 0.0004,
+     "tokens_in": 1678,
+     "tokens_out": 481
+    }
+   },
+   "by_platform": {
+    "VINTED": {
+     "calls": 4106,
+     "usd": 0.3904,
+     "tokens_in": 2552664,
+     "tokens_out": 313122
+    },
+    "WALLAPOP": {
+     "calls": 1724,
+     "usd": 0.1635,
+     "tokens_in": 1078559,
+     "tokens_out": 132907
+    },
+    "TODOCOLECCION": {
+     "calls": 14,
+     "usd": 0.0012,
+     "tokens_in": 7645,
+     "tokens_out": 1015
+    },
+    "CASHCONVERTERS": {
+     "calls": 2,
+     "usd": 0.0003,
+     "tokens_in": 2241,
+     "tokens_out": 216
+    }
+   },
+   "by_call_type": {
+    "vision": {
+     "calls": 1119,
+     "usd": 0.3074,
+     "tokens_in": 2088636,
+     "tokens_out": 219004
+    },
+    "prescreen": {
+     "calls": 4727,
+     "usd": 0.248,
+     "tokens_in": 1552473,
+     "tokens_out": 228256
+    }
+   },
+   "by_radar_call_type": {
+    "switch_std_lite|prescreen": {
+     "calls": 1905,
+     "usd": 0.0979
+    },
+    "switch_std_lite|vision": {
+     "calls": 281,
+     "usd": 0.0781
+    },
+    "psp_consoles|prescreen": {
+     "calls": 1340,
+     "usd": 0.0741
+    },
+    "psp_consoles|vision": {
+     "calls": 201,
+     "usd": 0.0559
+    },
+    "apple_high_liquidity|vision": {
+     "calls": 133,
+     "usd": 0.036
+    },
+    "pokemon_ds_gba|vision": {
+     "calls": 126,
+     "usd": 0.0355
+    },
+    "switch_oled|vision": {
+     "calls": 106,
+     "usd": 0.0279
+    },
+    "new_3ds_family|vision": {
+     "calls": 84,
+     "usd": 0.0243
+    },
+    "new_3ds_family|prescreen": {
+     "calls": 309,
+     "usd": 0.0165
+    },
+    "apple_high_liquidity|prescreen": {
+     "calls": 267,
+     "usd": 0.0142
+    },
+    "pokemon_ds_gba|prescreen": {
+     "calls": 260,
+     "usd": 0.0126
+    },
+    "steam_deck_handhelds|vision": {
+     "calls": 37,
+     "usd": 0.0096
+    },
+    "switch2_consoles|vision": {
+     "calls": 32,
+     "usd": 0.0094
+    },
+    "retro_handhelds|vision": {
+     "calls": 30,
+     "usd": 0.0074
+    },
+    "switch_oled|prescreen": {
+     "calls": 157,
+     "usd": 0.007
+    },
+    "ps_vita|prescreen": {
+     "calls": 115,
+     "usd": 0.0058
+    },
+    "ps_vita|vision": {
+     "calls": 20,
+     "usd": 0.0052
+    },
+    "switch2_consoles|prescreen": {
+     "calls": 92,
+     "usd": 0.0052
+    },
+    "personal_gpus|vision": {
+     "calls": 21,
+     "usd": 0.0046
+    },
+    "retro_handhelds|prescreen": {
+     "calls": 87,
+     "usd": 0.0044
+    },
+    "mirrorless_cameras|vision": {
+     "calls": 12,
+     "usd": 0.0034
+    },
+    "steam_deck_handhelds|prescreen": {
+     "calls": 64,
+     "usd": 0.0032
+    },
+    "meta_quest_vr|vision": {
+     "calls": 10,
+     "usd": 0.0026
+    },
+    "simracing_wheels|vision": {
+     "calls": 10,
+     "usd": 0.0024
+    },
+    "rtx_gpus|vision": {
+     "calls": 9,
+     "usd": 0.0021
+    },
+    "hdd_server_storage|vision": {
+     "calls": 4,
+     "usd": 0.0021
+    },
+    "personal_gpus|prescreen": {
+     "calls": 36,
+     "usd": 0.0018
+    },
+    "mirrorless_cameras|prescreen": {
+     "calls": 23,
+     "usd": 0.0014
+    },
+    "simracing_wheels|prescreen": {
+     "calls": 25,
+     "usd": 0.0013
+    },
+    "rtx_gpus|prescreen": {
+     "calls": 18,
+     "usd": 0.0012
+    },
+    "meta_quest_vr|prescreen": {
+     "calls": 12,
+     "usd": 0.0005
+    },
+    "digicams_premium|prescreen": {
+     "calls": 8,
+     "usd": 0.0005
+    },
+    "digicams_premium|vision": {
+     "calls": 2,
+     "usd": 0.0005
+    },
+    "pc_ram|prescreen": {
+     "calls": 5,
+     "usd": 0.0003
+    },
+    "pc_ram|vision": {
+     "calls": 1,
+     "usd": 0.0002
+    },
+    "hdd_server_storage|prescreen": {
+     "calls": 4,
+     "usd": 0.0002
+    }
+   }
+  },
+  "all": {
+   "total": {
+    "calls": 20314,
+    "usd": 2.3952,
+    "tokens_in": 13743075,
+    "tokens_out": 1821751,
+    "tokens_img": 2764293,
+    "tokens_thoughts": 22644
+   },
+   "by_radar": {
+    "ps5_consoles_gta6": {
+     "calls": 4382,
+     "usd": 0.8068,
+     "tokens_in": 3537011,
+     "tokens_out": 497006
+    },
+    "switch_std_lite": {
+     "calls": 6135,
+     "usd": 0.453,
+     "tokens_in": 3208282,
+     "tokens_out": 422448
+    },
+    "psp_consoles": {
+     "calls": 2341,
+     "usd": 0.2012,
+     "tokens_in": 1290585,
+     "tokens_out": 166500
+    },
+    "steam_deck_handhelds": {
+     "calls": 445,
+     "usd": 0.1426,
+     "tokens_in": 371736,
+     "tokens_out": 70967
+    },
+    "apple_high_liquidity": {
+     "calls": 923,
+     "usd": 0.1336,
+     "tokens_in": 826628,
+     "tokens_out": 98774
+    },
+    "new_3ds_family": {
+     "calls": 1434,
+     "usd": 0.1324,
+     "tokens_in": 930863,
+     "tokens_out": 117954
+    },
+    "hdd_server_storage": {
+     "calls": 1042,
+     "usd": 0.1206,
+     "tokens_in": 855058,
+     "tokens_out": 105905
+    },
+    "pokemon_ds_gba": {
+     "calls": 1044,
+     "usd": 0.1129,
+     "tokens_in": 786193,
+     "tokens_out": 96062
+    },
+    "switch_oled": {
+     "calls": 610,
+     "usd": 0.0805,
+     "tokens_in": 519420,
+     "tokens_out": 61478
+    },
+    "retro_handhelds": {
+     "calls": 557,
+     "usd": 0.0624,
+     "tokens_in": 438855,
+     "tokens_out": 54003
+    },
+    "ps_vita": {
+     "calls": 510,
+     "usd": 0.0394,
+     "tokens_in": 282623,
+     "tokens_out": 38402
+    },
+    "switch2_consoles": {
+     "calls": 278,
+     "usd": 0.0367,
+     "tokens_in": 218094,
+     "tokens_out": 27401
+    },
+    "mirrorless_cameras": {
+     "calls": 116,
+     "usd": 0.0181,
+     "tokens_in": 101502,
+     "tokens_out": 13557
+    },
+    "simracing_wheels": {
+     "calls": 114,
+     "usd": 0.0128,
+     "tokens_in": 92651,
+     "tokens_out": 11837
+    },
+    "personal_gpus": {
+     "calls": 81,
+     "usd": 0.0096,
+     "tokens_in": 68356,
+     "tokens_out": 6888
+    },
+    "kindle_ereaders": {
+     "calls": 101,
+     "usd": 0.0083,
+     "tokens_in": 56978,
+     "tokens_out": 9338
+    },
+    "meta_quest_vr": {
+     "calls": 63,
+     "usd": 0.0081,
+     "tokens_in": 55397,
+     "tokens_out": 6472
+    },
+    "rtx_gpus": {
+     "calls": 63,
+     "usd": 0.0062,
+     "tokens_in": 45943,
+     "tokens_out": 5849
+    },
+    "digicams_premium": {
+     "calls": 48,
+     "usd": 0.0054,
+     "tokens_in": 37550,
+     "tokens_out": 4893
+    },
+    "relister": {
+     "calls": 15,
+     "usd": 0.0037,
+     "tokens_in": 13924,
+     "tokens_out": 4904
+    },
+    "pc_ram": {
+     "calls": 6,
+     "usd": 0.0005,
+     "tokens_in": 3647,
+     "tokens_out": 457
+    },
+    "test_ipad": {
+     "calls": 1,
+     "usd": 0.0001,
+     "tokens_in": 789,
+     "tokens_out": 289
+    },
+    "switch_oled_v1_lite": {
+     "calls": 1,
+     "usd": 0.0001,
+     "tokens_in": 777,
+     "tokens_out": 258
+    },
+    "radar_test": {
+     "calls": 1,
+     "usd": 0.0,
+     "tokens_in": 199,
+     "tokens_out": 47
+    },
+    "(sin radar)": {
+     "calls": 3,
+     "usd": 0.0,
+     "tokens_in": 14,
+     "tokens_out": 62
+    }
+   },
+   "by_model": {
+    "gemini-3.5-flash-lite": {
+     "calls": 15528,
+     "usd": 1.4913,
+     "tokens_in": 9941356,
+     "tokens_out": 1241385
+    },
+    "gemini-3.8-flash": {
+     "calls": 83,
+     "usd": 0.3269,
+     "tokens_in": 166314,
+     "tokens_out": 110806
+    },
+    "gemini-3.5-flash": {
+     "calls": 752,
+     "usd": 0.3203,
+     "tokens_in": 1561565,
+     "tokens_out": 224266
+    },
+    "google/gemini-2.5-flash-lite": {
+     "calls": 969,
+     "usd": 0.074,
+     "tokens_in": 523631,
+     "tokens_out": 75103
+    },
+    "openai/gpt-4o-mini": {
+     "calls": 151,
+     "usd": 0.0687,
+     "tokens_in": 417969,
+     "tokens_out": 10095
+    },
+    "google/gemini-2.5-flash": {
+     "calls": 382,
+     "usd": 0.0663,
+     "tokens_in": 509122,
+     "tokens_out": 93785
+    },
+    "gemini-flash-latest": {
+     "calls": 106,
+     "usd": 0.0264,
+     "tokens_in": 242245,
+     "tokens_out": 27475
+    },
+    "gemini-flash-lite-latest": {
+     "calls": 681,
+     "usd": 0.0175,
+     "tokens_in": 285270,
+     "tokens_out": 35092
+    },
+    "google/gemini-3.5-flash": {
+     "calls": 7,
+     "usd": 0.0023,
+     "tokens_in": 15597,
+     "tokens_out": 3744
+    },
+    "models/gemini-embedding-2": {
+     "calls": 1653,
+     "usd": 0.0016,
+     "tokens_in": 79835,
+     "tokens_out": 0
+    },
+    "models/gemini-embedding-001": {
+     "calls": 2,
+     "usd": 0.0,
+     "tokens_in": 171,
+     "tokens_out": 0
+    }
+   },
+   "by_platform": {
+    "VINTED": {
+     "calls": 12628,
+     "usd": 1.6318,
+     "tokens_in": 9168882,
+     "tokens_out": 1210136
+    },
+    "WALLAPOP": {
+     "calls": 5657,
+     "usd": 0.7124,
+     "tokens_in": 4206532,
+     "tokens_out": 559964
+    },
+    "MILANUNCIOS": {
+     "calls": 196,
+     "usd": 0.0216,
+     "tokens_in": 122275,
+     "tokens_out": 25227
+    },
+    "EBAY": {
+     "calls": 117,
+     "usd": 0.0201,
+     "tokens_in": 124136,
+     "tokens_out": 18006
+    },
+    "DISCORD_BOT": {
+     "calls": 15,
+     "usd": 0.0037,
+     "tokens_in": 13924,
+     "tokens_out": 4904
+    },
+    "TODOCOLECCION": {
+     "calls": 39,
+     "usd": 0.0032,
+     "tokens_in": 22230,
+     "tokens_out": 2870
+    },
+    "SYSTEM": {
+     "calls": 1656,
+     "usd": 0.0016,
+     "tokens_in": 80008,
+     "tokens_out": 62
+    },
+    "CASHCONVERTERS": {
+     "calls": 6,
+     "usd": 0.0007,
+     "tokens_in": 5088,
+     "tokens_out": 582
+    }
+   },
+   "by_call_type": {
+    "vision": {
+     "calls": 4818,
+     "usd": 1.6901,
+     "tokens_in": 8964836,
+     "tokens_out": 1162597
+    },
+    "prescreen": {
+     "calls": 13826,
+     "usd": 0.6999,
+     "tokens_in": 4684309,
+     "tokens_out": 654250
+    },
+    "bot_description": {
+     "calls": 15,
+     "usd": 0.0037,
+     "tokens_in": 13924,
+     "tokens_out": 4904
+    },
+    "embedding": {
+     "calls": 1655,
+     "usd": 0.0016,
+     "tokens_in": 80006,
+     "tokens_out": 0
+    }
+   },
+   "by_radar_call_type": {
+    "ps5_consoles_gta6|vision": {
+     "calls": 1413,
+     "usd": 0.6904
+    },
+    "switch_std_lite|prescreen": {
+     "calls": 4871,
+     "usd": 0.2441
+    },
+    "switch_std_lite|vision": {
+     "calls": 837,
+     "usd": 0.2085
+    },
+    "steam_deck_handhelds|vision": {
+     "calls": 154,
+     "usd": 0.1329
+    },
+    "ps5_consoles_gta6|prescreen": {
+     "calls": 2380,
+     "usd": 0.1157
+    },
+    "psp_consoles|prescreen": {
+     "calls": 2040,
+     "usd": 0.113
+    },
+    "apple_high_liquidity|vision": {
+     "calls": 333,
+     "usd": 0.1052
+    },
+    "hdd_server_storage|vision": {
+     "calls": 409,
+     "usd": 0.0956
+    },
+    "psp_consoles|vision": {
+     "calls": 301,
+     "usd": 0.0882
+    },
+    "pokemon_ds_gba|vision": {
+     "calls": 314,
+     "usd": 0.0819
+    },
+    "new_3ds_family|vision": {
+     "calls": 295,
+     "usd": 0.0794
+    },
+    "switch_oled|vision": {
+     "calls": 226,
+     "usd": 0.0645
+    },
+    "new_3ds_family|prescreen": {
+     "calls": 1000,
+     "usd": 0.0529
+    },
+    "retro_handhelds|vision": {
+     "calls": 170,
+     "usd": 0.0459
+    },
+    "pokemon_ds_gba|prescreen": {
+     "calls": 650,
+     "usd": 0.0309
+    },
+    "apple_high_liquidity|prescreen": {
+     "calls": 548,
+     "usd": 0.0283
+    },
+    "switch2_consoles|vision": {
+     "calls": 90,
+     "usd": 0.0268
+    },
+    "hdd_server_storage|prescreen": {
+     "calls": 508,
+     "usd": 0.0248
+    },
+    "ps_vita|vision": {
+     "calls": 85,
+     "usd": 0.0205
+    },
+    "ps_vita|prescreen": {
+     "calls": 387,
+     "usd": 0.0189
+    },
+    "retro_handhelds|prescreen": {
+     "calls": 337,
+     "usd": 0.0164
+    },
+    "switch_oled|prescreen": {
+     "calls": 354,
+     "usd": 0.0159
+    },
+    "mirrorless_cameras|vision": {
+     "calls": 36,
+     "usd": 0.014
+    },
+    "switch2_consoles|prescreen": {
+     "calls": 188,
+     "usd": 0.0099
+    },
+    "simracing_wheels|vision": {
+     "calls": 41,
+     "usd": 0.0098
+    },
+    "steam_deck_handhelds|prescreen": {
+     "calls": 200,
+     "usd": 0.0096
+    },
+    "personal_gpus|vision": {
+     "calls": 32,
+     "usd": 0.0071
+    },
+    "meta_quest_vr|vision": {
+     "calls": 26,
+     "usd": 0.0064
+    },
+    "kindle_ereaders|vision": {
+     "calls": 20,
+     "usd": 0.0046
+    },
+    "mirrorless_cameras|prescreen": {
+     "calls": 76,
+     "usd": 0.0041
+    },
+    "rtx_gpus|vision": {
+     "calls": 17,
+     "usd": 0.0038
+    },
+    "digicams_premium|vision": {
+     "calls": 15,
+     "usd": 0.0038
+    },
+    "kindle_ereaders|prescreen": {
+     "calls": 67,
+     "usd": 0.0037
+    },
+    "relister|bot_description": {
+     "calls": 15,
+     "usd": 0.0037
+    },
+    "simracing_wheels|prescreen": {
+     "calls": 58,
+     "usd": 0.003
+    },
+    "personal_gpus|prescreen": {
+     "calls": 49,
+     "usd": 0.0025
+    },
+    "rtx_gpus|prescreen": {
+     "calls": 41,
+     "usd": 0.0024
+    },
+    "meta_quest_vr|prescreen": {
+     "calls": 37,
+     "usd": 0.0018
+    },
+    "digicams_premium|prescreen": {
+     "calls": 29,
+     "usd": 0.0016
+    },
+    "ps5_consoles_gta6|embedding": {
+     "calls": 589,
+     "usd": 0.0006
+    },
+    "switch_std_lite|embedding": {
+     "calls": 427,
+     "usd": 0.0004
+    },
+    "pc_ram|prescreen": {
+     "calls": 5,
+     "usd": 0.0003
+    },
+    "pc_ram|vision": {
+     "calls": 1,
+     "usd": 0.0002
+    },
+    "test_ipad|vision": {
+     "calls": 1,
+     "usd": 0.0001
+    },
+    "switch_oled_v1_lite|vision": {
+     "calls": 1,
+     "usd": 0.0001
+    },
+    "hdd_server_storage|embedding": {
+     "calls": 125,
+     "usd": 0.0001
+    },
+    "steam_deck_handhelds|embedding": {
+     "calls": 91,
+     "usd": 0.0001
+    },
+    "new_3ds_family|embedding": {
+     "calls": 139,
+     "usd": 0.0001
+    },
+    "pokemon_ds_gba|embedding": {
+     "calls": 80,
+     "usd": 0.0001
+    },
+    "retro_handhelds|embedding": {
+     "calls": 50,
+     "usd": 0.0001
+    },
+    "apple_high_liquidity|embedding": {
+     "calls": 42,
+     "usd": 0.0001
+    },
+    "radar_test|prescreen": {
+     "calls": 1,
+     "usd": 0.0
+    },
+    "ps_vita|embedding": {
+     "calls": 38,
+     "usd": 0.0
+    },
+    "|vision": {
+     "calls": 1,
+     "usd": 0.0
+    },
+    "switch_oled|embedding": {
+     "calls": 30,
+     "usd": 0.0
+    },
+    "simracing_wheels|embedding": {
+     "calls": 15,
+     "usd": 0.0
+    },
+    "kindle_ereaders|embedding": {
+     "calls": 14,
+     "usd": 0.0
+    },
+    "mirrorless_cameras|embedding": {
+     "calls": 4,
+     "usd": 0.0
+    },
+    "digicams_premium|embedding": {
+     "calls": 4,
+     "usd": 0.0
+    },
+    "rtx_gpus|embedding": {
+     "calls": 5,
+     "usd": 0.0
+    },
+    "|embedding": {
+     "calls": 2,
+     "usd": 0.0
+    }
+   }
+  },
+  "by_month": {
+   "2026-11": {
+    "calls": 16516,
+    "usd": 2.055,
+    "days": 28,
+    "usd_per_day": 0.0734
+   },
+   "2026-12": {
+    "calls": 3798,
+    "usd": 0.34,
+    "days": 10,
+    "usd_per_day": 0.034
+   }
+  },
+  "recent_14d_rate": {
+   "usd_per_day": 0.041,
+   "calls_per_day": 423,
+   "usd_per_30d_projected": 1.23
+  },
+  "owner_reported_real_eur_month": "7-8 (sin factura adjunta; no verificable desde el repositorio)",
+  "accounting_findings": {
+   "rows_without_radar": 3,
+   "rows_platform_system": 1656,
+   "embedding_calls_logged": [
+    1655,
+    "2026-11-03 15:54:30",
+    "2026-11-07 11:45:57"
+   ],
+   "finish_reason_null_rows": 8325,
+   "max_tokens_rows": 12,
+   "price_table": "calculate_ai_cost_usd: tarifa por subcadena ('lite' 0.10/0.40 USD/M; 'flash' 0.30/2.50; gpt-4o-mini 0.15/0.60); no distingue versión de modelo ni tarifas de imagen",
+   "retention": "ai_cost_log se purga a los 60 días (run_db_maintenance); fraud_log 60 d; item_embeddings 30 d; price_history 90 d",
+   "no_item_level_attribution": "ai_cost_log no guarda item_id ni deal_id: el coste por alerta o por lote solo puede estimarse por radar"
+  },
+  "gap_vs_owner": {
+   "registered_usd_last_14d_projected_30d": 1.23,
+   "registered_usd_november_28_days": 2.055,
+   "owner_eur_month": "7-8",
+   "approx_ratio": "4-7x según mes y tipo de cambio",
+   "status": "BLOQUEADO: requiere factura/consola de facturación de Google y OpenRouter",
+   "hypotheses": [
+    "tarifa por subcadena no verificada para gemini-3.5-flash-lite y tokens de imagen",
+    "otros consumidores de las mismas claves (hay otro servicio LLM en el host; sin verificar)",
+    "llamadas facturadas no registradas (solo 3 timeouts en logs: efecto pequeño)",
+    "recargas de crédito de OpenRouter contabilizadas como gasto"
+   ]
+  }
+ },
+ "efficiency_30d": {
+  "total": {
+   "ai_calls": 14295,
+   "alerts": 562,
+   "calls_per_alert": 25.4,
+   "good_feedback": 20,
+   "platform_sold": 292,
+   "calls_per_good_feedback": 714.8
+  },
+  "by_radar": {
+   "ps5_consoles_gta6": {
+    "ai_calls": 2768,
+    "usd": 0.3889,
+    "alerts": 289,
+    "good_feedback": 0,
+    "platform_sold": 146,
+    "calls_per_alert": 9.6,
+    "usd_per_alert": 0.0013,
+    "usd_per_platform_sold": 0.0027
+   },
+   "switch_std_lite": {
+    "ai_calls": 3955,
+    "usd": 0.3033,
+    "alerts": 28,
+    "good_feedback": 0,
+    "platform_sold": 18,
+    "calls_per_alert": 141.2,
+    "usd_per_alert": 0.0108,
+    "usd_per_platform_sold": 0.0168
+   },
+   "psp_consoles": {
+    "ai_calls": 2341,
+    "usd": 0.2012,
+    "alerts": 43,
+    "good_feedback": 1,
+    "platform_sold": 24,
+    "calls_per_alert": 54.4,
+    "usd_per_alert": 0.0047,
+    "usd_per_platform_sold": 0.0084
+   },
+   "apple_high_liquidity": {
+    "ai_calls": 773,
+    "usd": 0.1092,
+    "alerts": 47,
+    "good_feedback": 1,
+    "platform_sold": 23,
+    "calls_per_alert": 16.4,
+    "usd_per_alert": 0.0023,
+    "usd_per_platform_sold": 0.0047
+   },
+   "new_3ds_family": {
+    "ai_calls": 954,
+    "usd": 0.0946,
+    "alerts": 45,
+    "good_feedback": 13,
+    "platform_sold": 30,
+    "calls_per_alert": 21.2,
+    "usd_per_alert": 0.0021,
+    "usd_per_platform_sold": 0.0032
+   },
+   "pokemon_ds_gba": {
+    "ai_calls": 802,
+    "usd": 0.0926,
+    "alerts": 16,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 50.1,
+    "usd_per_alert": 0.0058,
+    "usd_per_platform_sold": 0.0926
+   },
+   "hdd_server_storage": {
+    "ai_calls": 615,
+    "usd": 0.0748,
+    "alerts": 4,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 153.8,
+    "usd_per_alert": 0.0187,
+    "usd_per_platform_sold": 0.0748
+   },
+   "switch_oled": {
+    "ai_calls": 495,
+    "usd": 0.0695,
+    "alerts": 19,
+    "good_feedback": 1,
+    "platform_sold": 13,
+    "calls_per_alert": 26.1,
+    "usd_per_alert": 0.0037,
+    "usd_per_platform_sold": 0.0053
+   },
+   "retro_handhelds": {
+    "ai_calls": 356,
+    "usd": 0.0406,
+    "alerts": 4,
+    "good_feedback": 0,
+    "platform_sold": 4,
+    "calls_per_alert": 89.0,
+    "usd_per_alert": 0.0102,
+    "usd_per_platform_sold": 0.0102
+   },
+   "switch2_consoles": {
+    "ai_calls": 278,
+    "usd": 0.0367,
+    "alerts": 9,
+    "good_feedback": 1,
+    "platform_sold": 5,
+    "calls_per_alert": 30.9,
+    "usd_per_alert": 0.0041,
+    "usd_per_platform_sold": 0.0073
+   },
+   "steam_deck_handhelds": {
+    "ai_calls": 228,
+    "usd": 0.0299,
+    "alerts": 18,
+    "good_feedback": 1,
+    "platform_sold": 12,
+    "calls_per_alert": 12.7,
+    "usd_per_alert": 0.0017,
+    "usd_per_platform_sold": 0.0025
+   },
+   "ps_vita": {
+    "ai_calls": 335,
+    "usd": 0.0255,
+    "alerts": 9,
+    "good_feedback": 1,
+    "platform_sold": 5,
+    "calls_per_alert": 37.2,
+    "usd_per_alert": 0.0028,
+    "usd_per_platform_sold": 0.0051
+   },
+   "personal_gpus": {
+    "ai_calls": 81,
+    "usd": 0.0096,
+    "alerts": 8,
+    "good_feedback": 0,
+    "platform_sold": 3,
+    "calls_per_alert": 10.1,
+    "usd_per_alert": 0.0012,
+    "usd_per_platform_sold": 0.0032
+   },
+   "mirrorless_cameras": {
+    "ai_calls": 71,
+    "usd": 0.0094,
+    "alerts": 7,
+    "good_feedback": 0,
+    "platform_sold": 3,
+    "calls_per_alert": 10.1,
+    "usd_per_alert": 0.0013,
+    "usd_per_platform_sold": 0.0031
+   },
+   "meta_quest_vr": {
+    "ai_calls": 63,
+    "usd": 0.0081,
+    "alerts": 4,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 15.8,
+    "usd_per_alert": 0.002,
+    "usd_per_platform_sold": null
+   },
+   "simracing_wheels": {
+    "ai_calls": 71,
+    "usd": 0.008,
+    "alerts": 4,
+    "good_feedback": 0,
+    "platform_sold": 2,
+    "calls_per_alert": 17.8,
+    "usd_per_alert": 0.002,
+    "usd_per_platform_sold": 0.004
+   },
+   "rtx_gpus": {
+    "ai_calls": 40,
+    "usd": 0.0041,
+    "alerts": 5,
+    "good_feedback": 1,
+    "platform_sold": 1,
+    "calls_per_alert": 8.0,
+    "usd_per_alert": 0.0008,
+    "usd_per_platform_sold": 0.0041
+   },
+   "digicams_premium": {
+    "ai_calls": 34,
+    "usd": 0.0036,
+    "alerts": 2,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 17.0,
+    "usd_per_alert": 0.0018,
+    "usd_per_platform_sold": 0.0036
+   },
+   "kindle_ereaders": {
+    "ai_calls": 29,
+    "usd": 0.0022,
+    "alerts": 0,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": null,
+    "usd_per_alert": null,
+    "usd_per_platform_sold": null
+   },
+   "pc_ram": {
+    "ai_calls": 6,
+    "usd": 0.0005,
+    "alerts": 1,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 6.0,
+    "usd_per_alert": 0.0005,
+    "usd_per_platform_sold": null
+   }
+  }
+ },
+ "efficiency_since_cfg_2026-11-26": {
+  "total": {
+   "ai_calls": 5846,
+   "alerts": 104,
+   "calls_per_alert": 56.2,
+   "good_feedback": 9,
+   "platform_sold": 58,
+   "calls_per_good_feedback": 649.6
+  },
+  "by_radar": {
+   "switch_std_lite": {
+    "ai_calls": 2186,
+    "usd": 0.1759,
+    "alerts": 17,
+    "good_feedback": 0,
+    "platform_sold": 10,
+    "calls_per_alert": 128.6,
+    "usd_per_alert": 0.0103,
+    "usd_per_platform_sold": 0.0176
+   },
+   "psp_consoles": {
+    "ai_calls": 1541,
+    "usd": 0.1301,
+    "alerts": 30,
+    "good_feedback": 1,
+    "platform_sold": 16,
+    "calls_per_alert": 51.4,
+    "usd_per_alert": 0.0043,
+    "usd_per_platform_sold": 0.0081
+   },
+   "apple_high_liquidity": {
+    "ai_calls": 400,
+    "usd": 0.0502,
+    "alerts": 2,
+    "good_feedback": 1,
+    "platform_sold": 1,
+    "calls_per_alert": 200.0,
+    "usd_per_alert": 0.0251,
+    "usd_per_platform_sold": 0.0502
+   },
+   "pokemon_ds_gba": {
+    "ai_calls": 386,
+    "usd": 0.0481,
+    "alerts": 6,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 64.3,
+    "usd_per_alert": 0.008,
+    "usd_per_platform_sold": 0.0481
+   },
+   "new_3ds_family": {
+    "ai_calls": 393,
+    "usd": 0.0407,
+    "alerts": 14,
+    "good_feedback": 4,
+    "platform_sold": 6,
+    "calls_per_alert": 28.1,
+    "usd_per_alert": 0.0029,
+    "usd_per_platform_sold": 0.0068
+   },
+   "switch_oled": {
+    "ai_calls": 263,
+    "usd": 0.0349,
+    "alerts": 10,
+    "good_feedback": 1,
+    "platform_sold": 10,
+    "calls_per_alert": 26.3,
+    "usd_per_alert": 0.0035,
+    "usd_per_platform_sold": 0.0035
+   },
+   "switch2_consoles": {
+    "ai_calls": 124,
+    "usd": 0.0146,
+    "alerts": 4,
+    "good_feedback": 1,
+    "platform_sold": 4,
+    "calls_per_alert": 31.0,
+    "usd_per_alert": 0.0037,
+    "usd_per_platform_sold": 0.0037
+   },
+   "steam_deck_handhelds": {
+    "ai_calls": 101,
+    "usd": 0.0128,
+    "alerts": 1,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 101.0,
+    "usd_per_alert": 0.0128,
+    "usd_per_platform_sold": 0.0128
+   },
+   "retro_handhelds": {
+    "ai_calls": 117,
+    "usd": 0.0118,
+    "alerts": 2,
+    "good_feedback": 0,
+    "platform_sold": 2,
+    "calls_per_alert": 58.5,
+    "usd_per_alert": 0.0059,
+    "usd_per_platform_sold": 0.0059
+   },
+   "ps_vita": {
+    "ai_calls": 135,
+    "usd": 0.011,
+    "alerts": 2,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 67.5,
+    "usd_per_alert": 0.0055,
+    "usd_per_platform_sold": 0.011
+   },
+   "personal_gpus": {
+    "ai_calls": 57,
+    "usd": 0.0065,
+    "alerts": 4,
+    "good_feedback": 0,
+    "platform_sold": 3,
+    "calls_per_alert": 14.2,
+    "usd_per_alert": 0.0016,
+    "usd_per_platform_sold": 0.0022
+   },
+   "mirrorless_cameras": {
+    "ai_calls": 35,
+    "usd": 0.0047,
+    "alerts": 2,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 17.5,
+    "usd_per_alert": 0.0024,
+    "usd_per_platform_sold": 0.0047
+   },
+   "simracing_wheels": {
+    "ai_calls": 35,
+    "usd": 0.0037,
+    "alerts": 1,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 35.0,
+    "usd_per_alert": 0.0037,
+    "usd_per_platform_sold": null
+   },
+   "rtx_gpus": {
+    "ai_calls": 27,
+    "usd": 0.0033,
+    "alerts": 5,
+    "good_feedback": 1,
+    "platform_sold": 1,
+    "calls_per_alert": 5.4,
+    "usd_per_alert": 0.0007,
+    "usd_per_platform_sold": 0.0033
+   },
+   "meta_quest_vr": {
+    "ai_calls": 22,
+    "usd": 0.0032,
+    "alerts": 1,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 22.0,
+    "usd_per_alert": 0.0032,
+    "usd_per_platform_sold": null
+   },
+   "hdd_server_storage": {
+    "ai_calls": 8,
+    "usd": 0.0024,
+    "alerts": 1,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 8.0,
+    "usd_per_alert": 0.0024,
+    "usd_per_platform_sold": null
+   },
+   "digicams_premium": {
+    "ai_calls": 10,
+    "usd": 0.0009,
+    "alerts": 1,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 10.0,
+    "usd_per_alert": 0.0009,
+    "usd_per_platform_sold": 0.0009
+   },
+   "pc_ram": {
+    "ai_calls": 6,
+    "usd": 0.0005,
+    "alerts": 1,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 6.0,
+    "usd_per_alert": 0.0005,
+    "usd_per_platform_sold": null
+   }
+  }
+ },
+ "efficiency_all": {
+  "total": {
+   "ai_calls": 18644,
+   "alerts": 1052,
+   "calls_per_alert": 17.7,
+   "good_feedback": 20,
+   "platform_sold": 478,
+   "calls_per_good_feedback": 932.2
+  },
+  "by_radar": {
+   "ps5_consoles_gta6": {
+    "ai_calls": 3793,
+    "usd": 0.8061,
+    "alerts": 553,
+    "good_feedback": 0,
+    "platform_sold": 221,
+    "calls_per_alert": 6.9,
+    "usd_per_alert": 0.0015,
+    "usd_per_platform_sold": 0.0036
+   },
+   "switch_std_lite": {
+    "ai_calls": 5708,
+    "usd": 0.4526,
+    "alerts": 50,
+    "good_feedback": 0,
+    "platform_sold": 31,
+    "calls_per_alert": 114.2,
+    "usd_per_alert": 0.0091,
+    "usd_per_platform_sold": 0.0146
+   },
+   "psp_consoles": {
+    "ai_calls": 2341,
+    "usd": 0.2012,
+    "alerts": 43,
+    "good_feedback": 1,
+    "platform_sold": 24,
+    "calls_per_alert": 54.4,
+    "usd_per_alert": 0.0047,
+    "usd_per_platform_sold": 0.0084
+   },
+   "steam_deck_handhelds": {
+    "ai_calls": 354,
+    "usd": 0.1425,
+    "alerts": 43,
+    "good_feedback": 1,
+    "platform_sold": 23,
+    "calls_per_alert": 8.2,
+    "usd_per_alert": 0.0033,
+    "usd_per_platform_sold": 0.0062
+   },
+   "apple_high_liquidity": {
+    "ai_calls": 881,
+    "usd": 0.1335,
+    "alerts": 82,
+    "good_feedback": 1,
+    "platform_sold": 48,
+    "calls_per_alert": 10.7,
+    "usd_per_alert": 0.0016,
+    "usd_per_platform_sold": 0.0028
+   },
+   "new_3ds_family": {
+    "ai_calls": 1295,
+    "usd": 0.1323,
+    "alerts": 83,
+    "good_feedback": 13,
+    "platform_sold": 45,
+    "calls_per_alert": 15.6,
+    "usd_per_alert": 0.0016,
+    "usd_per_platform_sold": 0.0029
+   },
+   "hdd_server_storage": {
+    "ai_calls": 917,
+    "usd": 0.1204,
+    "alerts": 38,
+    "good_feedback": 0,
+    "platform_sold": 22,
+    "calls_per_alert": 24.1,
+    "usd_per_alert": 0.0032,
+    "usd_per_platform_sold": 0.0055
+   },
+   "pokemon_ds_gba": {
+    "ai_calls": 964,
+    "usd": 0.1129,
+    "alerts": 33,
+    "good_feedback": 0,
+    "platform_sold": 3,
+    "calls_per_alert": 29.2,
+    "usd_per_alert": 0.0034,
+    "usd_per_platform_sold": 0.0376
+   },
+   "switch_oled": {
+    "ai_calls": 580,
+    "usd": 0.0804,
+    "alerts": 42,
+    "good_feedback": 1,
+    "platform_sold": 28,
+    "calls_per_alert": 13.8,
+    "usd_per_alert": 0.0019,
+    "usd_per_platform_sold": 0.0029
+   },
+   "retro_handhelds": {
+    "ai_calls": 507,
+    "usd": 0.0623,
+    "alerts": 10,
+    "good_feedback": 0,
+    "platform_sold": 8,
+    "calls_per_alert": 50.7,
+    "usd_per_alert": 0.0062,
+    "usd_per_platform_sold": 0.0078
+   },
+   "ps_vita": {
+    "ai_calls": 472,
+    "usd": 0.0394,
+    "alerts": 11,
+    "good_feedback": 1,
+    "platform_sold": 6,
+    "calls_per_alert": 42.9,
+    "usd_per_alert": 0.0036,
+    "usd_per_platform_sold": 0.0066
+   },
+   "switch2_consoles": {
+    "ai_calls": 278,
+    "usd": 0.0367,
+    "alerts": 9,
+    "good_feedback": 1,
+    "platform_sold": 5,
+    "calls_per_alert": 30.9,
+    "usd_per_alert": 0.0041,
+    "usd_per_platform_sold": 0.0073
+   },
+   "mirrorless_cameras": {
+    "ai_calls": 112,
+    "usd": 0.0181,
+    "alerts": 14,
+    "good_feedback": 0,
+    "platform_sold": 4,
+    "calls_per_alert": 8.0,
+    "usd_per_alert": 0.0013,
+    "usd_per_platform_sold": 0.0045
+   },
+   "simracing_wheels": {
+    "ai_calls": 99,
+    "usd": 0.0128,
+    "alerts": 12,
+    "good_feedback": 0,
+    "platform_sold": 4,
+    "calls_per_alert": 8.2,
+    "usd_per_alert": 0.0011,
+    "usd_per_platform_sold": 0.0032
+   },
+   "personal_gpus": {
+    "ai_calls": 81,
+    "usd": 0.0096,
+    "alerts": 8,
+    "good_feedback": 0,
+    "platform_sold": 3,
+    "calls_per_alert": 10.1,
+    "usd_per_alert": 0.0012,
+    "usd_per_platform_sold": 0.0032
+   },
+   "kindle_ereaders": {
+    "ai_calls": 87,
+    "usd": 0.0083,
+    "alerts": 0,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": null,
+    "usd_per_alert": null,
+    "usd_per_platform_sold": null
+   },
+   "meta_quest_vr": {
+    "ai_calls": 63,
+    "usd": 0.0081,
+    "alerts": 4,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 15.8,
+    "usd_per_alert": 0.002,
+    "usd_per_platform_sold": null
+   },
+   "rtx_gpus": {
+    "ai_calls": 58,
+    "usd": 0.0062,
+    "alerts": 8,
+    "good_feedback": 1,
+    "platform_sold": 2,
+    "calls_per_alert": 7.2,
+    "usd_per_alert": 0.0008,
+    "usd_per_platform_sold": 0.0031
+   },
+   "digicams_premium": {
+    "ai_calls": 44,
+    "usd": 0.0054,
+    "alerts": 4,
+    "good_feedback": 0,
+    "platform_sold": 1,
+    "calls_per_alert": 11.0,
+    "usd_per_alert": 0.0013,
+    "usd_per_platform_sold": 0.0054
+   },
+   "pc_ram": {
+    "ai_calls": 6,
+    "usd": 0.0005,
+    "alerts": 1,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 6.0,
+    "usd_per_alert": 0.0005,
+    "usd_per_platform_sold": null
+   },
+   "test_ipad": {
+    "ai_calls": 1,
+    "usd": 0.0001,
+    "alerts": 0,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": null,
+    "usd_per_alert": null,
+    "usd_per_platform_sold": null
+   },
+   "switch_oled_v1_lite": {
+    "ai_calls": 1,
+    "usd": 0.0001,
+    "alerts": 0,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": null,
+    "usd_per_alert": null,
+    "usd_per_platform_sold": null
+   },
+   "radar_test": {
+    "ai_calls": 1,
+    "usd": 0.0,
+    "alerts": 0,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": null,
+    "usd_per_alert": null,
+    "usd_per_platform_sold": null
+   },
+   "(sin radar)": {
+    "ai_calls": 1,
+    "usd": 0.0,
+    "alerts": 0,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": null,
+    "usd_per_alert": null,
+    "usd_per_platform_sold": null
+   },
+   "ssd_sata_server": {
+    "ai_calls": 0,
+    "usd": 0.0,
+    "alerts": 2,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 0.0,
+    "usd_per_alert": 0.0,
+    "usd_per_platform_sold": null
+   },
+   "graphing_calculators": {
+    "ai_calls": 0,
+    "usd": 0.0,
+    "alerts": 2,
+    "good_feedback": 0,
+    "platform_sold": 0,
+    "calls_per_alert": 0.0,
+    "usd_per_alert": 0.0,
+    "usd_per_platform_sold": null
+   }
+  }
+ },
+ "pipeline_funnel_from_metrics_logs": {
+  "window_note": "solo la ventana que conservan los logs rotados (Vinted 06-10/12, Wallapop 09-10/12, multi 12/11-10/12)",
+  "files_span": {
+   "metrics.jsonl": [
+    "2026-11-03T17:31:29.399850",
+    "2026-11-12T12:31:49.933569"
+   ],
+   "metrics.multi-sniper.jsonl": [
+    "2026-11-12T21:17:32.383014",
+    "2026-12-10T11:38:03.594816"
+   ],
+   "metrics.vinted-sniper.jsonl": [
+    "2026-12-09T14:59:59.034137",
+    "2026-12-10T11:45:06.556808"
+   ],
+   "metrics.vinted-sniper.jsonl.1": [
+    "2026-12-08T14:11:36.747775",
+    "2026-12-09T14:59:55.886707"
+   ],
+   "metrics.vinted-sniper.jsonl.2": [
+    "2026-12-07T13:25:52.213463",
+    "2026-12-08T14:11:33.435763"
+   ],
+   "metrics.vinted-sniper.jsonl.3": [
+    "2026-12-06T12:38:45.642540",
+    "2026-12-07T13:25:49.405410"
+   ],
+   "metrics.wallapop-sniper.jsonl": [
+    "2026-12-10T07:49:58.203189",
+    "2026-12-10T11:45:09.928671"
+   ],
+   "metrics.wallapop-sniper.jsonl.1": [
+    "2026-12-09T21:27:46.839830",
+    "2026-12-10T07:49:57.276086"
+   ],
+   "metrics.wallapop-sniper.jsonl.2": [
+    "2026-12-09T14:16:46.157000",
+    "2026-12-09T21:27:45.838828"
+   ],
+   "metrics.wallapop-sniper.jsonl.3": [
+    "2026-12-09T06:05:52.642566",
+    "2026-12-09T14:16:45.162763"
+   ]
+  },
+  "by_platform_radar": {
+   "CASHCONVERTERS|apple_high_liquidity": {
+    "vision_reject": 1
+   },
+   "CASHCONVERTERS|kindle_ereaders": {
+    "vision_reject": 1
+   },
+   "EBAY|digicams_premium": {
+    "vision_reject": 1
+   },
+   "EBAY|hdd_server_storage": {
+    "p1_reject": 7,
+    "math_reject": 3,
+    "vision_reject": 10,
+    "alerted": 1
+   },
+   "EBAY|rtx_gpus": {
+    "p1_reject": 2
+   },
+   "EBAY|steam_deck_handhelds": {
+    "vision_reject": 1,
+    "alerted": 1
+   },
+   "MILANUNCIOS|hdd_server_storage": {
+    "math_reject": 2,
+    "budget_paused": 1
+   },
+   "MILANUNCIOS|kindle_ereaders": {
+    "vision_reject": 1,
+    "p1_reject": 1
+   },
+   "MILANUNCIOS|meta_quest_vr": {
+    "vision_reject": 3,
+    "alerted": 1
+   },
+   "MILANUNCIOS|mirrorless_cameras": {
+    "vision_reject": 1
+   },
+   "MILANUNCIOS|ps5_consoles_gta6": {
+    "p1_reject": 1,
+    "alerted": 2,
+    "vision_reject": 4
+   },
+   "MILANUNCIOS|rtx_gpus": {
+    "p1_reject": 1
+   },
+   "MILANUNCIOS|steam_deck_handhelds": {
+    "p1_reject": 1
+   },
+   "MILANUNCIOS|switch2_consoles": {
+    "p1_reject": 2,
+    "vision_reject": 12
+   },
+   "MILANUNCIOS|switch_oled": {
+    "vision_reject": 4,
+    "sem_dup_reject": 1,
+    "p1_reject": 1
+   },
+   "MILANUNCIOS|switch_std_lite": {
+    "p1_reject": 7,
+    "budget_paused": 1
+   },
+   "TODOCOLECCION|new_3ds_family": {
+    "p1_reject": 3
+   },
+   "TODOCOLECCION|pokemon_ds_gba": {
+    "vision_reject": 2
+   },
+   "TODOCOLECCION|ps_vita": {
+    "p1_reject": 5,
+    "math_reject": 1
+   },
+   "TODOCOLECCION|psp_consoles": {
+    "p1_reject": 18
+   },
+   "TODOCOLECCION|retro_handhelds": {
+    "vision_reject": 1,
+    "math_reject": 1
+   },
+   "VINTED|apple_high_liquidity": {
+    "math_reject": 17,
+    "p1_reject": 28,
+    "vision_reject": 12,
+    "sem_dup_reject": 1
+   },
+   "VINTED|digicams_premium": {
+    "p1_reject": 3
+   },
+   "VINTED|meta_quest_vr": {
+    "vision_reject": 1
+   },
+   "VINTED|mirrorless_cameras": {
+    "p1_reject": 1
+   },
+   "VINTED|new_3ds_family": {
+    "p1_reject": 57,
+    "alerted": 2,
+    "math_reject": 6,
+    "vision_reject": 4,
+    "p1_unsure_fraud": 1
+   },
+   "VINTED|personal_gpus": {
+    "vision_reject": 2,
+    "p1_reject": 2,
+    "alerted": 2,
+    "math_reject": 3
+   },
+   "VINTED|ps_vita": {
+    "math_reject": 5,
+    "p1_reject": 27,
+    "alerted": 1
+   },
+   "VINTED|psp_consoles": {
+    "p1_reject": 311,
+    "math_reject": 16,
+    "alerted": 5,
+    "vision_reject": 9,
+    "p1_unsure_fraud": 3
+   },
+   "VINTED|retro_handhelds": {
+    "vision_reject": 6,
+    "p1_reject": 11,
+    "math_reject": 1
+   },
+   "VINTED|rtx_gpus": {
+    "p1_reject": 2
+   },
+   "VINTED|steam_deck_handhelds": {
+    "math_reject": 4,
+    "vision_reject": 6,
+    "p1_unsure_fraud": 1
+   },
+   "VINTED|switch2_consoles": {
+    "vision_reject": 6,
+    "p1_reject": 5,
+    "math_reject": 2,
+    "image_fraud_reject": 1
+   },
+   "VINTED|switch_oled": {
+    "p1_reject": 15,
+    "math_reject": 5,
+    "vision_reject": 13,
+    "alerted": 3
+   },
+   "VINTED|switch_std_lite": {
+    "p1_reject": 385,
+    "vision_reject": 39,
+    "math_reject": 24,
+    "image_fraud_reject": 2,
+    "p1_unsure_fraud": 5,
+    "sem_dup_reject": 7,
+    "alerted": 3
+   },
+   "WALLAPOP|apple_high_liquidity": {
+    "math_reject": 4,
+    "vision_reject": 2,
+    "p1_reject": 4
+   },
+   "WALLAPOP|mirrorless_cameras": {
+    "alerted": 1
+   },
+   "WALLAPOP|new_3ds_family": {
+    "p1_reject": 5
+   },
+   "WALLAPOP|pc_ram": {
+    "p1_reject": 1
+   },
+   "WALLAPOP|personal_gpus": {
+    "p1_reject": 2
+   },
+   "WALLAPOP|pokemon_ds_gba": {
+    "math_reject": 2,
+    "sem_dup_reject": 1,
+    "vision_reject": 9,
+    "p1_reject": 18,
+    "image_fraud_reject": 1
+   },
+   "WALLAPOP|psp_consoles": {
+    "alerted": 5,
+    "p1_reject": 18,
+    "vision_reject": 2,
+    "math_reject": 4
+   },
+   "WALLAPOP|retro_handhelds": {
+    "vision_reject": 3,
+    "p1_reject": 2
+   },
+   "WALLAPOP|simracing_wheels": {
+    "p1_reject": 1
+   },
+   "WALLAPOP|steam_deck_handhelds": {
+    "p1_reject": 9
+   },
+   "WALLAPOP|switch2_consoles": {
+    "p1_reject": 1
+   },
+   "WALLAPOP|switch_oled": {
+    "p1_reject": 1
+   },
+   "WALLAPOP|switch_std_lite": {
+    "p1_reject": 36,
+    "vision_reject": 2
+   }
+  }
+ },
+ "vision_verdicts_30d": {
+  "by_radar": {
+   "mirrorless_cameras": {
+    "valid": 19,
+    "invalid": 6
+   },
+   "retro_handhelds": {
+    "valid": 72,
+    "invalid": 26
+   },
+   "apple_high_liquidity": {
+    "valid": 183,
+    "invalid": 87
+   },
+   "steam_deck_handhelds": {
+    "valid": 42,
+    "invalid": 44
+   },
+   "ps5_consoles_gta6": {
+    "invalid": 575,
+    "valid": 344
+   },
+   "pokemon_ds_gba": {
+    "valid": 73,
+    "invalid": 170
+   },
+   "digicams_premium": {
+    "invalid": 4,
+    "valid": 6
+   },
+   "hdd_server_storage": {
+    "valid": 99,
+    "invalid": 144
+   },
+   "simracing_wheels": {
+    "invalid": 8,
+    "valid": 14
+   },
+   "switch_oled": {
+    "invalid": 97,
+    "valid": 90
+   },
+   "kindle_ereaders": {
+    "invalid": 3
+   },
+   "new_3ds_family": {
+    "valid": 115,
+    "invalid": 71
+   },
+   "switch_std_lite": {
+    "invalid": 298,
+    "valid": 136
+   },
+   "ps_vita": {
+    "valid": 29,
+    "invalid": 10
+   },
+   "switch2_consoles": {
+    "valid": 11,
+    "invalid": 79
+   },
+   "psp_consoles": {
+    "valid": 199,
+    "invalid": 98
+   },
+   "meta_quest_vr": {
+    "valid": 11,
+    "invalid": 14
+   },
+   "personal_gpus": {
+    "valid": 21,
+    "invalid": 11
+   },
+   "rtx_gpus": {
+    "valid": 5,
+    "invalid": 4
+   },
+   "pc_ram": {
+    "valid": 1
+   }
+  },
+  "top_reject_reason_prefixes": {
+   "precio sospechosamente bajo pa": 69,
+   "cartucho falso o reproducción ": 21,
+   "precio sospechosamente bajo y ": 20,
+   "posible estafa precio sospecho": 15,
+   "precio anormalmente bajo para ": 14,
+   "consola incompleta faltan los ": 13,
+   "precio sospechosamente bajo  p": 12,
+   "estafa detectada la descripció": 12,
+   "no se puede verificar el estad": 11,
+   "estafa detectada el vendedor i": 11,
+   "the listing is for a video gam": 9,
+   "se muestra únicamente la caja ": 8,
+   "el cartucho es una reproducció": 8,
+   "el anuncio no incluye fotograf": 8,
+   "se trata de una reproducción c": 7
+  },
+  "bundles": {
+   "with_extras": 326,
+   "with_extras_valid": 300,
+   "with_extras_invalid": 26,
+   "with_matches": 76
+  },
+  "bundle_query_count_hist": {
+   "1": 198,
+   "2": 74,
+   "3": 31,
+   "4": 23
+  },
+  "totals": {
+   "valid": 1470,
+   "invalid": 1749
+  }
+ },
+ "storage_tables": {
+  "seen_items": {
+   "rows": 12321,
+   "table_bytes": 1028096,
+   "index_bytes": 688128
+  },
+  "cex_cache": {
+   "rows": 0,
+   "table_bytes": 4096,
+   "index_bytes": 4096
+  },
+  "vinted_seen_items": {
+   "rows": 12224,
+   "table_bytes": 1015808,
+   "index_bytes": 647168
+  },
+  "market_seen_items": {
+   "rows": 187813,
+   "table_bytes": 17920000,
+   "index_bytes": 12431360
+  },
+  "deals": {
+   "rows": 1052,
+   "table_bytes": 3616768,
+   "index_bytes": 90112
+  },
+  "ai_eval_cache": {
+   "rows": 511,
+   "table_bytes": 405504,
+   "index_bytes": 57344
+  },
+  "ai_prescreen_cache": {
+   "rows": 2466,
+   "table_bytes": 544768,
+   "index_bytes": 352256
+  },
+  "ai_cost_log": {
+   "rows": 20314,
+   "table_bytes": 2138112,
+   "index_bytes": 1171456
+  },
+  "seen_image_hashes": {
+   "rows": 3477,
+   "table_bytes": 286720,
+   "index_bytes": 610304
+  },
+  "fraud_log": {
+   "rows": 2883,
+   "table_bytes": 1769472,
+   "index_bytes": 94208
+  },
+  "item_embeddings": {
+   "rows": 3219,
+   "table_bytes": 4292608,
+   "index_bytes": 536576
+  },
+  "cex_catalog_mirror": {
+   "rows": 647,
+   "table_bytes": 86016,
+   "index_bytes": 94208
+  },
+  "price_history": {
+   "rows": 3429,
+   "table_bytes": 225280,
+   "index_bytes": 200704
+  },
+  "seller_reputation": {
+   "rows": 11706,
+   "table_bytes": 659456,
+   "index_bytes": 241664
+  },
+  "ai_prompt_cache": {
+   "rows": 2974,
+   "table_bytes": 1159168,
+   "index_bytes": 438272
+  },
+  "deal_events": {
+   "rows": 14,
+   "table_bytes": 65536,
+   "index_bytes": 4096
+  },
+  "alert_feedback": {
+   "rows": 32,
+   "table_bytes": 118784,
+   "index_bytes": 4096
+  },
+  "alert_outcomes": {
+   "rows": 1051,
+   "table_bytes": 290816,
+   "index_bytes": 49152
+  },
+  "alert_outcome_checks": {
+   "rows": 2163,
+   "table_bytes": 163840,
+   "index_bytes": 69632
+  },
+  "cex_query_hits": {
+   "rows": 31,
+   "table_bytes": 102400,
+   "index_bytes": 4096
+  },
+  "seller_profile_cache": {
+   "rows": 1528,
+   "table_bytes": 753664,
+   "index_bytes": 73728
+  },
+  "fraud_samples": {
+   "rows": 152,
+   "table_bytes": 49152,
+   "index_bytes": 16384
+  }
+ },
+ "bundles": {
+  "source": "item_embeddings.verdict_json (ventana móvil de 30 días; se purga) y deals.cex_box_name",
+  "deals_with_extras_applied_all": 86,
+  "deals_with_extras_feedback": {
+   "good": 6,
+   "bad": 1
+  },
+  "deals_with_extras_outcomes": {
+   "sold_platform_flag": 53,
+   "gone_unknown_reason": 26,
+   "reserved_last_seen": 3,
+   "available_last_seen": 4
+  },
+  "deals_with_extras_by_radar": {
+   "switch_std_lite": 10,
+   "new_3ds_family": 16,
+   "switch_oled": 10,
+   "ps5_consoles_gta6": 31,
+   "ps_vita": 3,
+   "switch2_consoles": 4,
+   "psp_consoles": 12
+  },
+  "verdict_counts_30d": {
+   "verdicts_with_extras_detected": 326,
+   "valid": 300,
+   "console_valid_reached_math": 159,
+   "console_valid_no_main_cex_match_extras_not_valued": 35,
+   "invalid": 26,
+   "non_console_radar_extras_never_valued": 30,
+   "with_cex_matches": 76,
+   "four_extras_listed_only_three_valued": 23,
+   "same_box_counted_twice": 3,
+   "cex_cash_net_positive_only_thanks_to_extras": 12
+  },
+  "verdicts_with_extras_by_radar_30d": {
+   "ps5_consoles_gta6": 121,
+   "switch_oled": 20,
+   "steam_deck_handhelds": 4,
+   "apple_high_liquidity": 20,
+   "switch_std_lite": 26,
+   "simracing_wheels": 4,
+   "new_3ds_family": 33,
+   "retro_handhelds": 25,
+   "ps_vita": 3,
+   "pokemon_ds_gba": 3,
+   "switch2_consoles": 6,
+   "psp_consoles": 58,
+   "meta_quest_vr": 2,
+   "mirrorless_cameras": 1
+  },
+  "extra_matches_by_class": {
+   "outside_local_mirror_(algolia_cache)": {
+    "matches": 89,
+    "cash_eur": 651
+   },
+   "console_box_for_game_or_accessory_query": {
+    "matches": 18,
+    "cash_eur": 1373
+   },
+   "other_in_mirror": {
+    "matches": 14,
+    "cash_eur": 97
+   },
+   "minor_accessory_box": {
+    "matches": 4,
+    "cash_eur": 2
+   }
+  },
+  "extra_cash_per_listing_eur": {
+   "n": 76,
+   "p25": 2.2,
+   "p50": 9.5,
+   "p75": 26.0
+  },
+  "extra_cash_total_eur": 2123,
+  "share_of_vision_verdicts_with_extras_30d_pct": 10.1,
+  "estimated_vision_usd_30d_attributable": 0.0943,
+  "estimation_note": "estimación proporcional (sin item_id en ai_cost_log); no incluye prescreen",
+  "deals_with_extras_estimated_net_profit_p50_eur": 38.0,
+  "alert_linkage_30d": {
+   "listings_with_console_mismatch": 16,
+   "of_which_alerted": 15,
+   "alerted_feedback": {
+    "unrated": 13,
+    "good": 1,
+    "bad": 1
+   },
+   "alerts_positive_cex_net_only_thanks_to_extras": 12,
+   "of_which_with_console_mismatch": 9
+  },
+  "bought_or_sold_bundle_deals": 0
+ },
+ "prescreen_cache_7d": {
+  "decisions": {
+   "proceed": 504,
+   "reject": 1913,
+   "unsure": 49
+  },
+  "note": "ventana móvil de 7 días; motivos de rechazo agrupados por expresiones regulares (aproximado)",
+  "reject_reason_classes": {
+   "other_console_or_model": 440,
+   "loose_game_or_accessory": 1346,
+   "price_or_scam": 26,
+   "other": 100,
+   "defect_or_parts": 50
+  }
+ },
+ "fraud_samples_24h": {
+  "available|active": 20,
+  "available|unknown": 3,
+  "gone|active": 14,
+  "gone|banned": 2,
+  "gone|deleted": 29,
+  "gone|unknown": 36,
+  "reserved|active": 4,
+  "sold|active": 23,
+  "sold|banned": 2,
+  "sold|unknown": 16,
+  "unknown|unknown": 3,
+  "total": 152
+ },
+ "storage_files": {
+  "data/logs": {
+   "files": 54,
+   "mb": 212.8
+  },
+  "data/backups/daily": {
+   "files": 14,
+   "mb": 118.1
+  },
+  "data/backups/weekly": {
+   "files": 4,
+   "mb": 62.5
+  },
+  "data/backups/manual": {
+   "files": 10,
+   "mb": 74.8
+  },
+  "data/reports": {
+   "files": 34,
+   "mb": 100.4
+  },
+  "data/config_history": {
+   "files": 7,
+   "mb": 0.3
+  },
+  "kits": {
+   "files": 28,
+   "mb": 0.7
+  },
+  "_archive": {
+   "files": 12,
+   "mb": 0.2
+  },
+  "data/backups/loose_uncompressed_legacy": {
+   "files": 3,
+   "mb": 99.9
+  },
+  "sniper.db": {
+   "mb": 54.9,
+   "wal_mb": 6.0
+  }
+ },
+ "growth_per_day_last14d": {
+  "market_seen_items": 4314.4,
+  "deals": 7.7,
+  "ai_cost_log": 423.4,
+  "item_embeddings": 81.4,
+  "fraud_log": 17.2,
+  "price_history": 82.3,
+  "seller_reputation": 260.9,
+  "alert_outcome_checks": 25.4,
+  "seen_image_hashes": 85.1
+ },
+ "legacy_tables": {
+  "seen_items": [
+   12321,
+   "2026-11-03 19:05:41"
+  ],
+  "vinted_seen_items": [
+   12224,
+   "2026-11-03 19:07:13"
+  ],
+  "seen_items_also_in_market_seen_items": 12321,
+  "vinted_seen_items_also_in_market_seen_items": 12224,
+  "cex_cache_rows": 0
+ },
+ "cex_mirror": {
+  "boxes": 647,
+  "by_category": {
+   "Tarjetas Graficas - PCi-E": 71,
+   "Apple iPad": 59,
+   "3DS Consolas": 56,
+   "Switch Consolas": 55,
+   "PC Sobremesa - Apple": 53,
+   "PSP Consolas": 51,
+   "PS5 Consolas": 50,
+   "Camaras Digitales Compactas": 40,
+   "PS Vita Juegos": 38,
+   "PC Accesorios": 36,
+   "VR Tech": 33,
+   "PC Gaming Portatil": 19,
+   "PS Vita Consolas": 16,
+   "Switch 2 Consolas": 14,
+   "DS Juegos": 14,
+   "Switch Juegos": 12,
+   "3DS Juegos": 9,
+   "GBA Juegos": 4,
+   "Game Boy Juegos": 3,
+   "Game Boy Color Juegos": 3,
+   "Switch 2 Juegos": 2,
+   "PC Sobremesa - Windows": 2,
+   "DVD Infantiles": 2,
+   "Wii Juegos": 1,
+   "PS4 Accesorios": 1,
+   "Gamecube Juegos": 1,
+   "Figuras NFC": 1,
+   "Accesorios de Camaras": 1
+  },
+  "synced": [
+   "2026-12-03 12:00:37",
+   "2026-12-10 06:00:59"
+  ]
+ },
+ "radar_notes": {
+  "pokemon_ds_gba": {
+   "vision_verdicts_30d": 243,
+   "rejected_as_fake_or_reproduction": 121
+  },
+  "priority_radars_alerts_since_cfg_14d": 79
+ },
+ "new_radar_market_observation": {
+  "source": "market_seen_items (45 días móviles), títulos capturados por las consultas de los radares actuales",
+  "warning": "Recuentos sesgados por las palabras clave y por max_sale_price de cada consulta: no miden demanda ni sirven para fijar topes. Precios omitidos a propósito (censurados).",
+  "title_counts_by_platform": {
+   "ds_lite": {
+    "WALLAPOP": 278,
+    "VINTED": 136,
+    "TODOCOLECCION": 4
+   },
+   "dsi_not_xl": {
+    "WALLAPOP": 44,
+    "VINTED": 189,
+    "TODOCOLECCION": 3
+   },
+   "gamecube": {
+    "WALLAPOP": 111,
+    "VINTED": 95
+   },
+   "game_boy_color": {
+    "WALLAPOP": 305,
+    "VINTED": 210,
+    "TODOCOLECCION": 1,
+    "MILANUNCIOS": 2
+   },
+   "game_boy_advance_not_sp": {
+    "WALLAPOP": 929,
+    "VINTED": 983,
+    "TODOCOLECCION": 2,
+    "MILANUNCIOS": 28
+   },
+   "nintendo_64": {
+    "WALLAPOP": 213,
+    "VINTED": 85
+   },
+   "wii_u": {
+    "WALLAPOP": 61,
+    "VINTED": 92
+   },
+   "zelda": {
+    "WALLAPOP": 4863,
+    "VINTED": 2236,
+    "MILANUNCIOS": 5
+   },
+   "mario": {
+    "WALLAPOP": 8087,
+    "VINTED": 5854,
+    "TODOCOLECCION": 3,
+    "MILANUNCIOS": 6,
+    "CASHCONVERTERS": 1
+   },
+   "fire_emblem": {
+    "WALLAPOP": 325,
+    "VINTED": 151,
+    "MILANUNCIOS": 1
+   },
+   "lote_pack_bundle": {
+    "WALLAPOP": 9692,
+    "VINTED": 1450,
+    "EBAY": 20,
+    "MILANUNCIOS": 19,
+    "TODOCOLECCION": 3
+   },
+   "premium_controller": {
+    "WALLAPOP": 808,
+    "VINTED": 473,
+    "CASHCONVERTERS": 6,
+    "MILANUNCIOS": 1
+   }
+  },
+  "cex_mirror_has_console_boxes_for": {
+   "ds_lite": false,
+   "dsi": false,
+   "gamecube": false,
+   "game_boy_color": false,
+   "game_boy_advance": false,
+   "nintendo_64": false,
+   "wii_u": false
+  },
+  "cex_mirror_zelda_mario_fire_emblem_games": 0
+ },
+ "probes": {
+  "synthetic_bundle_filter_probe": {
+   "note": "15 anuncios sintéticos (13 lotes y 2 controles), passes_filters con el código y config actuales, contenedor aislado sin red",
+   "cases": 15,
+   "controls_not_lots": 2,
+   "lots": 13,
+   "lots_pass": 2,
+   "lots_rejected_only_by_price_cap": 6,
+   "lots_rejected_by_text_rules_even_at_min_price": 5,
+   "text_rules_involved": [
+    "new_3ds_family: 'juegos de ', 'juegos para ', 'lote juegos'",
+    "switch_std_lite: 'juegos switch'",
+    "ps_vita: 'lote juegos'"
+   ]
+  },
+  "real_title_replay": {
+   "note": "títulos reales de market_seen_items con palabra de consola + lote/juegos dentro del rango de precio del radar; sin descripción; mezcla rechazos correctos (lotes solo de juegos, piezas) e incorrectos (consola+juegos sobre tope de submodelo): requiere etiquetado manual",
+   "lot_like_in_range_vs_rejected": {
+    "new_3ds_family": [
+     32,
+     22
+    ],
+    "switch_oled": [
+     15,
+     1
+    ],
+    "switch_std_lite": [
+     1619,
+     702
+    ],
+    "ps_vita": [
+     100,
+     65
+    ],
+    "psp_consoles": [
+     40,
+     2
+    ],
+    "retro_handhelds": [
+     25,
+     9
+    ],
+    "switch2_consoles": [
+     7,
+     0
+    ],
+    "steam_deck_handhelds": [
+     1,
+     0
+    ]
+   }
+  },
+  "isolated_unit_suite": {
+   "ran": 491,
+   "result": "OK",
+   "seconds": 21.6,
+   "code": "worktree a451b9d (= v2026.11.26-componentes + registro de despliegue)"
+  }
+ },
+ "code_findings": {
+  "bundle_default_radar_context": "evaluate_bundle_cex_bonus(radar_id='pokemon_ds_3ds_gba') y los 3 escáneres no pasan radar: la lista blanca RADAR_ALLOWED_CEX_CATEGORIES compara por subcadena ('switch','3ds') y admite 'Switch Consolas', '3DS Consolas', 'Switch 2 Consolas' como extra",
+  "bundle_requires_main_cex_match": "sniper.py/vinted_sniper.py/multi_sniper.py: solo valoran extras si cex_data del artículo principal existe y el radar está en CONSOLE_RADAR_IDS",
+  "bundle_extras_limits": "prompt pide hasta 4 extras, analyze_and_generate_kit trunca a 4, evaluate_bundle_cex_bonus valora 3; sin deduplicación de consultas ni de fichas",
+  "bundle_sell_not_updated": "extras suman cash y voucher pero no sell: el ancla P2P (min(ai_est, sell*0.85)) ignora los extras",
+  "cash_voucher_not_summed": "classify_deal_tier usa cobertura de efectivo O vale >= 90 %; no suma efectivo y vale",
+  "vision_inputs_for_bundles": "modelo lite: 2 fotos si hay palabras de lote (1 si no y precio < 60 €), 384 px JPEG Q76; descripción truncada a 400 caracteres y título a 90",
+  "scan_price_ceiling": "offer_sniping=false en los 26 radares: max_sale_price de la búsqueda = max_price; los lotes por encima nunca se descargan",
+  "ai_cost_accounting": "calculate_ai_cost_usd tarifa por subcadena del nombre del modelo; ai_cost_log sin item_id/deal_id; purga a 60 días; finish_reason nulo en filas antiguas y de OpenRouter",
+  "retention": {
+   "market_seen_items": 45,
+   "seen_items": 45,
+   "vinted_seen_items": 45,
+   "cex_cache": 3,
+   "cex_query_hits": 2,
+   "ai_eval_cache": 7,
+   "ai_prescreen_cache": 7,
+   "ai_prompt_cache": 7,
+   "ai_cost_log": 60,
+   "seen_image_hashes": 30,
+   "item_embeddings": 30,
+   "fraud_log": 60,
+   "seller_profile_cache": 7,
+   "price_history": 90,
+   "deals/alert_outcomes/alert_feedback/fraud_samples": "sin purga"
+  },
+  "bot_reset_command_deletes_ml_data": "bot.py borra seen_items, ai_eval_cache e item_embeddings de las últimas N horas (comando de reinicio)",
+  "no_ai_off_mode": "no existe modo de radar sin IA; los radares price_cap también usan Puerta 1 y 2",
+  "agents_config": {
+   "invalid_models": [
+    "gemini-3.8-max",
+    "argon-4"
+   ],
+   "prod_path_instructions": [
+    ".claude/agents/implementador.md",
+    ".claude/skills/auditoria-profunda/auditoria.workflow.js",
+    "AUDIT_CONCLUSION.md"
+   ],
+   "old_plan_refs": [
+    ".claude/agents/implementador.md",
+    ".claude/agents/revisor.md",
+    ".claude/skills/ejecutar-plan/SKILL.md"
+   ],
+   "skills_lock_refers_missing_skill": "receiving-code-review"
+  },
+  "legacy_tests": {
+   "files": 42,
+   "methods": 63,
+   "outside_deploy_gate": true,
+   "without_harness": 42,
+   "touch_network_or_ai_paths": 10
+  },
+  "tools_obsolete_or_risky": {
+   "inspect_status.py": "ruta de producción fija y conexión de escritura",
+   "audit_ai_logs.py": "ruta relativa fija, documento inexistente",
+   "test_data_flow_health.py": "llama a prescreen/visión reales",
+   "test_refined_logic.py": "script ad hoc",
+   "test_milanuncios.py": "script ad hoc",
+   "metrics_report.py": "lee metrics.jsonl antiguo; solapa latency/cadence"
+  },
+  "cex_mirror_sync": "sync_cex_catalog_mirror lo lanza sniper.py (servicio Wallapop) cada 6 h; CEX_MASTER_QUERIES con 50 resultados por consulta"
+ },
+ "hardware": {
+  "cpu": "Intel i5-750, 4 núcleos",
+  "avx": false,
+  "sse4_2": true,
+  "popcnt": true,
+  "ram_gb_total": 15,
+  "ram_gb_available_approx": 9,
+  "disk_root_used_pct": 86,
+  "disk_free_gb": 65,
+  "image_python": "3.11.18",
+  "image_scientific_libs": [
+   "PIL"
+  ],
+  "numpy_sklearn_present": false
+ },
+ "blocked_checks": [
+  "Coste real por proveedor (factura Google/OpenRouter): no disponible en el repositorio ni la BD",
+  "Lotes por encima del tope de búsqueda: no se descargan; medirlos exige consultas sin tope (llamada externa)",
+  "Efecto de 384 px / 2 fotos en la identificación de lotes: sin verdad de referencia; ab_image_resolution.py --live exige llamadas a IA",
+  "Cotizaciones CeX de DS Lite, DSi, GameCube, GBC, GBA, N64, Wii U, mandos y juegos Zelda/Mario/Fire Emblem: no están en el espejo local",
+  "Precios efectivos de venta P2P: las plataformas no exponen el precio final; solo bandera de vendido y último precio anunciado",
+  "Compatibilidad de wheels numpy/scikit-learn/pydantic-core sin AVX: requiere instalar en un contenedor de prueba",
+  "Uso compartido de las claves de IA con otros servicios: requiere secretos"
+ ]
+}
