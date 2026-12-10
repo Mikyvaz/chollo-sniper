@@ -452,9 +452,21 @@ class MigrationTest(unittest.TestCase):
                 " AND state = 'seen' AND content_sig IS NOT NULL AND seen_at >= datetime('now', '-3 days')").fetchall()
             changed = 0
             for plat, item_id, title, price in touched:
+                # La columna `title` solo se reescribe al cambiar el precio; la huella sí recoge un título editado
+                # por el vendedor (ya evaluado como cambio real). Esas filas no se pueden reproducir con la columna.
+                stored = evs._parse_sig(conn.execute("SELECT content_sig FROM market_seen_items WHERE platform = ?"
+                                                     " AND item_id = ?", (plat, item_id)).fetchone()[0])
+                if stored and stored[0] == "v2" and stored[1] and stored[1] != evs._h(evs._fold(title)):
+                    continue
+                sig_now = conn.execute("SELECT content_sig FROM market_seen_items WHERE platform = ? AND item_id = ?",
+                                       (plat, item_id)).fetchone()[0]
                 obs = evs.observe(conn, plat, item_id, title, price, content_sig=evs.content_signature(title))
                 for target in targets:
                     if plat.lower() in target.get("platforms", ["wallapop", "vinted"]):
+                        row = conn.execute("SELECT content_sig FROM radar_evaluations WHERE platform = ? AND item_id = ?"
+                                           " AND radar_id = ?", (plat, item_id, target["id"])).fetchone()
+                        if row and evs.signature_changed(row[0], sig_now):
+                            continue  # edición real del anuncio aún sin evaluar por este radar: no es un falso cambio
                         changed += evs.decide(conn, obs, target).reason == "content_changed"
             print(f"[4A.2] observación parcial sobre {len(touched)} anuncios firmados -> {changed} cambios de contenido")
             self.assertEqual(changed, 0)
