@@ -4,13 +4,22 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 ## Estado actual
 
-- **Producción:** etiqueta `v2026.11.26-componentes` (26/11/2026), todavía con cinco servicios (incluido `multi-sniper`) y el código en la raíz. Ni el saneamiento ni la iteración 2 **están desplegados**.
+- **Producción:** etiqueta `v2026.12.10-iteracion2` (`d9a93f7`, desplegada el 10/12/2026 a las 13:35), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado. Incluye el saneamiento y la iteración 2.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Radares:** 26 en `config.json`. En el repositorio quedan 11 activos tras la iteración 2; producción sigue con su `data/config.json` (22 activos) hasta que se aplique. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
+- **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
 
-### 10/12/2026 · Iteración 2: lotes y conservación de datos (sin desplegar)
+### 10/12/2026 · Despliegue de `v2026.12.10-iteracion2`
+
+- `tools/deploy.sh`: 515 pruebas OK, copia previa de la BD, contenedores recreados con `--remove-orphans` (`multi-sniper` parado y eliminado), los cuatro servicios *healthy*. Registrado en `data/deploys.log`.
+- `config_diff.py --apply` (versión anterior en `data/config_history/…_pre-apply.json`); después `config_diff.py` indica «sin diferencias».
+- Comprobado en producción tras el despliegue: ambos escáneres leen anuncios (Wallapop y Vinted, solo los 11 radares activos) sin errores ni bloqueos en los registros; `ai_cost_daily` tiene el mismo total que `ai_cost_log` (2,3998 USD, 4 filas aún sin sumar), `vision_verdicts` y `prescreen_decisions` escriben (2.436 decisiones antiguas copiadas y 3 nuevas completas); `integrity_check` correcto; consumo de CPU y memoria bajo.
+- **Sin confirmar todavía:** envío de una alerta real a Discord (no ha habido ninguna desde el despliegue), seguimiento de resultados con el código nuevo (ningún punto de control vencido; el siguiente, hacia las 14:18 UTC) y la sincronización del espejo CeX (última, 06:00 UTC).
+- **Vuelta atrás:** `tools/deploy.sh v2026.11.26-componentes --skip-tests` y, para la configuración, restaurar `data/config_history/config_20261210T123527312644Z_26a78f543009_pre-apply.json` en `data/config.json`.
+- Este bloque se escribió después de la etiqueta: el código en producción no incluye este cambio de la hoja de ruta.
+
+### 10/12/2026 · Iteración 2: lotes y conservación de datos
 
 Detalle, mediciones y vuelta atrás en [`ITERATION_02_RESULT.md`](ITERATION_02_RESULT.md).
 
@@ -19,21 +28,15 @@ Detalle, mediciones y vuelta atrás en [`ITERATION_02_RESULT.md`](ITERATION_02_R
 - **Configuración** (`309ee80`, `69bc453`, solo en el repositorio): 11 radares en pausa; Vinted experimental en `pokemon_ds_gba` en un commit aparte.
 - Suite: 467 → 515 pruebas, todas OK.
 
-**Urgencia:** `item_embeddings` ya pierde cada día los veredictos de hace 30 días (el más antiguo es del 10/11) y `ai_cost_log` empieza a perder filas el 02/01/2027. F0.2 solo los conserva desde que se despliegue.
+**Pérdida de datos previa:** los veredictos de visión anteriores a los últimos 30 días y las decisiones de la Puerta 1 anteriores a 7 días ya se habían purgado antes del despliegue; F0.2 conserva todo lo posterior.
 
-### 10/12/2026 · Saneamiento del repositorio (sin desplegar)
+### 10/12/2026 · Saneamiento del repositorio
 
 - Tiendas secundarias fuera: `multi_sniper.py`, `store_breaker.py`, sus scrapers de `core_engine.py`, el seguimiento de eBay y el servicio `multi-sniper`. Se conservan los colores, emojis y URLs de esas plataformas para las alertas antiguas de la BD (cubre F1.3 del plan).
 - `deploy.sh` espera solo a los cuatro servicios restantes y recrea con `--remove-orphans`, que retira el contenedor `multi-sniper`.
 - Código en `app/` (en el contenedor sigue plano en `/app`). Documentación reducida a `README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, esta hoja de ruta y el diagnóstico V2 (cubre la parte de documentos de F5).
 - Eliminados: `AUDIT_CONCLUSION.md`, `docs/audits/`, `docs/reports/`, los 40 tests heredados de `tests/` (sin arnés; algunos escribían la BD o el `config.json` reales), siete herramientas de un solo uso y los agentes y skills ligados al plan del 11/11 con modelos inexistentes (cubre F0.5). Todo sigue en el historial de git.
 - Suite: 491 → 467 pruebas, todas OK. Las que faltan probaban módulos eliminados.
-
-**Para desplegarlo** (decisión del propietario):
-1. Con el checkout de desarrollo (`/home/miky/wallapop-sniper-dev`) en `main` al día, etiquetar y lanzar desde ahí `tools/deploy.sh <etiqueta> --dry-run` y después el despliegue. El `deploy.sh` debe ser el de este saneamiento (commit 962426d o posterior): el de producción y el de `plan-fase-3` todavía esperan a `multi-sniper` y no retiran el contenedor.
-   - Si se desplegó con el `deploy.sh` antiguo: `docker rm -f multi-sniper` en producción y comprobar que en la raíz de `/opt/wallapop-sniper` no han aparecido directorios vacíos con nombre `*.py` (Docker los crea si reinicia ese contenedor con sus volúmenes antiguos, y romperían la vuelta atrás).
-2. `python3 -I tools/config_diff.py` y `--apply` para quitar de `data/config.json` el bloque `stores` y las plataformas retiradas. Mientras no se aplique, esas entradas no hacen nada.
-3. Vuelta atrás: `tools/deploy.sh v2026.11.26-componentes --skip-tests`.
 
 ### Hasta el 26/11/2026 (resumen del diario anterior)
 
@@ -49,7 +52,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 
 | Iteración | Tareas | Resultado esperado |
 |---|---|---|
-| 1–2 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2 hechos (sin desplegar). Queda: desplegar y aplicar la configuración; **F0.3** coste de IA atribuible y conciliable con la factura; **F0.4** feedback en dos ejes | Datos para evaluar |
+| 1–2 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2 hechos (sin desplegar). Desplegados el 10/12. Queda: confirmar alerta Discord, seguimiento y espejo CeX con el código nuevo; **F0.3** coste de IA atribuible y conciliable con la factura; **F0.4** feedback en dos ejes | Datos para evaluar |
 | 3 | **F1.1** clasificador determinista en sombra y después aplicado; **F1.4** modo `ai_mode: "off"` | Menos llamadas a la Puerta 1 |
 | 4–6 | **F2** motor de lotes (en sombra, luego alertas); **F3** tablas de liquidez; **F4** dashboard privado de solo lectura | Lotes rentables medidos |
 | 7+ | **F5** partir `core_engine.py` (7.000 líneas) en módulos; **F6** radares nuevos | Según las métricas |
