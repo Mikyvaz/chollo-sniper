@@ -4,12 +4,47 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 ## Estado actual
 
-- **Producción:** etiqueta `v2026.12.10-iteracion3` (`1ba1e97`, desplegada el 10/12/2026 a las 17:33), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado. Incluye el saneamiento y las iteraciones 2 y 3.
+| Bloque | Implementado | Desplegado | Validación funcional pendiente |
+|---|---|---|---|
+| Saneamiento, iteración 2 (F0.1, F0.2) | sí | sí, 10/12 (`v2026.12.10-iteracion2`) | primera alerta a Discord con el código nuevo |
+| Iteración 3 (F0.3, F0.4) | sí | sí, 10/12 17:33 (`v2026.12.10-iteracion3`) | filas de OpenRouter, primera calificación con ejes, `/costes` en Discord, sincronización CeX |
+| **4A.1** fiabilidad del motor | sí, en la rama `claude/sniper-v2-motor-fiabilidad-4ffb90` | **no** (pendiente de aprobación) | todo, tras desplegar (ver «Aceptación tras desplegar» de 4A.1) |
+
+- **Producción:** etiqueta `v2026.12.10-iteracion3` (`1ba1e97`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` = producción. **Topes de IA sin cambiar** por decisión del propietario (mensual 3 USD; diario en `.env`): con la contabilidad corregida la IA puede pausarse antes (ver «Iteración 3»).
+- **Desarrollo:** `main` = producción; 4A.1 en su rama. **Topes de IA sin cambiar** en producción (mensual 3 USD en `docker-compose.yml`; diario en `.env`). Propuesta del propietario **pendiente de aprobación expresa**: 0,25 USD/día y 5 USD/mes, aviso al 80 %, sin tocar el límite externo de Gemini.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
+
+### 10/12/2026 · 4A.1: fiabilidad del motor (implementada, sin desplegar)
+
+**Comprobaciones de producción** (solo lectura, 16:55 UTC, 22 min después de desplegar la iteración 3):
+- **Alertas:** ninguna desde las 11:18 UTC, es decir, ninguna con el código de las iteraciones 2 y 3. El embudo no muestra regresión: tras la iteración 2, 68 rechazos de Puerta 1, 9 de visión y 8 de valoración, todos «márgenes insuficientes» contra CeX (no por extras de lote, el cambio de F0.1). Con la proporción de los 7 días anteriores (16 alertas por 85 anuncios que llegan a valoración) se esperaban ≈ 1,5 alertas; ninguna tiene una probabilidad del 15-20 %. La flash (`send_flash_discord_alert`) sigue saliendo antes de la Puerta 1 para accesorios (cámara PSP, GPS, base, tarjeta de memoria, mando): ruido en Discord, no se ha tocado.
+- **Feedback F0.4:** 32 calificaciones, todas anteriores (ninguna con `label_source`): sin uso todavía.
+- **Coste:** 8 intentos con el código nuevo (7 de Puerta 1 y 1 de visión), todos `estimated`, `model_resolved` exacto, `item_key` 8/8, 0 no verificados. **OpenRouter:** ninguna llamada. `ai_cost_daily` aún sin columnas `*_v2` rellenas (la agregación corre cada 6 h).
+- **Tablas nuevas:** `vision_verdicts` +1, `prescreen_decisions` +7 y `ai_tariffs` 1 desde el despliegue.
+- **CeX:** espejo de 647 fichas sincronizado por última vez a las 06:00 UTC; la siguiente, ≈ 22:33 UTC (cada reinicio la retrasa 6 h).
+- **Escáneres:** ciclos completos sin errores ni bloqueos en Wallapop y Vinted; 35-75 MiB por servicio; disco al 86 %.
+- **Presupuesto diario efectivo:** no se ha podido leer (`.env` y el entorno del contenedor están bloqueados por permisos, a propósito). Si `AI_DAILY_BUDGET_USD` no está en `.env`, rige 0,10 USD. **Lo tiene que confirmar el propietario.** Gasto de hoy 0,0199 USD registrado.
+
+**Deduplicación independiente por radar** (`app/evaluation_state.py`, módulo nuevo sin dependencias):
+- Tres capas: observación global del anuncio (`market_seen_items`: precio, disponibilidad, huella del contenido y veredicto común: fraude, sin envío, ficha no disponible), evaluación de cada radar (`radar_evaluations`) y aviso (`notification_claims`). Un descarte de un radar ya no impide que otro evalúe el mismo anuncio.
+- Reevalúa con rebaja del 15 % y 10 €, con **cruce de cualquier tope del radar** (`max_price`, `direct_buy_max_price`, topes por submodelo) aunque la rebaja sea menor, si el propietario sube el tope, al terminar una reserva y con cambios de contenido (como mucho 3 por anuncio y radar). Reservado y vendido no se evalúan.
+- **Sin reevaluación masiva:** las filas anteriores (`first_seen_at` NULL) cuentan como decididas para todos los radares; solo un cambio relevante las reabre. Probado en la copia de producción: 13.514 anuncios de 3 días × 11 radares → 0 reevaluaciones (una escritura única por anuncio para fijar la huella de referencia).
+- Aviso único: si dos radares o dos procesos aprueban el mismo anuncio, una reclamación atómica deja pasar solo un aviso (48 h, como `is_duplicate_recent_deal`).
+- Vinted: la ficha se guarda 30 min en memoria, así un segundo radar no la vuelve a pedir. Solapamiento real medido: 27 de 30.584 anuncios de 7 días pasan los filtros de título de dos radares (sobre todo `switch_std_lite` con `switch_oled`, `new_3ds_family` y `retro_handhelds`): ≈ 4 Puertas 1 más al día.
+
+**Evaluaciones aplazadas persistentes** (la misma tabla `radar_evaluations`, sin cola aparte): estados `pending`, `evaluating`, `deferred`, `rejected`, `evaluated` y `expired` con motivo, intentos, siguiente intento y caducidad (presupuesto: cada 10 min durante 36 h sin contar intentos; IA: 2 min → 1 h, 6 intentos, 24 h; ficha de Vinted: 1 → 15 min, 3 intentos, 6 h). Reclamación con *compare-and-set* y concesión de 5 min (una reclamación abandonada se recupera sola). La recuperación es **pasiva**: el aplazado se reevalúa cuando su radar lo vuelve a ver en la búsqueda, que da precio y reserva actuales sin peticiones extra; como mucho 3 recuperaciones por sondeo y siempre después de lo nuevo; sin flash repetida ni filtro de antigüedad; ficha de Vinted con token normal (invariante 8). Una caída del proveedor acaba en `expired`, nunca en rechazo. Sustituye a `budget_deferred`, `item_eval_fails` y `details_fail` en memoria.
+
+**Reserva atómica del presupuesto** (`ai_accounting.py`, tabla `ai_budget_reservations`): antes de cada intento facturable, una transacción `BEGIN IMMEDIATE` suma gasto comprometido + reservas pendientes + la cota del intento y, si cabe, reserva; la llamada de red va fuera. La fila de `ai_cost_log` liquida su reserva en la misma transacción (índice único por `reservation_id`). Reservas abandonadas: a los 5 min se cargan como fila `unknown` por su cota, nunca a 0; un coste que llega tarde solo añade la diferencia. El histórico legacy cuenta por el máximo entre lo registrado y la tarifa verificada (o la cota): diciembre pasa de 0,355 USD registrados a **≈ 1,45 USD** efectivos para el tope mensual. **Política de errores revisada:** sin consumo solo 400, 401, 403, 404 y 429 (la guía de facturación de Gemini documenta que una petición fallida con 400 o 500 no se cobra; 429 y los de credenciales o modelo no se procesan); el resto de 4xx, los 5xx, los timeouts y las respuestas 200 **sin uso** se cargan a la cota. El error en el cuerpo de OpenRouter sigue sin consumo (seguro de *zero completion*).
+
+- `PIPELINE_VERSION` = `2026.12.10-iter4a1`. `docker-compose.yml` monta `app/evaluation_state.py` en los cuatro servicios; una prueba exige el mismo tope mensual y el mismo `.env` en todos.
+- **Pruebas:** 567 → 612, todas OK (`test_budget_reservation`, `test_evaluation_state`, y `test_cost_history` adaptado). Incluyen 6 procesos compitiendo por el último presupuesto (gana 1, en 3 rondas), 6 procesos reclamando la misma evaluación y el mismo aviso (gana 1), y el `main()` real de Wallapop y Vinted con red, IA y Discord sustituidos.
+- **Rendimiento** (copia de producción, contenedor aislado): migración y mantenimiento 0,09 s; anuncio nuevo con 2 radares 1,6 ms y 5 escrituras (antes 0,25 ms y 1); anuncio repetido sin cambios 0,14 ms y 0 escrituras; reserva p50 6,1 ms y p95 7,1 ms por intento de IA; gasto del mes con corrección del legacy 5,5 ms; memoria máxima 53 MiB.
+- **Vuelta atrás:** `tools/deploy.sh v2026.12.10-iteracion3 --skip-tests`. Tablas y columnas nuevas se quedan (el código anterior las ignora; probado: su `INSERT OR REPLACE` y su lectura de vistos funcionan sobre el esquema migrado). Los anuncios observados con 4A.1 y aún sin decidir constan como vistos para el código anterior (no se reevalúan). Al volver a 4A.1, lo que escribió el código anterior cuenta como decidido para todos los radares.
+- **Aceptación tras desplegar:** `radar_evaluations` crece con estados por radar y ninguna fila queda en `evaluating` más de 5 min; aplazados (`deferred`) que se recuperan o caducan; `ai_budget_reservations` sin pendientes antiguas y cada intento con su `reservation_id`; `/costes` con el mes corregido y las reservas; primera alerta y avisos `notified_elsewhere` si dos radares coinciden.
+- **Efecto en el presupuesto al desplegar:** con el mes corregido (≈ 1,45 USD el 10/12) y unos 0,15 USD/día, el tope actual de 3 USD se alcanzaría hacia el 20-21/12 (antes del cambio, hacia el 27-28/12). Con la propuesta de 5 USD/mes llegaría a fin de mes; con 0,25 USD/día el diario no corta un día normal.
 
 ### 10/12/2026 · Iteración 3: contabilidad de IA verificable y feedback útil (desplegada)
 
@@ -86,14 +121,18 @@ Detalle, mediciones y vuelta atrás en [`ITERATION_02_RESULT.md`](ITERATION_02_R
 
 Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupuesto son del propietario.
 
-| Iteración | Tareas | Resultado esperado |
-|---|---|---|
-| 1–2 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2 desplegados el 10/12. Queda confirmar alerta Discord, seguimiento y espejo CeX con el código nuevo | Datos para evaluar |
-| 3 | ~~F0.3~~ y ~~F0.4~~ hechos en desarrollo. Antes de desplegar: decisión de topes de IA. Después: conciliar con un extracto por clave y día; 30 calificaciones con ejes por radar prioritario | Coste real y etiquetas fiables |
-| 4 | Deduplicación por radar, reserva atómica del presupuesto, recuperación de evaluaciones aplazadas, versionado de cachés y entrega persistente (juntas) | Sin pérdidas ni duplicados |
-| 5 | **Sniper Vision Evals** (antes de Bundle Intelligence); **F1.1** clasificador determinista en sombra; **F1.4** `ai_mode: "off"` | Modelo y resolución elegidos con datos |
-| 6–8 | **F2** motor de lotes (en sombra, luego alertas); **F3** tablas de liquidez; **F4** dashboard privado de solo lectura | Lotes rentables medidos |
-| 7+ | **F5** partir `core_engine.py` (7.000 líneas) en módulos; **F6** radares nuevos | Según las métricas |
+| Iteración | Estado | Tareas | Resultado esperado |
+|---|---|---|---|
+| 1–2 | desplegada 10/12 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2. Validación pendiente: primera alerta a Discord con el código nuevo | Datos para evaluar |
+| 3 | desplegada 10/12 | ~~F0.3~~ y ~~F0.4~~. Validación pendiente: OpenRouter, `/costes`, CeX, 30 calificaciones con ejes por radar prioritario y conciliar con un extracto por clave y día | Coste real y etiquetas fiables |
+| **4A.1** | implementada, sin desplegar | ~~Deduplicación por radar~~, ~~aplazados persistentes~~, ~~reserva atómica del presupuesto~~, estructuras para versionar. Antes de desplegar: aprobación y decisión de topes (propuesta 0,25 USD/día y 5 USD/mes) | Sin pérdidas por radar, reinicio o concurrencia |
+| **4A.2** | pendiente | *Transactional outbox* para Discord y ntfy en la BD: el aviso se encola en la misma transacción que la decisión, reintentos persistentes con backoff, idempotencia por anuncio y tratamiento de entregas ambiguas (timeout tras enviar: comprobar antes de repetir) | Ningún aviso perdido ni duplicado |
+| **4B** | pendiente | Clasificador determinista por tipo de radar (F1.1, consola, juego, componente) en sombra; caché versionada (identificación del producto reutilizable entre radares, decisiones por `criteria_version`, sin reutilizar valoraciones obsoletas); modo observación sin IA (F1.4 `ai_mode: "off"`) | Menos llamadas sin perder alertas |
+| — | pendiente | Sincronización CeX basada en la **última ejecución correcta** (guardada en la BD), resistente a reinicios: hoy cada reinicio la retrasa 6 h | Espejo CeX siempre al día |
+| — | pendiente | **Sniper Vision Evals** (antes de Bundle Intelligence; diseño abajo) | Modelo y resolución elegidos con datos |
+| — | pendiente | **F4** dashboard privado de solo lectura (alertas, costes, veredictos y estados de evaluación sin abrir la BD) | Revisión sin la BD |
+| — | pendiente | **Bundle Intelligence** (F2 motor de lotes en sombra y luego alertas; F3 tablas de liquidez) | Lotes rentables medidos |
+| — | pendiente | **Radares 2.0** y **SniperBrain** (F6 radares nuevos y decisiones con los datos de calificación); **F5** partir `core_engine.py` | Según las métricas |
 
 ## Sniper Vision Evals (prioritaria, antes de F2 completo)
 
@@ -107,13 +146,11 @@ Comparar modelos y configuraciones de imagen con verdad humana antes de construi
 - **Métricas por modelo y configuración:** acierto de variante; inventario del lote (precisión y exhaustividad por artículo, error de cantidades, artículos inventados, omisiones); autenticidad cuando sea verificable; error económico en € y si cambia la decisión de alerta; JSON inválido y `MAX_TOKENS`; latencia p50/p95; coste por anuncio.
 - **Presupuesto** propio aprobado por el propietario; las llamadas de evaluación cuentan en el tope mensual.
 
-## Pendientes añadidos en la iteración 2 (no implementados)
+## Pendientes añadidos en la iteración 2
 
-- Verificación de la deduplicación **independiente por radar** (hoy `market_seen_items` es común a todos).
-- Entrega persistente de alertas con reintentos ante fallos de Discord o ntfy.
-- Recuperación de evaluaciones aplazadas por presupuesto, cuota o caída de la IA.
-- Reserva atómica del presupuesto de IA entre procesos.
-- Versionado de las cachés de IA por modelo, reglas y criterio de valoración (hoy un cambio de prompt o de reglas reutiliza veredictos antiguos).
+- ~~Deduplicación independiente por radar~~, ~~recuperación de evaluaciones aplazadas~~ y ~~reserva atómica del presupuesto~~: 4A.1 (sin desplegar).
+- Entrega persistente de alertas con reintentos ante fallos de Discord o ntfy: 4A.2.
+- Versionado de las cachés de IA por modelo, reglas y criterio de valoración (hoy un cambio de prompt o de reglas reutiliza veredictos antiguos): 4B. 4A.1 ya guarda `criteria_version`, `pipeline_version` y la identificación aparte de la decisión en cada evaluación por radar.
 - Validación del clasificador determinista por tipo de radar (consola, juego, componente) con las tablas de F0.2.
 - Separar disponibilidad de mercado (el anuncio sigue a la venta) de recuperación del capital propio (lo compré y lo vendí).
 - Adelantar el dashboard de solo lectura (F4) para revisar alertas, costes y veredictos sin la BD.
@@ -125,7 +162,9 @@ Comparar modelos y configuraciones de imagen con verdad humana antes de construi
 - Coste de IA sin conciliar (mecanismo listo, F0.3). Cuenta de Gemini (captura del 10/12/2026, 12/09–10/12/2026, todas las claves API y modelos): consumo bruto 11,86 €, créditos y descuentos 11,86 €, importe neto 0 €; contador mensual 1,24 € sobre un límite de 10 €. El histórico de Sniper (03/11–10/12) es 2,40 USD registrados y **7,23 USD recalculados** con tarifas verificadas (0,43 USD de modelos sin tarifa verificada, a su importe original). Para conciliar: extracto por clave y día (o una clave dedicada a Sniper) y el tipo de cambio; se registra con `cost_report.py --add-statement`.
 - `ai_cost_log` (60 días) es la única fuente del coste por anuncio; `ai_cost_daily` no guarda `item_key`.
 - La versión de código no se guarda por llamada: las calificaciones guardan `pipeline_version` (constante que hay que subir en cada despliegue) y los modelos usados.
-- `market_seen_items` es común a todos los radares: un anuncio descartado por un radar queda visto para los demás de la misma búsqueda.
+- En producción (hasta desplegar 4A.1), `market_seen_items` es común a todos los radares: un anuncio descartado por un radar queda visto para los demás de la misma búsqueda.
+- 4A.1: un aplazado que deja de aparecer en la búsqueda de su radar antes de caducar se pierde (recuperación pasiva, sin peticiones extra). Las identificaciones de visión no se reutilizan entre radares (prompt y caché dependen del radar): 4B.
+- La alerta *flash* sale antes de la Puerta 1 y avisa de accesorios que la IA descarta después.
 - Tablas heredadas `seen_items` y `vinted_seen_items` (duplicadas en `market_seen_items`) y `cex_cache` vacía: candidatas a borrarse en una migración posterior, con copia previa.
 - En producción, `data/` tiene unos 100 MB de copias sueltas sin comprimir y una exportación CSV de 100 MB con datos sensibles, fuera de la rotación de copias.
 - El *healthcheck* de Docker solo mide el latido, no si el escáner lee anuncios.

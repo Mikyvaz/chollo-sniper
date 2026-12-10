@@ -31,7 +31,8 @@ Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` e
 | Módulo | Rol |
 |---|---|
 | `core_engine.py` | Núcleo: BD (`init_db`, `get_db`, `run_db_maintenance`), `load_config`, CeX (`fetch_cex_live`, espejo `cex_catalog_mirror`), umbrales (`resolve_min_profit`), filtros (`passes_filters`), Puerta 1 (`prescreen_item_text`), Puerta 2 (`analyze_and_generate_kit`), valoración y niveles (`evaluate_deal_math_and_score`, `classify_deal_tier`), extras de lote (`evaluate_bundle_cex_bonus`), deduplicación semántica y alertas (Discord, ntfy, `decide_alert_push`). |
-| `ai_accounting.py` | Contabilidad de IA (F0.3), sin dependencias: tarifas oficiales por id exacto con vigencia y fuente, normalización del uso de Gemini y OpenRouter, precio por llamada (estimado, confirmado, no verificado, desconocido o sin consumo), esquema aditivo, agregación diaria, histórico sin duplicidades, informe (`/costes`, `cost_report.py`) y conciliación con extractos. |
+| `ai_accounting.py` | Contabilidad de IA (F0.3), sin dependencias: tarifas oficiales por id exacto con vigencia y fuente, normalización del uso de Gemini y OpenRouter, precio por llamada (estimado, confirmado, no verificado, desconocido o sin consumo), esquema aditivo, agregación diaria, histórico sin duplicidades, informe (`/costes`, `cost_report.py`) y conciliación con extractos. 4A.1: reserva atómica del presupuesto (`reserve_budget`, `settle_reservation`, `sweep_expired_reservations`) y gasto efectivo `budget_spend` = comprometido (legacy corregido) + reservas pendientes. |
+| `evaluation_state.py` | 4A.1, sin dependencias: observación global del anuncio (precio, disponibilidad, huella del contenido, veredicto común), decisión y estado de evaluación **por radar** (`radar_evaluations`), aplazados persistentes con backoff y caducidad, reclamaciones con concesión y aviso único entre radares y procesos (`notification_claims`). |
 | `sniper.py` / `vinted_sniper.py` | Captura y embudo por plataforma. |
 | `text_rules.py` | Normalización y clasificador determinista consola / juego suelto / accesorio (`classify_console_listing`). |
 | `fraud_signals.py` | Antifraude de coste cero: perfil del vendedor (`enrich_seller_profile`), reputación, coherencia de precio, teléfonos camuflados y huellas de imagen. |
@@ -45,16 +46,22 @@ Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` e
 ## Embudo de un anuncio
 
 1. **Captura:** cada consulta se sondea según `QueryScheduler` (`config.json → scheduling`). Si la cuota (`rate_per_s`) no da para todas, todas las cadencias se alargan en la misma proporción. La 2.ª página de Wallapop se deja de pedir en consultas que la traen vacía (`SecondPagePolicy`).
-2. **Puerta 0, filtros locales:** `passes_filters` + `text_rules` (juegos y accesorios sueltos fuera), ya vistos (`market_seen_items`, volviendo a mirar los `reserved`), rango de precio, `global_blacklist` y la lista negra del radar.
+2. **Puerta 0, observación y filtros locales:** `evaluation_state.observe` anota el anuncio en `market_seen_items` (solo si es nuevo o cambia precio, disponibilidad o huella) y `decide` resuelve por radar: nuevo, rebaja (15 % y 10 €), cruce de un tope del radar, fin de reserva, cambio de contenido (≤ 3), aplazado vencido o nada; reservado, vendido y veredicto común (fraude, sin envío) no se evalúan. `plan` ordena lo nuevo y añade como mucho 3 aplazados; `claim` reclama la evaluación (*compare-and-set*, concesión de 5 min). Después, `passes_filters` + `text_rules` (juegos y accesorios sueltos fuera), rango de precio, `global_blacklist` y la lista negra del radar. Cada salida del embudo cierra la evaluación (`reject`/`approve`/`defer`/`unavailable`) con su etapa y motivo.
 3. **Cola *fast-lane*:** primero el mayor descuento relativo (`price / max_price`).
 4. **Vendedor y antifraude:** `enrich_seller_profile` (Wallapop 0-100 → 0-5), `seller_reputation`, cuentas nuevas sin ventas, caja vacía y fotos reutilizadas (`seen_image_hashes`). `should_block` o riesgo ≥ 4 descarta sin gastar IA; el 10 % se guarda en `fraud_samples` para medir falsos positivos.
 5. **Alerta *flash*** (`notifications.flash_mode`, `off` por defecto): antes de la IA, si `price <= direct_buy_max_price` y el vendedor es fiable.
 6. **Pre-CeX:** `pre_gate_cex_offer_margin` contra el espejo local con el umbral de `resolve_min_profit`.
-7. **Puerta 1 (texto):** `prescreen_item_text` con `gemini-3.5-flash-lite` (respaldo OpenRouter), en caché `ai_prescreen_cache`. Toda llamada de pago pasa por `ai_gateway_call` (un test recorre el AST), que anota cada intento en `ai_cost_log` con el anuncio (`item_key`).
+7. **Puerta 1 (texto):** `prescreen_item_text` con `gemini-3.5-flash-lite` (respaldo OpenRouter), en caché `ai_prescreen_cache`. Toda llamada de pago pasa por `ai_gateway_call` (un test recorre el AST): antes de cada intento reserva su cota en `ai_budget_reservations` (`BEGIN IMMEDIATE`, sin transacción abierta durante la red) y anota el intento en `ai_cost_log` con el anuncio (`item_key`) y su `reservation_id`, liquidando la reserva en la misma transacción. Sin presupuesto, cuota o IA, el anuncio queda aplazado para ese radar (nunca rechazado).
 8. **Deduplicación semántica:** embeddings locales de 64 dimensiones (hashing, coste 0) por vendedor y entre plataformas.
 9. **Puerta 2 (visión):** hasta 3 fotos a `ai.image_max_dim` (384 px, JPEG Q76); estado, originalidad, extras y modelo. `select_multimodal_model` solo usa `gemini-3.5-flash` en lotes complejos de ≥ 150 €.
 10. **Valoración:** CeX (efectivo/vale/venta) + extras de lote + valor P2P → nota y **nivel** (1 arbitraje CeX, 2 chollo P2P con colchón CeX, 3 reventa P2P). Los radares `alert_rule: "price_cap"` (componentes, HDD) aprueban por tope de submodelo.
-11. **Alerta:** `deals` + `price_history`; Discord con botones y ntfy de un toque.
+11. **Alerta:** `claim_notification` reclama el aviso del anuncio (48 h; si otro radar o proceso ya lo tiene, se cierra como `notified_elsewhere`); `deals` + `price_history`; Discord con botones y ntfy de un toque.
+
+### Presupuesto de IA (4A.1)
+
+- Cifra única para el cortafuegos, `/costes` y `cost_report.py`: gasto **comprometido** (filas F0.3 por su `usd`; filas legacy, `cost_status` NULL, por el máximo entre lo registrado y la tarifa verificada o la cota) + **reservas pendientes**. Lo registrado se muestra aparte (`month_logged`).
+- `reserve_budget` comprueba mes y día (hora de Madrid) con la cota del intento (`unknown_usage_bound`) y reserva o rechaza en una sola transacción. Una reserva sin liquidar a los 5 min se carga como fila `unknown` por su cota (`sweep_expired_reservations`, también en el mantenimiento); un coste que llega tarde añade solo la diferencia.
+- Sin consumo: 400, 401, 403, 404, 429 y el error en el cuerpo de OpenRouter. A la cota: otros 4xx, 5xx, timeouts y respuestas 200 sin uso.
 
 ### Política de avisos (`config.json → notifications`, `decide_alert_push`)
 
@@ -66,11 +73,14 @@ Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` e
 
 | Tabla | Contenido | Retención |
 |---|---|---|
-| `market_seen_items` | Anuncios vistos: último precio y estado (`seen`/`reserved`) | 45 d |
+| `market_seen_items` | Observación global: último precio y estado (`seen`/`reserved`/`sold`); 4A.1 añade `first_seen_at` (NULL = anterior, cuenta como decidido para todos los radares), `content_sig`, `released_at`, `item_verdict` y `verdict_price` | 45 d |
+| `radar_evaluations` | 4A.1. Una fila por anuncio y radar: `status` (`pending`, `evaluating`, `deferred`, `rejected`, `evaluated`, `expired`), etapa y motivo, precio y tope evaluados, huella, `criteria_version`, `pipeline_version`, `outcome_json` (identificación aparte de la decisión), intentos, motivo y siguiente intento del aplazado, reclamación (`claimed_by`, `claim_until`, `row_version`) | 45 d sin cambios |
+| `notification_claims` | 4A.1. Aviso reclamado por anuncio (radar, dueño, fecha) | 7 d |
+| `ai_budget_reservations` | 4A.1. Reserva por intento de IA: cota, `pending`/`settled`/`expired`/`settled_late`, caducidad, coste liquidado, proveedor, modelo, radar, anuncio | 60 d |
 | `seen_items`, `vinted_seen_items` | Heredadas, duplicadas en `market_seen_items` (sin escrituras desde el 03/11) | 45 d |
 | `cex_catalog_mirror`, `cex_query_hits`, `cex_cache` | Espejo del catálogo CeX y cachés de consulta | —, 2 d, 3 d |
 | `ai_prescreen_cache`, `ai_eval_cache`, `ai_prompt_cache` | Cachés de IA | 7 d |
-| `ai_cost_log` | Un intento por fila: tokens (entrada con imagen y caché incluidas; salida con razonamiento), `usd` cargado al presupuesto, `usd_estimated`, `usd_provider`, `cost_status` (NULL = legacy), `tariff_id`, `item_key`, `request_id`, intento, resultado y latencia (`rolled_up` = ya sumada a `ai_cost_daily`) | 60 d, solo si `rolled_up` |
+| `ai_cost_log` | Un intento por fila: tokens (entrada con imagen y caché incluidas; salida con razonamiento), `usd` cargado al presupuesto, `usd_estimated`, `usd_provider`, `cost_status` (NULL = legacy), `tariff_id`, `item_key`, `request_id`, `reservation_id` (único), intento, resultado y latencia (`rolled_up` = ya sumada a `ai_cost_daily`) | 60 d, solo si `rolled_up` |
 | `ai_cost_daily` | Coste agregado por día UTC, plataforma, radar, modelo y tipo de llamada; columnas `*_v2` con la parte F0.3 (NULL en lo agregado antes) | — |
 | `ai_tariffs` | Tarifas usadas (precios, vigencia, fuente, fecha de verificación), inmutables | — |
 | `vision_verdicts` | Veredicto de visión resumido (fase `vision` o `alert`), título anonimizado y características versionadas | — |
