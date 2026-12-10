@@ -19,6 +19,7 @@ import base64
 import shutil
 import hashlib
 import sqlite3
+import uuid
 import urllib.parse
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor
@@ -48,6 +49,7 @@ from fraud_signals import (
     URGENCY_SCAM_TOKENS, DEFECT_TOKENS
 )
 from http_client import cex_client, image_client
+import ai_accounting as _acct
 
 _ORIG_REQUESTS_GET = requests.get
 
@@ -75,10 +77,9 @@ CONFIG_PATH = os.getenv("CONFIG_PATH", "/app/config.json" if os.path.exists("/ap
 KITS_DIR = os.getenv("KITS_DIR", "/app/kits" if os.path.exists("/app") else "./kits")
 
 # Marca de versión del pipeline: se guarda en cada alerta (alert_context_json). Incrementar en cada despliegue.
-PIPELINE_VERSION = "2026.11.17-v1"
+PIPELINE_VERSION = "2026.12.10-iter3"
 
-AI_DAILY_BUDGET_USD = float(os.getenv("AI_DAILY_BUDGET_USD", "0.10"))
-AI_MONTHLY_BUDGET_USD = float(os.getenv("AI_MONTHLY_BUDGET_USD", "0.10"))
+AI_DAILY_BUDGET_USD, AI_MONTHLY_BUDGET_USD = _acct.budget_limits_from_env()
 AI_PRESCREEN_SHADOW_MODE = os.getenv("AI_PRESCREEN_SHADOW_MODE", "false").strip().lower() in ("true", "1", "yes")
 
 _budget_notified_80 = False
@@ -288,32 +289,21 @@ def ensure_learning_tables(conn):
         c.execute("ALTER TABLE ai_cost_log ADD COLUMN rolled_up INTEGER DEFAULT 0")
     if cols:
         c.execute("CREATE INDEX IF NOT EXISTS idx_ai_cost_log_rolled ON ai_cost_log(rolled_up, created_at)")
+    _acct.ensure_accounting_schema(c)  # F0.3: columnas de contabilidad verificable y tabla ai_tariffs
     conn.commit()
 
 
 def _rollup_ai_cost_daily(c):
-    """Suma a ai_cost_daily las filas de ai_cost_log aún no sumadas y las marca. Devuelve cuántas filas sumó."""
+    """Suma a ai_cost_daily las filas de ai_cost_log aún no sumadas y las marca. Devuelve cuántas filas sumó.
+    F0.3: además de los totales, suma aparte las filas con contabilidad verificable (columnas *_v2) para poder
+    separar siempre el histórico legacy del nuevo."""
     cols = {r[1] for r in c.execute("PRAGMA table_info(ai_cost_log)")}
-    img = "SUM(COALESCE(tokens_img, 0))" if "tokens_img" in cols else "0"
     # Tope fijado al principio: una fila que otro hilo escriba por esta misma conexión entre el INSERT y el
     # UPDATE no se marca como sumada sin haberse sumado.
     max_id, n = c.execute("SELECT MAX(id), COUNT(*) FROM ai_cost_log WHERE COALESCE(rolled_up, 0) = 0").fetchone()
     if not n:
         return 0
-    c.execute(
-        f"""INSERT INTO ai_cost_daily
-               (day, platform, radar_id, model, call_type, calls, tokens_in, tokens_out, tokens_img, usd)
-            SELECT date(created_at), COALESCE(platform, ''), COALESCE(radar_id, ''), COALESCE(model, ''),
-                   COALESCE(call_type, ''), COUNT(*), SUM(COALESCE(tokens_in, 0)), SUM(COALESCE(tokens_out, 0)),
-                   {img}, SUM(COALESCE(usd, 0))
-            FROM ai_cost_log WHERE COALESCE(rolled_up, 0) = 0 AND id <= ?
-            GROUP BY 1, 2, 3, 4, 5
-            ON CONFLICT(day, platform, radar_id, model, call_type) DO UPDATE SET
-                calls = calls + excluded.calls, tokens_in = tokens_in + excluded.tokens_in,
-                tokens_out = tokens_out + excluded.tokens_out, tokens_img = tokens_img + excluded.tokens_img,
-                usd = usd + excluded.usd""",
-        (max_id,),
-    )
+    c.execute(_acct.rollup_insert_sql(cols), (max_id,))
     c.execute("UPDATE ai_cost_log SET rolled_up = 1 WHERE COALESCE(rolled_up, 0) = 0 AND id <= ?", (max_id,))
     return n
 
@@ -855,29 +845,20 @@ def init_db(conn=None):
 
 # ==================== CONTABILIDAD DE COSTE IA & PRESUPUESTO ====================
 
-def calculate_ai_cost_usd(model, tokens_in, tokens_out, thoughts_tokens=0):
-    model_str = (model or "").lower()
-    t_in = max(0, int(tokens_in or 0))
-    t_out = max(0, int(tokens_out or 0))
-    t_thoughts = max(0, int(thoughts_tokens or 0))
-    billable_out = t_out + t_thoughts
+def calculate_ai_cost_usd(model, tokens_in, tokens_out, thoughts_tokens=0, pricing=None):
+    """Importe que se carga al presupuesto por una llamada (F0.3, tarifas verificadas en ai_accounting).
 
-    if "embedding" in model_str:
-        in_cost = t_in * (0.02 / 1_000_000)
-        out_cost = 0.0
-    elif "lite" in model_str:
-        in_cost = t_in * (0.10 / 1_000_000)
-        out_cost = billable_out * (0.40 / 1_000_000)
-    elif "gpt-4o-mini" in model_str:
-        in_cost = t_in * (0.15 / 1_000_000)
-        out_cost = billable_out * (0.60 / 1_000_000)
-    elif "flash" in model_str:
-        in_cost = t_in * (0.30 / 1_000_000)
-        out_cost = billable_out * (2.50 / 1_000_000)
-    else:
-        in_cost = t_in * (0.15 / 1_000_000)
-        out_cost = billable_out * (0.60 / 1_000_000)
-    return round(in_cost + out_cost, 6)
+    tokens_out es la salida visible y thoughts_tokens el razonamiento (ambos a precio de salida). Un modelo sin
+    tarifa verificada no recibe una tarifa por subcadena: se carga la cota conservadora (máximo de la tabla) y
+    la fila queda como «no verificada». Con pricing (ya calculado por log_ai_cost) devuelve su importe."""
+    if pricing is None:
+        usage = _acct.Usage(input_tokens=max(0, int(tokens_in or 0)), output_tokens=max(0, int(tokens_out or 0)),
+                            reasoning_tokens=max(0, int(thoughts_tokens or 0)))
+        pricing = _acct.price_call(_acct.provider_of(model), model, usage)
+    return round(float(pricing.usd), 9)
+
+
+_warned_unverified_models = set()
 
 
 def _prompt_tokens_by_modality(usage):
@@ -905,34 +886,74 @@ def _limit_ai_db_wait(conn, deadline):
 
 
 def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_out, thoughts_tokens=0, finish_reason=None,
-                tokens_img=0, tokens_text=0, deadline=None):
+                tokens_img=0, tokens_text=0, deadline=None, *, usage=None, provider=None, model_resolved=None,
+                provider_cost=None, price=None, item_key=None, request_id=None, attempt=None, outcome=None,
+                http_status=None, latency_ms=None):
+    """Registra una llamada (o un intento fallido) en ai_cost_log. F0.3: tarifa exacta conservada (tariff_id),
+    estado del coste, importe estimado y el del proveedor por separado, y atribución por anuncio e intento.
+    Devuelve el CallPrice aplicado (None si no hay conexión)."""
     if not conn:
-        return
+        return None
     original_busy_timeout = None
+    price_obj = None
     try:
         if deadline is not None:
             original_busy_timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
-        usd = calculate_ai_cost_usd(model, tokens_in, tokens_out, thoughts_tokens)
+        provider = provider or _acct.provider_of(model)
+        if usage is None:
+            usage = _acct.Usage(input_tokens=max(0, int(tokens_in or 0)), output_tokens=max(0, int(tokens_out or 0)),
+                                reasoning_tokens=max(0, int(thoughts_tokens or 0)),
+                                image_tokens=max(0, int(tokens_img or 0)), text_tokens=max(0, int(tokens_text or 0)))
+        price_obj = price or _acct.price_call(provider, model, usage, resolved=model_resolved,
+                                              provider_cost=provider_cost)
+        usd = calculate_ai_cost_usd(model, usage.input_tokens, usage.output_tokens, usage.reasoning_tokens,
+                                    pricing=price_obj)
+        if price_obj.cost_status == _acct.COST_UNVERIFIED and model not in _warned_unverified_models:
+            _warned_unverified_models.add(model)
+            print(f"[AI_COST] AVISO: sin tarifa verificada para {_redact(model)} ({price_obj.reason}); "
+                  f"se carga al presupuesto la cota máxima y la fila queda como no verificada.")
         c = conn.cursor()
-        total_out = int(tokens_out or 0) + int(thoughts_tokens or 0)
-        try:
-            _limit_ai_db_wait(conn, deadline)
-            c.execute(
-                """INSERT INTO ai_cost_log (platform, radar_id, model, call_type, tokens_in, tokens_out, usd,
-                                            finish_reason, tokens_thoughts, tokens_img, tokens_text, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                (platform, radar_id or "", model or "", call_type or "unknown", int(tokens_in or 0), total_out, usd,
-                 finish_reason, int(thoughts_tokens or 0), int(tokens_img or 0), int(tokens_text or 0))
-            )
-        except sqlite3.OperationalError:
-            # BD sin migrar (columnas nuevas ausentes): registrar al menos el coste
-            # Un bloqueo también llega aquí: nunca repetir la espera ya consumida.
-            _limit_ai_db_wait(conn, deadline)
-            c.execute(
-                """INSERT INTO ai_cost_log (platform, radar_id, model, call_type, tokens_in, tokens_out, usd, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                (platform, radar_id or "", model or "", call_type or "unknown", int(tokens_in or 0), total_out, usd)
-            )
+        tokens_in_v, total_out = usage.input_tokens, usage.billed_output_tokens
+        base = (platform, radar_id or "", model or "", call_type or "unknown", tokens_in_v, total_out, usd)
+        statements = (
+            ("""INSERT INTO ai_cost_log (platform, radar_id, model, call_type, tokens_in, tokens_out, usd,
+                                        finish_reason, tokens_thoughts, tokens_img, tokens_text, created_at,
+                                        item_key, provider, model_resolved, request_id, attempt, outcome, http_status,
+                                        latency_ms, tokens_cached, cost_status, usd_estimated, usd_provider, tariff_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             base + (finish_reason, usage.reasoning_tokens, usage.image_tokens, usage.text_tokens,
+                     item_key or None, provider, (str(model_resolved)[:80] if model_resolved else None),
+                     request_id, attempt, outcome, http_status, latency_ms, usage.cached_tokens,
+                     price_obj.cost_status, price_obj.usd_estimated, price_obj.usd_provider,
+                     price_obj.tariff.tariff_id if price_obj.tariff else None)),
+            # BD sin migrar a F0.3
+            ("""INSERT INTO ai_cost_log (platform, radar_id, model, call_type, tokens_in, tokens_out, usd,
+                                        finish_reason, tokens_thoughts, tokens_img, tokens_text, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+             base + (finish_reason, usage.reasoning_tokens, usage.image_tokens, usage.text_tokens)),
+            # BD sin columnas nuevas: registrar al menos el coste
+            ("""INSERT INTO ai_cost_log (platform, radar_id, model, call_type, tokens_in, tokens_out, usd, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""", base),
+        )
+        last_error = None
+        for sql, params in statements:
+            try:
+                # Un bloqueo también llega aquí: cada espera se acota al plazo restante, nunca se repite entera.
+                _limit_ai_db_wait(conn, deadline)
+                c.execute(sql, params)
+                last_error = None
+                break
+            except sqlite3.OperationalError as e:
+                last_error = e
+                if "locked" in str(e).lower() or "busy" in str(e).lower():
+                    break
+        if last_error is not None:
+            raise last_error
+        if price_obj.tariff is not None:
+            try:
+                _acct.record_tariff(c, price_obj.tariff)
+            except sqlite3.OperationalError:
+                pass  # BD sin migrar: la tarifa queda identificada por tariff_id en código
         _limit_ai_db_wait(conn, deadline)
         conn.commit()
         try:  # mantiene al día el gasto memorizado de este proceso
@@ -949,15 +970,18 @@ def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_ou
         except Exception:
             pass
     except Exception as e:
-        with _today_cost_lock:
-            failed_key = _cost_cache_key(conn)
-            _ai_accounting_failed.add(conn if isinstance(failed_key, int) else failed_key)
+        # Un intento sin consumo (unbilled) que no se pudo anotar no pausa la IA; uno facturable, sí.
+        if price_obj is None or float(price_obj.usd or 0) > 0:
+            with _today_cost_lock:
+                failed_key = _cost_cache_key(conn)
+                _ai_accounting_failed.add(conn if isinstance(failed_key, int) else failed_key)
         print(f"[WARN] Error registrando coste IA: {_redact(e)}; "
               f"no persistido model={_redact(model)} tokens_in={tokens_in} "
               f"tokens_out={tokens_out} thoughts={thoughts_tokens}")
     finally:
         if original_busy_timeout is not None:
             conn.execute(f"PRAGMA busy_timeout={original_busy_timeout}")
+    return price_obj
 
 
 _TODAY_COST_TTL_S = 60.0
@@ -980,11 +1004,7 @@ def _cost_cache_key(conn):
 
 def _ai_budget_day():
     """Día civil de Madrid y sus límites en UTC (formato de created_at), con el mismo reloj que el tope mensual."""
-    local_now = _ai_budget_now().astimezone(ZoneInfo("Europe/Madrid"))
-    start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
-    end = (start + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    bounds = tuple(d.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") for d in (start, end))
-    return start.strftime("%Y-%m-%d"), bounds
+    return _acct.local_day_bounds_utc(_ai_budget_now().astimezone(ZoneInfo("Europe/Madrid")))
 
 
 def get_today_ai_cost(conn):
@@ -1000,9 +1020,7 @@ def get_today_ai_cost(conn):
         if hit and hit[1] == day and now - hit[0] < _TODAY_COST_TTL_S:
             return hit[2]
     try:
-        row = conn.execute("SELECT COALESCE(SUM(usd), 0.0) FROM ai_cost_log "
-                           "WHERE created_at >= ? AND created_at < ?", bounds).fetchone()
-        total = float(row[0]) if row and row[0] is not None else 0.0
+        total = _acct.budget_spend(conn, bounds)
     except Exception as exc:
         print(f"[BUDGET] No se puede consultar el gasto diario: {_redact(exc)}. IA pausada.")
         return math.inf
@@ -1020,11 +1038,9 @@ def get_month_ai_cost(conn, refresh=False):
     if conn is None:
         return 0.0
     local_now = _ai_budget_now().astimezone(ZoneInfo("Europe/Madrid"))
-    start = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    end = (start.replace(year=start.year + 1, month=1) if start.month == 12 else
-           start.replace(month=start.month + 1))
+    bounds = _acct.local_month_bounds_utc(local_now)
     db_key = _cost_cache_key(conn)
-    cache_key = (db_key, start.strftime("%Y-%m"))
+    cache_key = (db_key, local_now.strftime("%Y-%m"))
     now = time.monotonic()
     with _today_cost_lock:
         if (conn if isinstance(db_key, int) else db_key) in _ai_accounting_failed:
@@ -1033,9 +1049,7 @@ def get_month_ai_cost(conn, refresh=False):
         if not refresh and isinstance(db_key, str) and hit and now - hit[0] < 60:
             return hit[1]
     try:
-        bounds = tuple(d.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") for d in (start, end))
-        total = float(conn.execute("SELECT COALESCE(SUM(usd), 0) FROM ai_cost_log "
-                                   "WHERE created_at >= ? AND created_at < ?", bounds).fetchone()[0])
+        total = _acct.budget_spend(conn, bounds)
     except Exception as exc:
         print(f"[BUDGET] No se puede consultar el gasto mensual: {_redact(exc)}. IA pausada.")
         return math.inf
@@ -1045,6 +1059,15 @@ def get_month_ai_cost(conn, refresh=False):
             del _month_cost_cache[old]
         _month_cost_cache[cache_key] = (now, total)
     return total
+
+
+def ai_budget_snapshot(conn):
+    """Cifras del cortafuegos para los informes (/costes, /estado, tools/cost_report.py): mismas funciones y
+    ventanas (día y mes de Madrid) que _assert_ai_budget_available."""
+    local_now = _ai_budget_now().astimezone(ZoneInfo("Europe/Madrid"))
+    return {"today": get_today_ai_cost(conn), "month": get_month_ai_cost(conn, refresh=True),
+            "daily_limit": AI_DAILY_BUDGET_USD, "monthly_limit": AI_MONTHLY_BUDGET_USD,
+            "day": _ai_budget_day()[0], "month_bounds_utc": _acct.local_month_bounds_utc(local_now)}
 
 
 def _assert_ai_budget_available(conn, deadline=None):
@@ -1238,7 +1261,8 @@ def ai_gateway_call(
     timeout: int = 15,
     enforce_budget: bool = True,
     schema_defaults: dict = None,
-    deadline_s: float = None
+    deadline_s: float = None,
+    item_key: str = None
 ):
     """
     AI Gateway Centralizado con Cortafuegos de Presupuesto (CORRECION_FALLOS.md 3.1 & 2.4 & 3.2):
@@ -1251,6 +1275,8 @@ def ai_gateway_call(
     5. Reparación local determinista: Parsea las respuestas mediante repair_and_parse_json para 0 reintentos por API.
     6. Caché Local SHA-256 (Tier 2): Si un prompt idéntico ya fue evaluado, devuelve el resultado cacheado con 0 coste y 0 tokens.
     7. Schema Validation con Fallback: Asegura esquema completo con valores por defecto ante respuestas parciales.
+    8. F0.3: cada intento (éxito, truncado, error HTTP, timeout) queda en ai_cost_log con request_id, número de
+       intento, latencia, modelo resuelto por el proveedor, estado del coste y anuncio (item_key).
     """
     if not prompt:
         return dict(schema_defaults) if schema_defaults else None
@@ -1344,6 +1370,30 @@ def ai_gateway_call(
 
             parsed_result = None
             used_model = None
+            request_id = uuid.uuid4().hex[:12]
+            attempt_no = [0]
+            n_images = len(images_b64 or [])
+
+            def _account(model, provider, outcome, http_status=None, started=None, **kw):
+                """Anota un intento. Sin uso conocido: 4xx sin consumo, 5xx/excepción con cota de consumo."""
+                attempt_no[0] += 1
+                latency = int((time.monotonic() - started) * 1000) if started is not None else None
+                if "price" not in kw and "usage" not in kw:
+                    kind = _acct.COST_UNKNOWN if http_status is None else _acct.classify_http_failure(http_status)
+                    if kind == _acct.COST_UNBILLED:
+                        kw["price"] = _acct.unbilled_price(f"HTTP {http_status}")
+                    else:
+                        out_cap = (max_tokens if (provider == "openrouter" or "lite" in model.lower())
+                                   else GEMINI_NON_LITE_MAX_OUTPUT_TOKENS)
+                        kw["price"] = _acct.unknown_usage_bound(provider, model, len(prompt), n_images, out_cap)
+                usage = kw.get("usage")
+                log_ai_cost(active_conn, platform, radar_id, model, call_type,
+                            usage.input_tokens if usage else 0, usage.output_tokens if usage else 0,
+                            usage.reasoning_tokens if usage else 0, finish_reason=kw.pop("finish_reason", None),
+                            tokens_img=usage.image_tokens if usage else 0,
+                            tokens_text=usage.text_tokens if usage else 0, deadline=deadline, provider=provider,
+                            item_key=item_key, request_id=request_id, attempt=attempt_no[0], outcome=outcome,
+                            http_status=http_status, latency_ms=latency, **kw)
 
             # 6. Intento con Google Gemini Direct API
             if GEMINI_API_KEY:
@@ -1382,24 +1432,24 @@ def ai_gateway_call(
                     attempt_timeout = remaining_timeout()
                     if attempt_timeout is None:
                         break
+                    started = time.monotonic()
+                    accounted = False
                     try:
                         resp = _AI_HTTP_SESSION.post(url, json=payload, headers=gemini_headers, timeout=attempt_timeout)
                         if resp.status_code == 200:
                             resp_json = resp.json()
-                            usage = resp_json.get("usageMetadata", {})
-                            p_tokens = usage.get("promptTokenCount", 0)
-                            c_tokens = usage.get("candidatesTokenCount", 0)
-                            thoughts_tokens = usage.get("thoughtsTokenCount", 0)
+                            usage_meta = resp_json.get("usageMetadata", {})
+                            usage = _acct.gemini_usage(usage_meta)
                             candidates = resp_json.get("candidates", [])
                             finish = (candidates[0].get("finishReason") if candidates else None)
-                            t_img, t_text = _prompt_tokens_by_modality(usage)
-                            log_ai_cost(active_conn, platform, radar_id, model, call_type, p_tokens, c_tokens,
-                                        thoughts_tokens, finish_reason=finish, tokens_img=t_img, tokens_text=t_text,
-                                        deadline=deadline)
 
                             if finish == "MAX_TOKENS":
                                 # Respuesta truncada: no se parsea la parte parcial, se pasa al siguiente modelo
-                                print(f"[AI_GATEWAY] MAX_TOKENS {model} out={c_tokens} thoughts={thoughts_tokens}")
+                                accounted = True
+                                _account(model, "gemini", "max_tokens", 200, started, usage=usage,
+                                         finish_reason=finish, model_resolved=resp_json.get("modelVersion"))
+                                print(f"[AI_GATEWAY] MAX_TOKENS {model} out={usage.output_tokens} "
+                                      f"thoughts={usage.reasoning_tokens}")
                                 _MODEL_BREAKER.record_failure(model)
                                 continue
 
@@ -1411,18 +1461,29 @@ def ai_gateway_call(
                                             parsed_result = repair_and_parse_json(p["text"], schema_defaults=schema_defaults)
                                             used_model = model
                                             break
+                            accounted = True
+                            _account(model, "gemini", "ok" if parsed_result is not None else "unparsable", 200,
+                                     started, usage=usage, finish_reason=finish,
+                                     model_resolved=resp_json.get("modelVersion"))
                             if parsed_result is not None:
                                 _MODEL_BREAKER.record_success(model)
                                 break
                         elif resp.status_code == 404:
+                            accounted = True
+                            _account(model, "gemini", "http_404", 404, started)
                             continue
                         else:
+                            accounted = True
+                            _account(model, "gemini", f"http_{resp.status_code}", resp.status_code, started)
                             if resp.status_code == 429 or 500 <= resp.status_code < 600:
                                 retry_after = resp.headers.get("Retry-After") if resp.status_code == 429 else None
                                 _MODEL_BREAKER.record_failure(model, retry_after=retry_after)
                             print(f"[WARN AI_GATEWAY] HTTP {resp.status_code} en {model}: {_redact(resp.text[:120])}")
                     except Exception as e:
-                        if isinstance(e, (TimeoutError, std_requests.Timeout, requests.exceptions.Timeout)):
+                        is_timeout = isinstance(e, (TimeoutError, std_requests.Timeout, requests.exceptions.Timeout))
+                        if not accounted:
+                            _account(model, "gemini", "timeout" if is_timeout else "exception", None, started)
+                        if is_timeout:
                             _MODEL_BREAKER.record_failure(model)
                         print(f"[WARN AI_GATEWAY] Excepción Gemini ({model}): {_redact(e)}")
                         continue
@@ -1460,6 +1521,8 @@ def ai_gateway_call(
                     attempt_timeout = remaining_timeout()
                     if attempt_timeout is None:
                         break
+                    started = time.monotonic()
+                    accounted = False
                     try:
                         resp = _AI_HTTP_SESSION.post("https://openrouter.ai/api/v1/chat/completions", json=payload, headers=headers, timeout=attempt_timeout)
                         if resp.status_code == 200:
@@ -1467,34 +1530,47 @@ def ai_gateway_call(
                             if "error" in resp_json:
                                 error = resp_json["error"]
                                 message = error.get("message", "") if isinstance(error, dict) else str(error)
+                                accounted = True
+                                _account(fallback_model, "openrouter", "provider_error", 200, started,
+                                         price=_acct.unbilled_price("error de OpenRouter en el cuerpo"))
                                 print(f"[WARN AI_GATEWAY] OpenRouter error ({fallback_model}): {_redact(str(message)[:200])}")
                                 _MODEL_BREAKER.record_failure(fallback_model, retry_after=resp.headers.get("Retry-After"))
                                 continue
-                            usage = resp_json.get("usage", {})
-                            p_tokens = usage.get("prompt_tokens", 0)
-                            c_tokens = usage.get("completion_tokens", 0)
-                            log_ai_cost(active_conn, platform, radar_id, fallback_model, call_type, p_tokens, c_tokens,
-                                        deadline=deadline)
+                            usage_raw = resp_json.get("usage", {})
+                            usage = _acct.openrouter_usage(usage_raw)
+                            or_kw = dict(usage=usage, provider_cost=_acct.openrouter_reported_cost(usage_raw),
+                                         model_resolved=resp_json.get("model"))
 
                             finish = resp_json["choices"][0].get("finish_reason")
                             if finish in ("length", "MAX_TOKENS"):
-                                print(f"[AI_GATEWAY] MAX_TOKENS {fallback_model} out={c_tokens}")
+                                accounted = True
+                                _account(fallback_model, "openrouter", "max_tokens", 200, started,
+                                         finish_reason=finish, **or_kw)
+                                print(f"[AI_GATEWAY] MAX_TOKENS {fallback_model} out={usage.billed_output_tokens}")
                                 _MODEL_BREAKER.record_failure(fallback_model)
                                 continue
                             raw_text = resp_json["choices"][0]["message"].get("content", "")
                             raw_parsed = repair_and_parse_json(raw_text, schema_defaults=None)
+                            accounted = True
+                            _account(fallback_model, "openrouter", "ok" if raw_parsed is not None else "unparsable",
+                                     200, started, finish_reason=finish, **or_kw)
                             if raw_parsed is not None:
                                 parsed_result = repair_and_parse_json(raw_text, schema_defaults=schema_defaults)
                                 used_model = fallback_model
                                 _MODEL_BREAKER.record_success(fallback_model)
                                 break
                         else:
+                            accounted = True
+                            _account(fallback_model, "openrouter", f"http_{resp.status_code}", resp.status_code, started)
                             if resp.status_code == 429 or 500 <= resp.status_code < 600:
                                 retry_after = resp.headers.get("Retry-After") if resp.status_code == 429 else None
                                 _MODEL_BREAKER.record_failure(fallback_model, retry_after=retry_after)
                             print(f"[WARN AI_GATEWAY] HTTP {resp.status_code} en {fallback_model}: {_redact(resp.text[:120])}")
                     except Exception as e:
-                        if isinstance(e, (TimeoutError, std_requests.Timeout, requests.exceptions.Timeout)):
+                        is_timeout = isinstance(e, (TimeoutError, std_requests.Timeout, requests.exceptions.Timeout))
+                        if not accounted:
+                            _account(fallback_model, "openrouter", "timeout" if is_timeout else "exception", None, started)
+                        if is_timeout:
                             _MODEL_BREAKER.record_failure(fallback_model)
                         print(f"[WARN AI_GATEWAY] Excepción OpenRouter ({fallback_model}): {_redact(e)}")
                         continue
@@ -4232,7 +4308,8 @@ def _vision_photo_rule(target):
             "-> is_valid_deal=false, has_defect_or_missing_parts=true.\n")
 
 
-def prescreen_item_text(platform, title, description, price, landed_cost, target, conn=None, health_monitor=None):
+def prescreen_item_text(platform, title, description, price, landed_cost, target, conn=None, health_monitor=None,
+                        item_key=None):
     """
     PUERTA 1: Criba ultra-ligera solo por texto con Gemini 2.5 Flash-Lite (0 fotos, thinkingBudget 0).
     Rechaza anuncios que el propio texto delata como accesorios, cajas vacías, modelos erróneos o estafas.
@@ -4294,7 +4371,8 @@ def prescreen_item_text(platform, title, description, price, landed_cost, target
             timeout=6,
             deadline_s=10,
             enforce_budget=True,
-            schema_defaults=None
+            schema_defaults=None,
+            item_key=item_key
         )
         if res and isinstance(res, dict):
             decision = str(res.get("decision", "proceed")).lower()
@@ -4786,7 +4864,8 @@ def _images_signature(images):
 
 def analyze_and_generate_kit(
     platform, title, description, price, landed_cost, is_foreign, target,
-    conn=None, health_monitor=None, extra_meta="", raw_images=None, call_type="vision", pre_cex=None
+    conn=None, health_monitor=None, extra_meta="", raw_images=None, call_type="vision", pre_cex=None,
+    item_key=None
 ):
     if not GEMINI_API_KEY and not OPENROUTER_API_KEY:
         print("[ERROR] Falta GEMINI_API_KEY u OPENROUTER_API_KEY.")
@@ -4956,7 +5035,8 @@ def analyze_and_generate_kit(
             timeout=12,
             deadline_s=20,
             enforce_budget=True,
-            schema_defaults=None
+            schema_defaults=None,
+            item_key=item_key
         )
     except BudgetExceededError as e:
         print(f"[ANALYZE] Cortafuegos diario activo: {e}. Descartando análisis de visión.")
@@ -5769,7 +5849,42 @@ FEEDBACK_REASONS = [
     ("contacted", "Contactado / en negociación", "🤝"),
     ("bought_it", "Lo compré", "🛒"),
 ]
-FEEDBACK_REASON_LABELS = {code: f"{emoji} {label}" for code, label, emoji in FEEDBACK_REASONS}
+# F0.4: motivos de error específicos de los botones rápidos (no caben en el menú clásico de 25 opciones).
+FEEDBACK_EXTRA_REASONS = [
+    ("bundle_wrong", "Inventario del lote mal (faltan, sobran o inventados)", "📦"),
+    ("condition_wrong", "Estado o funcionamiento mal valorado", "🩹"),
+    ("resale_wrong", "Precio de reventa P2P mal estimado", "📉"),
+    ("evidence_insufficient", "Evidencia insuficiente para decidir", "🔍"),
+]
+FEEDBACK_REASON_LABELS = {code: f"{emoji} {label}" for code, label, emoji in FEEDBACK_REASONS + FEEDBACK_EXTRA_REASONS}
+
+# F0.4: tres dimensiones independientes. NULL = no se preguntó (todas las filas anteriores a F0.4);
+# "unknown" = el propietario no lo puede evaluar. El feedback antiguo NUNCA se convierte en estas etiquetas.
+FEEDBACK_AXES = ("identification_ok", "opportunity_real", "on_time")
+FEEDBACK_AXIS_VALUES = ("yes", "no", "unknown")
+FEEDBACK_AXIS_LABELS = {
+    "identification_ok": "Identificación y valoración correctas",
+    "opportunity_real": "Oportunidad económica real",
+    "on_time": "Alerta a tiempo",
+}
+FEEDBACK_WRONG_VALUATION_REASONS = ("wrong_model", "bundle_wrong", "condition_wrong", "cex_wrong", "resale_wrong",
+                                    "margin_inflated", "price_not_deal")
+FEEDBACK_SUSPICIOUS_REASONS = ("scam_signs", "stock_photos", "not_working_proof", "few_photos", "ambiguous",
+                               "seller_new", "seller_bad", "evidence_insufficient")
+# Acción rápida -> veredicto clásico (compatibilidad: verdict es NOT NULL) y ejes que implica.
+FEEDBACK_QUICK_ACTIONS = {
+    "good_deal": {"label": "Buen chollo", "emoji": "🎯", "verdict": "good", "reason_choices": (),
+                  "axes": {"identification_ok": "yes", "opportunity_real": "yes", "on_time": "yes"}},
+    "good_late": {"label": "Buen chollo, pero tarde", "emoji": "🐢", "verdict": "good", "reason_choices": (),
+                  "axes": {"identification_ok": "yes", "opportunity_real": "yes", "on_time": "no"}},
+    "wrong_valuation": {"label": "Valoración incorrecta", "emoji": "🏷️", "verdict": "bad",
+                        "reason_choices": FEEDBACK_WRONG_VALUATION_REASONS,
+                        "axes": {"identification_ok": "no", "opportunity_real": "unknown", "on_time": "unknown"}},
+    "suspicious": {"label": "Sospechoso / poca evidencia", "emoji": "🚩", "verdict": "risky",
+                   "reason_choices": FEEDBACK_SUSPICIOUS_REASONS,
+                   "axes": {"identification_ok": "unknown", "opportunity_real": "unknown", "on_time": "unknown"}},
+}
+FEEDBACK_FEATURES_VERSION = 1
 
 # Campos de la alerta que se copian en cada calificación (lo que el sistema "creía" al alertar)
 _FEEDBACK_SNAPSHOT_FIELDS = (
@@ -5799,6 +5914,18 @@ def ensure_alert_feedback_table(conn):
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_alert_feedback_deal ON alert_feedback(deal_id, id)")
+    # F0.4 (aditivo): tres ejes, acción rápida, revisión, relación con el anuncio y características anonimizadas
+    # del momento de la alerta. Las filas antiguas quedan con NULL (label_source NULL = legacy).
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_feedback)")}
+    for name, decl in (("identification_ok", "TEXT"), ("opportunity_real", "TEXT"), ("on_time", "TEXT"),
+                       ("quick_action", "TEXT"), ("label_source", "TEXT"), ("revision", "INTEGER"),
+                       ("item_key", "TEXT"), ("features_json", "TEXT"), ("features_version", "INTEGER")):
+        if name not in cols:
+            try:
+                conn.execute(f"ALTER TABLE alert_feedback ADD COLUMN {name} {decl}")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e).lower():
+                    raise
 
 
 # ==================== POLÍTICA DE NOTIFICACIONES (menos avisos, más valiosos) ====================
@@ -6154,18 +6281,86 @@ def save_alert_context(conn, deal_id, seller=None, ai_data=None, fraud_banner=""
 def get_latest_feedback(conn, deal_id):
     ensure_alert_feedback_table(conn)
     row = conn.execute(
-        "SELECT verdict, reasons, note, created_at FROM alert_feedback WHERE deal_id = ? ORDER BY id DESC LIMIT 1",
+        "SELECT verdict, reasons, note, created_at, identification_ok, opportunity_real, on_time, quick_action, revision"
+        " FROM alert_feedback WHERE deal_id = ? ORDER BY id DESC LIMIT 1",
         (str(deal_id),)
     ).fetchone()
     if not row:
         return None
-    return {"verdict": row[0], "reasons": [r for r in (row[1] or "").split(",") if r], "note": row[2] or "", "created_at": row[3]}
+    return {"verdict": row[0], "reasons": [r for r in (row[1] or "").split(",") if r], "note": row[2] or "",
+            "created_at": row[3], "axes": {a: row[4 + i] for i, a in enumerate(FEEDBACK_AXES)},
+            "quick_action": row[7], "revision": row[8]}
 
 
-def save_alert_feedback(conn, deal_id, verdict, reasons=None, note="", source="discord"):
-    """Registra la calificación manual de una alerta. Devuelve (deal, feedback_id)."""
+def _num_or_none(v):
+    try:
+        f = float(v)
+        return f if math.isfinite(f) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _feedback_features(conn, deal):
+    """Características disponibles al decidir la alerta, anonimizadas y mínimas: sin URL, sin nombre ni id del
+    vendedor, título anonimizado. Incluye la versión del pipeline guardada al alertar y los modelos de IA que
+    evaluaron el anuncio (si siguen en ai_cost_log)."""
+    try:
+        ctx = json.loads(deal.get("alert_context_json") or "{}")
+    except Exception:
+        ctx = {}
+    seller = ctx.get("seller") or {}
+    ai = ctx.get("ai") or {}
+    item_key = f"{deal.get('platform')}:{deal.get('item_id')}" if deal.get("item_id") else None
+    models = []
+    if item_key:
+        try:
+            models = [r[0] for r in conn.execute(
+                "SELECT DISTINCT COALESCE(model_resolved, model) FROM ai_cost_log WHERE item_key = ? ORDER BY 1",
+                (item_key,)).fetchall()]
+        except sqlite3.OperationalError:
+            models = []
+    feats = {
+        "v": FEEDBACK_FEATURES_VERSION,
+        "pipeline_version": ctx.get("pipeline_version"),
+        "rules": {"learning_features": LEARNING_FEATURES_VERSION, "vision_cache_ns": "v48",
+                  "prescreen_cache_ns": "prescreen_v2"},
+        "ai_models": models or ([ai["model_used"]] if ai.get("model_used") else []),
+        "platform": deal.get("platform"), "radar_id": deal.get("radar_id"), "deal_type": deal.get("deal_type"),
+        "title_anon": _anonymize_text(deal.get("title") or ""),
+        "identified_model": str(deal.get("identified_model") or "")[:80],
+        "seller": {k: seller.get(k) for k in ("rating", "reviews", "sales", "age_days", "seller_profile_status",
+                                              "is_business") if seller.get(k) is not None},
+        "ai": {k: ai.get(k) for k in ("visual_confidence", "deal_tier", "fraud_risk_score", "is_anomalously_low")
+               if ai.get(k) is not None},
+        "has_fraud_banner": bool(ctx.get("fraud_banner")),
+        "pipeline_ms_total": (ctx.get("pipeline_ms") or {}).get("total") if isinstance(ctx.get("pipeline_ms"), dict) else None,
+    }
+    for k in ("price", "landed_cost", "fees", "optimal_price", "net_profit", "deal_score", "recommended_offer",
+              "cex_cash", "cex_voucher", "cex_sell"):
+        feats[k] = _num_or_none(deal.get(k))
+    feats["is_local"] = None if deal.get("is_local") is None else bool(deal.get("is_local"))
+    return item_key, feats
+
+
+def save_alert_feedback(conn, deal_id, verdict=None, reasons=None, note="", source="discord", *,
+                        quick_action=None, axes=None):
+    """Registra la calificación manual de una alerta. Devuelve (deal, feedback_id).
+
+    Compatible con la llamada antigua (veredicto + motivos + nota). F0.4: quick_action fija el veredicto y los
+    ejes que implica; axes ({eje: yes|no|unknown}) los completa o corrige. Cada calificación es una fila nueva
+    (historial de revisiones); la última manda."""
+    axes_in = dict(axes or {})
+    if quick_action is not None:
+        qa = FEEDBACK_QUICK_ACTIONS.get(quick_action)
+        if qa is None:
+            raise ValueError(f"Acción rápida desconocida: {quick_action}")
+        verdict = verdict or qa["verdict"]
+        axes_in = {**qa["axes"], **axes_in}
     if verdict not in FEEDBACK_VERDICTS:
         raise ValueError(f"Veredicto desconocido: {verdict}")
+    for axis, value in axes_in.items():
+        if axis not in FEEDBACK_AXES or value not in FEEDBACK_AXIS_VALUES:
+            raise ValueError(f"Eje o valor no válido: {axis}={value}")
     deal = _require_deal(conn, deal_id)
     clean_reasons = [r for r in (reasons or []) if r in FEEDBACK_REASON_LABELS]
     snapshot = {k: deal.get(k) for k in _FEEDBACK_SNAPSHOT_FIELDS}
@@ -6181,25 +6376,48 @@ def save_alert_feedback(conn, deal_id, verdict, reasons=None, note="", source="d
     except Exception:
         pass
     ensure_alert_feedback_table(conn)
+    item_key, feats = _feedback_features(conn, deal)
+    feats["minutes_since_alert"] = minutes
+    revision = conn.execute("SELECT COUNT(*) FROM alert_feedback WHERE deal_id = ?",
+                            (str(deal["deal_id"]),)).fetchone()[0] + 1
+    label_source = "quick" if quick_action else ("axes" if axes_in else "verdict_only")
     cur = conn.execute(
         """INSERT INTO alert_feedback (deal_id, verdict, reasons, note, platform, radar_id, price, net_profit,
-                                       deal_type, minutes_since_alert, snapshot_json, source)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                       deal_type, minutes_since_alert, snapshot_json, source, identification_ok,
+                                       opportunity_real, on_time, quick_action, label_source, revision, item_key,
+                                       features_json, features_version)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (str(deal["deal_id"]), verdict, ",".join(clean_reasons), str(note or "").strip()[:1000],
          deal.get("platform"), deal.get("radar_id"), deal.get("price"), deal.get("net_profit"), deal.get("deal_type"),
-         minutes, json.dumps(snapshot, ensure_ascii=False, default=str), source)
+         minutes, json.dumps(snapshot, ensure_ascii=False, default=str), source,
+         axes_in.get("identification_ok"), axes_in.get("opportunity_real"), axes_in.get("on_time"),
+         quick_action, label_source, revision, item_key,
+         json.dumps(feats, ensure_ascii=False, default=str, separators=(",", ":")), FEEDBACK_FEATURES_VERSION)
     )
     conn.commit()
     return deal, cur.lastrowid
 
 
+def _median(values):
+    vals = sorted(v for v in values if v is not None)
+    if not vals:
+        return None
+    mid = len(vals) // 2
+    return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2.0
+
+
 def get_feedback_summary(conn, days=None):
-    """Resumen de las calificaciones (solo la última por alerta) para /calificaciones."""
+    """Resumen de las calificaciones (solo la última por alerta) para /calificaciones.
+
+    F0.4: separa las calificaciones con ejes (nuevas) de las antiguas (solo veredicto, que no se reinterpretan)
+    y añade cobertura por radar, errores de identificación, oportunidad real y rapidez (eje «a tiempo» y retraso
+    publicación→alerta medido por el seguimiento)."""
     ensure_alert_feedback_table(conn)
     where = "WHERE f.created_at >= datetime('now', ?)" if days else ""
     params = [f"-{int(days)} days"] if days else []
     rows = conn.execute(f"""
-        SELECT f.deal_id, f.verdict, f.reasons, f.platform, COALESCE(d.radar_name, f.radar_id), f.net_profit
+        SELECT f.deal_id, f.verdict, f.reasons, f.platform, COALESCE(d.radar_name, f.radar_id), f.net_profit,
+               f.identification_ok, f.opportunity_real, f.on_time, f.quick_action, f.label_source
         FROM alert_feedback f
         JOIN (SELECT deal_id, MAX(id) AS mid FROM alert_feedback GROUP BY deal_id) last ON last.mid = f.id
         LEFT JOIN deals d ON d.deal_id = f.deal_id
@@ -6207,18 +6425,57 @@ def get_feedback_summary(conn, days=None):
     """, params).fetchall()
     alerts_q = "SELECT COUNT(*) FROM deals" + (" WHERE created_at >= datetime('now', ?)" if days else "")
     total_alerts = conn.execute(alerts_q, params).fetchone()[0]
+    radar_totals = dict(conn.execute(
+        "SELECT COALESCE(radar_name, radar_id), COUNT(*) FROM deals"
+        + (" WHERE created_at >= datetime('now', ?)" if days else "") + " GROUP BY 1", params).fetchall())
+    delays = {}
+    try:
+        delays = dict(conn.execute("SELECT deal_id, alert_delay_min FROM alert_outcomes"
+                                   " WHERE alert_delay_min IS NOT NULL").fetchall())
+    except sqlite3.OperationalError:
+        pass
     by_verdict, by_reason, by_platform, by_radar = {}, {}, {}, {}
-    for _did, verdict, reasons, plat, radar, _np in rows:
+    axes = {a: {v: 0 for v in FEEDBACK_AXIS_VALUES} for a in FEEDBACK_AXES}
+    by_quick, error_reasons, delay_by_on_time = {}, {}, {"yes": [], "no": [], "unknown": []}
+    v2 = 0
+    for did, verdict, reasons, plat, radar, _np, ident, opp, on_time, quick, source in rows:
         by_verdict[verdict] = by_verdict.get(verdict, 0) + 1
-        for r in (reasons or "").split(","):
-            if r:
-                by_reason[r] = by_reason.get(r, 0) + 1
+        codes = [r for r in (reasons or "").split(",") if r]
+        for r in codes:
+            by_reason[r] = by_reason.get(r, 0) + 1
         pv = by_platform.setdefault(plat or "?", {})
         pv[verdict] = pv.get(verdict, 0) + 1
         rv = by_radar.setdefault(radar or "?", {})
         rv[verdict] = rv.get(verdict, 0) + 1
+        if source is None:  # anterior a F0.4: no se convierte en etiquetas de ejes
+            continue
+        v2 += 1
+        for axis, value in zip(FEEDBACK_AXES, (ident, opp, on_time)):
+            if value in FEEDBACK_AXIS_VALUES:
+                axes[axis][value] += 1
+        if quick:
+            by_quick[quick] = by_quick.get(quick, 0) + 1
+        if ident == "no":
+            for r in codes:
+                error_reasons[r] = error_reasons.get(r, 0) + 1
+        if on_time in delay_by_on_time and did in delays:
+            delay_by_on_time[on_time].append(float(delays[did]))
+
+    def _rate(axis):
+        yes, no = axes[axis]["yes"], axes[axis]["no"]
+        return round(yes / (yes + no), 3) if (yes + no) else None
+
+    coverage = {r: {"rated": sum(c.values()), "alerts": radar_totals.get(r, 0),
+                    "pct": round(100.0 * sum(c.values()) / radar_totals[r], 1) if radar_totals.get(r) else None}
+                for r, c in by_radar.items()}
+    for r, n in radar_totals.items():
+        coverage.setdefault(r, {"rated": 0, "alerts": n, "pct": 0.0})
     return {"rated": len(rows), "total_alerts": total_alerts, "by_verdict": by_verdict,
-            "by_reason": by_reason, "by_platform": by_platform, "by_radar": by_radar}
+            "by_reason": by_reason, "by_platform": by_platform, "by_radar": by_radar,
+            "coverage_by_radar": coverage, "legacy_rated": len(rows) - v2, "axes_rated": v2, "axes": axes,
+            "identification_ok_rate": _rate("identification_ok"), "opportunity_real_rate": _rate("opportunity_real"),
+            "on_time_rate": _rate("on_time"), "by_quick_action": by_quick, "identification_error_reasons": error_reasons,
+            "median_alert_delay_min": {k: _median(v) for k, v in delay_by_on_time.items()}}
 
 
 def export_feedback_csv(conn):
@@ -6229,9 +6486,12 @@ def export_feedback_csv(conn):
     w = csv.writer(buf, delimiter=";")
     w.writerow(["fecha_calificacion", "deal_id", "veredicto", "motivos", "nota", "plataforma", "radar", "producto",
                 "precio", "beneficio_estimado", "tipo_alerta", "efectivo_cex", "minutos_desde_alerta",
-                "vendedor_rating", "vendedor_ventas", "vendedor_antiguedad_dias", "aviso_fraude", "url"])
+                "vendedor_rating", "vendedor_ventas", "vendedor_antiguedad_dias", "aviso_fraude", "url",
+                "identificacion_ok", "oportunidad_real", "a_tiempo", "accion_rapida", "origen_etiqueta", "revision"])
     for r in conn.execute("""SELECT created_at, deal_id, verdict, reasons, note, platform, radar_id, price, net_profit,
-                                    deal_type, minutes_since_alert, snapshot_json FROM alert_feedback ORDER BY id""").fetchall():
+                                    deal_type, minutes_since_alert, snapshot_json, identification_ok, opportunity_real,
+                                    on_time, quick_action, COALESCE(label_source, 'legacy'), revision
+                             FROM alert_feedback ORDER BY id""").fetchall():
         try:
             snap = json.loads(r[11] or "{}")
         except Exception:
@@ -6243,7 +6503,8 @@ def export_feedback_csv(conn):
                     snap.get("radar_name") or r[6], snap.get("identified_model") or snap.get("title") or "",
                     r[7], r[8], r[9], snap.get("cex_cash") or "", r[10] if r[10] is not None else "",
                     seller.get("rating", ""), seller.get("sales", seller.get("reviews", "")), seller.get("age_days", ""),
-                    ctx.get("fraud_banner", ""), snap.get("item_url") or ""])
+                    ctx.get("fraud_banner", ""), snap.get("item_url") or "",
+                    r[12] or "", r[13] or "", r[14] or "", r[15] or "", r[16], r[17] if r[17] is not None else ""])
     return buf.getvalue()
 
 

@@ -1007,7 +1007,8 @@ def main():
                     # PUERTA 1: Criba ultra-ligera por texto (0 fotos, 0 thinking tokens)
                     t["p1"] = time.perf_counter()
                     ps_decision, ps_reason, ps_conf, from_cache = prescreen_item_text(
-                        "VINTED", title, desc, base_price, landed_cost, target, conn=conn, health_monitor=health_monitor
+                        "VINTED", title, desc, base_price, landed_cost, target, conn=conn, health_monitor=health_monitor,
+                        item_key=f"VINTED:{item_id}"
                     )
                     t["p1_end"] = time.perf_counter()
 
@@ -1103,7 +1104,8 @@ def main():
                             "VINTED", title, desc, base_price, landed_cost, False, target=target,
                             conn=conn, health_monitor=health_monitor,
                             extra_meta=f"(Marca: {brand} | Estado: {status_cond})",
-                            raw_images=raw_photos, call_type="vision", pre_cex=item["_pre_cex"]
+                            raw_images=raw_photos, call_type="vision", pre_cex=item["_pre_cex"],
+                            item_key=f"VINTED:{item_id}"
                         )
 
                         # Reintento con 3 fotos si la IA aprueba pero duda visualmente y hay más fotos disponibles
@@ -1115,7 +1117,8 @@ def main():
                                     "VINTED", title, desc, base_price, landed_cost, False, target=target,
                                     conn=conn, health_monitor=health_monitor,
                                     extra_meta=f"(Marca: {brand} | Estado: {status_cond})",
-                                    raw_images=more_photos, call_type="vision_retry", pre_cex=item["_pre_cex"]
+                                    raw_images=more_photos, call_type="vision_retry", pre_cex=item["_pre_cex"],
+                                    item_key=f"VINTED:{item_id}"
                                 )
                                 if ai_data_retry:
                                     ai_data = ai_data_retry

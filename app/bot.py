@@ -38,16 +38,18 @@ from core_engine import (
     download_item_images, enhance_and_clean_image,
     build_kit_folder_name, save_resale_kit,
     normalize_and_build_links, generate_multilingual_haggle_msg,
-    touch_heartbeat, ai_gateway_call, BudgetExceededError,
+    touch_heartbeat, ai_gateway_call, BudgetExceededError, ai_budget_snapshot,
     DEAL_STATUS_LABELS, get_deal, mark_deal_bought, create_manual_deal, cancel_deal_purchase,
     mark_deal_sold, update_deal_fields, delete_deal, undo_last_deal_change, get_portfolio_summary,
     search_deals, count_stale_alerts, purge_stale_alerts, export_deals_csv,
-    FEEDBACK_VERDICTS, FEEDBACK_REASONS, FEEDBACK_REASON_LABELS,
+    FEEDBACK_VERDICTS, FEEDBACK_REASONS, FEEDBACK_REASON_LABELS, FEEDBACK_QUICK_ACTIONS, FEEDBACK_AXES,
+    FEEDBACK_AXIS_LABELS,
     save_alert_feedback, get_latest_feedback, get_feedback_summary, export_feedback_csv,
     ALERTS_CHANNEL_ID as CORE_ALERTS_CHANNEL_ID,
     get_daily_silent_digest_deals, format_silent_digest_message,
 )
 from outcome_tracker import get_outcome_summary, export_outcomes_csv
+import ai_accounting
 
 # ==================== CONFIGURACIÓN Y VARIABLES ====================
 BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
@@ -1585,18 +1587,24 @@ def _feedback_prompt(deal, previous=None):
         if bits:
             lines.append(f"Vendedor según el sistema: {' · '.join(bits)}")
     if previous:
-        lines.append(f"ℹ️ Ya la calificaste: **{FEEDBACK_VERDICTS.get(previous['verdict'], previous['verdict'])}**. "
-                     "Si vuelves a calificar, cuenta la nueva.")
-    lines.append("\n**1.** Marca los motivos que apliquen (opcional). **2.** Pulsa el veredicto y escribe lo que viste.")
+        prev_txt = FEEDBACK_VERDICTS.get(previous['verdict'], previous['verdict'])
+        qa = FEEDBACK_QUICK_ACTIONS.get(previous.get("quick_action") or "")
+        if qa:
+            prev_txt = f"{qa['emoji']} {qa['label']}"
+        lines.append(f"ℹ️ Ya la calificaste: **{prev_txt}**. Si vuelves a calificar, cuenta la nueva (se guarda el historial).")
+    lines.append("\n**Rápido:** pulsa uno de los botones de abajo (los de error piden el motivo en un clic).\n"
+                 "**Detallado:** marca motivos en el menú y pulsa 👍/🤔/👎 para escribir una nota.")
     return "\n".join(lines)
 
 
-async def _mark_alert_message_rated(message, verdict, reasons):
+async def _mark_alert_message_rated(message, verdict, reasons, quick_action=None):
     """Añade una línea 'Calificada' al mensaje de la alerta para saber cuáles ya revisaste."""
     if message is None:
         return
     try:
-        tag = f"\n🏷️ **Calificada:** {FEEDBACK_VERDICTS.get(verdict, verdict)}"
+        qa = FEEDBACK_QUICK_ACTIONS.get(quick_action or "")
+        label = f"{qa['emoji']} {qa['label']}" if qa else FEEDBACK_VERDICTS.get(verdict, verdict)
+        tag = f"\n🏷️ **Calificada:** {label}"
         if reasons:
             tag += " · " + " ".join(FEEDBACK_REASON_LABELS.get(r, r).split(" ", 1)[0] for r in reasons[:10])
         base = _RATED_TAG_RE.sub("", message.content or "")
@@ -1605,11 +1613,25 @@ async def _mark_alert_message_rated(message, verdict, reasons):
         print(f"[WARN] No se pudo marcar la alerta como calificada: {e}")
 
 
+def _feedback_done_text(deal, verdict, reasons, note="", quick_action=None):
+    qa = FEEDBACK_QUICK_ACTIONS.get(quick_action or "")
+    label = f"{qa['emoji']} {qa['label']}" if qa else FEEDBACK_VERDICTS[verdict]
+    reasons_txt = "\n".join(f"• {FEEDBACK_REASON_LABELS.get(r, r)}" for r in reasons) or "• (sin motivos marcados)"
+    axes_txt = ""
+    if qa:
+        names = {"yes": "sí", "no": "no", "unknown": "no sé"}
+        axes_txt = "\n" + " · ".join(f"{FEEDBACK_AXIS_LABELS[a]}: **{names[qa['axes'][a]]}**" for a in FEEDBACK_AXES)
+    note_txt = f"\n📝 {note.strip()[:300]}" if (note or "").strip() else ""
+    return f"✅ Guardada: **{label}** — {_deal_name(deal)}{axes_txt}\n{reasons_txt}{note_txt}"
+
+
 class FeedbackNoteModal(OwnerOnlyModal):
-    def __init__(self, panel, verdict):
-        super().__init__(title=f"Calificar: {FEEDBACK_VERDICTS[verdict]}"[:45])
+    def __init__(self, panel, verdict, quick_action=None):
+        qa = FEEDBACK_QUICK_ACTIONS.get(quick_action or "")
+        super().__init__(title=f"Calificar: {qa['label'] if qa else FEEDBACK_VERDICTS[verdict]}"[:45])
         self.panel = panel
         self.verdict = verdict
+        self.quick_action = quick_action
         self.note_in = discord.ui.TextInput(
             label="¿Qué viste? (opcional)", style=discord.TextStyle.paragraph, required=False, max_length=1000,
             placeholder="Ej: cuenta creada ayer, 0 ventas y la pantalla sale apagada en todas las fotos",
@@ -1620,15 +1642,14 @@ class FeedbackNoteModal(OwnerOnlyModal):
     async def on_submit(self, interaction: discord.Interaction):
         reasons = list(self.panel.reasons)
         try:
-            await db_call(save_alert_feedback, self.panel.deal["deal_id"], self.verdict, reasons, self.note_in.value)
+            await db_call(save_alert_feedback, self.panel.deal["deal_id"], self.verdict, reasons, self.note_in.value,
+                          quick_action=self.quick_action)
         except ValueError as e:
             await interaction.response.send_message(f"❌ {e}", ephemeral=True)
             return
-        await _mark_alert_message_rated(self.panel.alert_message, self.verdict, reasons)
+        await _mark_alert_message_rated(self.panel.alert_message, self.verdict, reasons, self.quick_action)
         self.panel.stop()
-        reasons_txt = "\n".join(f"• {FEEDBACK_REASON_LABELS.get(r, r)}" for r in reasons) or "• (sin motivos marcados)"
-        note_txt = f"\n📝 {self.note_in.value.strip()[:300]}" if (self.note_in.value or "").strip() else ""
-        done = f"✅ Guardada: **{FEEDBACK_VERDICTS[self.verdict]}** — {_deal_name(self.panel.deal)}\n{reasons_txt}{note_txt}"
+        done = _feedback_done_text(self.panel.deal, self.verdict, reasons, self.note_in.value, self.quick_action)
         try:
             await interaction.response.edit_message(content=done[:2000], view=None)
         except Exception:
@@ -1655,6 +1676,13 @@ class FeedbackView(OwnerOnlyView):
             btn = discord.ui.Button(label=text, emoji=emoji, style=style, row=1)
             btn.callback = self._verdict_callback(verdict)
             self.add_item(btn)
+        # F0.4: flujo rápido (tres ejes sin formularios). Los de error piden el motivo en un subpanel.
+        for code, style in (("good_deal", discord.ButtonStyle.success), ("good_late", discord.ButtonStyle.secondary),
+                            ("wrong_valuation", discord.ButtonStyle.danger), ("suspicious", discord.ButtonStyle.primary)):
+            qa = FEEDBACK_QUICK_ACTIONS[code]
+            btn = discord.ui.Button(label=qa["label"][:80], emoji=qa["emoji"], style=style, row=2)
+            btn.callback = self._quick_callback(code)
+            self.add_item(btn)
 
     async def _on_select(self, interaction: discord.Interaction):
         self.reasons = list(self.select.values)
@@ -1666,6 +1694,73 @@ class FeedbackView(OwnerOnlyView):
         async def cb(interaction: discord.Interaction):
             await interaction.response.send_modal(FeedbackNoteModal(self, verdict))
         return cb
+
+    def _quick_callback(self, code):
+        async def cb(interaction: discord.Interaction):
+            qa = FEEDBACK_QUICK_ACTIONS[code]
+            if qa["reason_choices"]:
+                view = QuickReasonView(self, code)
+                await interaction.response.edit_message(content=view.prompt(), view=view)
+                return
+            await _save_quick_feedback(interaction, self, code)
+        return cb
+
+
+async def _save_quick_feedback(interaction, panel, code, note=""):
+    """Guarda una acción rápida con los motivos marcados en el panel (sin formulario)."""
+    qa = FEEDBACK_QUICK_ACTIONS[code]
+    reasons = list(panel.reasons)
+    try:
+        await db_call(save_alert_feedback, panel.deal["deal_id"], qa["verdict"], reasons, note, quick_action=code)
+    except ValueError as e:
+        await interaction.response.send_message(f"❌ {e}", ephemeral=True)
+        return
+    await _mark_alert_message_rated(panel.alert_message, qa["verdict"], reasons, code)
+    panel.stop()
+    await interaction.response.edit_message(content=_feedback_done_text(panel.deal, qa["verdict"], reasons, note, code)[:2000],
+                                            view=None)
+
+
+class QuickReasonView(OwnerOnlyView):
+    """Subpanel de «Valoración incorrecta» o «Sospechoso»: motivo concreto en un clic, nota opcional."""
+
+    def __init__(self, panel, code):
+        super().__init__(timeout=900)
+        self.deal, self.alert_message, self.code = panel.deal, panel.alert_message, code
+        self.prev_note = panel.prev_note
+        choices = FEEDBACK_QUICK_ACTIONS[code]["reason_choices"]
+        self.reasons = [r for r in panel.reasons if r in choices]
+        self.select = discord.ui.Select(
+            placeholder="¿Qué falló? (uno o varios, opcional)", min_values=0, max_values=len(choices), row=0,
+            options=[discord.SelectOption(label=FEEDBACK_REASON_LABELS[c].split(" ", 1)[1][:100], value=c,
+                                          emoji=FEEDBACK_REASON_LABELS[c].split(" ", 1)[0], default=c in self.reasons)
+                     for c in choices])
+        self.select.callback = self._on_select
+        self.add_item(self.select)
+        save = discord.ui.Button(label="Guardar", emoji="✅", style=discord.ButtonStyle.success, row=1)
+        save.callback = self._save
+        self.add_item(save)
+        note = discord.ui.Button(label="Guardar con nota", emoji="📝", style=discord.ButtonStyle.secondary, row=1)
+        note.callback = self._note
+        self.add_item(note)
+
+    def prompt(self):
+        qa = FEEDBACK_QUICK_ACTIONS[self.code]
+        return (f"{qa['emoji']} **{qa['label']}** — {_deal_name(self.deal)}\n"
+                "Marca el motivo si lo sabes y pulsa **Guardar** (o añade una nota). Lo que no sepas queda como «no sé».")
+
+    async def _on_select(self, interaction: discord.Interaction):
+        self.reasons = list(self.select.values)
+        for opt in self.select.options:
+            opt.default = opt.value in self.reasons
+        await interaction.response.edit_message(view=self)
+
+    async def _save(self, interaction: discord.Interaction):
+        await _save_quick_feedback(interaction, self, self.code)
+
+    async def _note(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(
+            FeedbackNoteModal(self, FEEDBACK_QUICK_ACTIONS[self.code]["verdict"], quick_action=self.code))
 
 
 async def _open_feedback(interaction: discord.Interaction, deal, alert_message=None):
@@ -2503,6 +2598,38 @@ def _verdict_counts_txt(counts):
     return " · ".join(f"{FEEDBACK_VERDICTS[v].split(' ', 1)[0]} {counts.get(v, 0)}" for v in FEEDBACK_VERDICTS)
 
 
+def _pct(rate):
+    return "—" if rate is None else f"{rate * 100:.0f}%"
+
+
+def _feedback_axes_lines(s):
+    """F0.4: cobertura por radar, errores de identificación, oportunidad real y rapidez (solo calificaciones con
+    ejes; las antiguas solo cuentan en los veredictos)."""
+    lines = [f"**Con ejes (F0.4):** {s['axes_rated']} · **antiguas, solo veredicto:** {s['legacy_rated']} "
+             "(no se reinterpretan)"]
+    if s["axes_rated"]:
+        ax = s["axes"]
+
+        def _counts(a):
+            return f"sí {ax[a]['yes']} · no {ax[a]['no']} · no sé {ax[a]['unknown']}"
+        lines += [f"• Identificación/valoración correcta: **{_pct(s['identification_ok_rate'])}** ({_counts('identification_ok')})",
+                  f"• Oportunidad real: **{_pct(s['opportunity_real_rate'])}** ({_counts('opportunity_real')})",
+                  f"• A tiempo: **{_pct(s['on_time_rate'])}** ({_counts('on_time')})"]
+        d = s["median_alert_delay_min"]
+        if d.get("yes") is not None or d.get("no") is not None:
+            fmt = (lambda v: "—" if v is None else f"{v:.0f} min")
+            lines.append(f"• Retraso publicación→alerta (mediana): a tiempo {fmt(d.get('yes'))} · tarde {fmt(d.get('no'))}")
+        errs = sorted(s["identification_error_reasons"].items(), key=lambda kv: -kv[1])[:5]
+        if errs:
+            lines.append("• Errores de identificación: " + ", ".join(f"{FEEDBACK_REASON_LABELS.get(c, c)} {n}" for c, n in errs))
+    cov = sorted(s["coverage_by_radar"].items(), key=lambda kv: -kv[1]["alerts"])[:6]
+    if cov:
+        lines.append("**Cobertura por radar** (calificadas / alertas):")
+        lines += [f"• {str(r)[:50]}: {c['rated']}/{c['alerts']}" + (f" ({c['pct']:.0f}%)" if c["pct"] is not None else "")
+                  for r, c in cov]
+    return lines
+
+
 @bot.tree.command(name="calificaciones", description="Resumen de tus calificaciones de alertas y CSV completo para el análisis")
 @app_commands.describe(dias="Solo los últimos N días (0 = todo)")
 async def slash_calificaciones(interaction: discord.Interaction, dias: int = 0):
@@ -2526,6 +2653,8 @@ async def slash_calificaciones(interaction: discord.Interaction, dias: int = 0):
     if radars:
         lines.append("**Radares más calificados:**")
         lines += [f"• {str(r)[:60]}: {_verdict_counts_txt(c)}" for r, c in radars]
+        lines.append("")
+    lines += _feedback_axes_lines(s)
     embed = discord.Embed(title="📝 Auditoría de alertas (Nivel 1)", description="\n".join(lines)[:4000], color=0x9B59B6)
     embed.set_footer(text="El CSV incluye todas las calificaciones con notas, vendedor y lo que estimó el sistema")
     data = io.BytesIO(("﻿" + csv_text).encode("utf-8"))
@@ -2739,8 +2868,13 @@ def _fetch_estado_data():
         c.execute("SELECT COUNT(*) FROM ai_prescreen_cache")
         prescreen_cnt = c.fetchone()[0]
 
-        c.execute("SELECT COALESCE(SUM(usd), 0.0), COUNT(*) FROM ai_cost_log WHERE created_at >= datetime('now', 'start of day')")
-        today_ai_cost, today_ai_calls = c.fetchone()
+        # Mismo día (Madrid) y misma suma que el cortafuegos de presupuesto
+        budget = ai_budget_snapshot(conn)
+        today_ai_cost = budget["today"]
+        day_bounds = ai_accounting.local_day_bounds_utc(
+            datetime.now(ZoneInfo("Europe/Madrid")))[1]
+        today_ai_calls = c.execute("SELECT COUNT(*) FROM ai_cost_log WHERE created_at >= ? AND created_at < ?",
+                                   day_bounds).fetchone()[0]
 
         c.execute(
             """SELECT platform, identified_model, price, net_profit, deal_score, item_url, COALESCE(deal_type, 'direct_chollo'), COALESCE(recommended_offer, 0)
@@ -2780,7 +2914,7 @@ async def slash_estado(interaction: discord.Interaction):
             f"🎯 **Radares Activos:** `{active_radars}/{len(cfg.get('targets', []))}` | "
             f"🏪 **CeX (Espejo/Caché):** `{mirror_cnt}` / `{cex_cnt}` | "
             f"🤖 **Pre-filtro IA en Caché:** `{prescreen_cnt}`\n"
-            f"💰 **Gasto IA Hoy:** `${today_ai_cost:.4f}` ({today_ai_calls} llamadas) | "
+            f"💰 **Gasto IA Hoy (Madrid):** `${today_ai_cost:.4f}` ({today_ai_calls} intentos) · `/costes` | "
             f"📁 **Kits en Disco:** `{kits_cnt}`\n\n"
             f"📊 **Base de Datos Multi-Mercado (`sniper.db` WAL):**\n" + "\n".join(plat_lines)
         )
@@ -2814,6 +2948,34 @@ def _fetch_stats_fraude():
     finally:
         conn.close()
     return total_hashes, rejected_prescreen, fraud_log_count, recent_rejections
+
+
+def _fetch_cost_report(days):
+    """Informe de coste (F0.3) con las mismas cifras que el cortafuegos. Solo lectura."""
+    conn = get_db()
+    try:
+        billing = os.path.join(os.path.dirname(DB_PATH) or ".", "ai_billing.json")
+        rep = ai_accounting.build_cost_report(conn, days=days, budget=ai_budget_snapshot(conn),
+                                              statements=ai_accounting.load_statements(billing))
+        return ai_accounting.render_cost_report(rep, max_rows=6)
+    finally:
+        conn.close()
+
+
+@bot.tree.command(name="costes", description="Coste de IA: presupuesto, ventana reciente, histórico y conciliación")
+@app_commands.describe(dias="Ventana reciente en días (1-60, por defecto 7)")
+async def slash_costes(interaction: discord.Interaction, dias: int = 7):
+    days = min(60, max(1, int(dias or 7)))
+    text = await asyncio.to_thread(_fetch_cost_report, days)
+    # Un embed admite 4.096 caracteres (6.000 entre todos): lo que no quepa va completo en un adjunto.
+    head = text if len(text) <= 3900 else text[:text.rfind("\n", 0, 3800)] + "\n… (informe completo en el adjunto)"
+    embed = discord.Embed(title="💸 Coste de IA", description=head, color=0xF39C12)
+    if len(text) > 3900:
+        data = io.BytesIO(text.encode("utf-8"))
+        await interaction.response.send_message(embed=embed, file=discord.File(data, filename="costes_ia.md"),
+                                                ephemeral=True)
+    else:
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 @bot.tree.command(name="stats_fraude", description="Métricas de fotos hasheadas, descartes por IA y bloqueos antifraude")
@@ -2931,7 +3093,7 @@ async def slash_ayuda(interaction: discord.Interaction):
             "**En cada alerta de chollo:**\n"
             "• **✅ ¡Comprado!** abre un formulario con el precio pagado (ya relleno) y notas. Queda en tu cartera con una ficha y sus botones.\n"
             "• **📋 Mensajes** te da el texto de oferta en ES/FR/IT. **📊 Grados CeX** muestra los precios de CeX en vivo. **🚫 Descartar** borra el aviso.\n"
-            "• **📝 Calificar**: veredicto (👍/🤔/👎), motivos y nota. `/calificar` para alertas antiguas y `/calificaciones` para ver el resumen y bajar el CSV.\n"
+            "• **📝 Calificar**: botones rápidos (buen chollo, buen chollo pero tarde, valoración incorrecta, sospechoso) o el veredicto clásico (👍/🤔/👎) con motivos y nota. `/calificar` para alertas antiguas y `/calificaciones` para ver cobertura, errores, oportunidad y rapidez.\n"
             "• `/resultados`: qué alertas se vendieron y en cuánto tiempo, y el retraso real de las alertas (se mide solo).\n\n"
             "**En la ficha de una compra:**\n"
             "• **📝 Crear anuncio de reventa**, **💰 Vendido** (con comisiones), **✏️ Editar**,\n"
@@ -2946,7 +3108,8 @@ async def slash_ayuda(interaction: discord.Interaction):
             "**Mantenimiento:**\n"
             "• `/limpiar_alertas`: borra alertas viejas que nunca compraste.\n"
             "• `/purgar_vistas`: fuerza a reescanear anuncios recientes.\n"
-            "• `/estado` y `/stats_fraude`: salud de los escáneres y del antifraude.\n\n"
+            "• `/estado` y `/stats_fraude`: salud de los escáneres y del antifraude.\n"
+            "• `/costes`: coste de IA (presupuesto, últimos días, histórico y conciliación con la factura).\n\n"
             "**Herramientas:** `/tasar` (CeX + IA), `/radares` (editar radares), `/kits` (anuncios de reventa), `/guia` (fotos)."
         )
     )

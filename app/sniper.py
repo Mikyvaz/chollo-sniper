@@ -716,7 +716,8 @@ def main():
                     # PUERTA 1: Criba ultra-ligera por texto (0 imágenes, 0 thinking tokens)
                     t["p1"] = time.perf_counter()
                     ps_decision, ps_reason, ps_conf, from_cache = prescreen_item_text(
-                        "WALLAPOP", title, desc, price, landed_cost, target, conn=conn, health_monitor=health_monitor
+                        "WALLAPOP", title, desc, price, landed_cost, target, conn=conn, health_monitor=health_monitor,
+                        item_key=f"WALLAPOP:{item_id}"
                     )
                     t["p1_end"] = time.perf_counter()
 
@@ -809,7 +810,8 @@ def main():
                         t["vision"] = time.perf_counter()
                         ai_data = analyze_and_generate_kit(
                             "WALLAPOP", title, desc, price, landed_cost, is_foreign, target=target,
-                            conn=conn, health_monitor=health_monitor, raw_images=raw_photos, call_type="vision", pre_cex=item["_pre_cex"]
+                            conn=conn, health_monitor=health_monitor, raw_images=raw_photos, call_type="vision", pre_cex=item["_pre_cex"],
+                            item_key=f"WALLAPOP:{item_id}"
                         )
 
                         # Reintento con 3 fotos si la IA aprueba pero duda visualmente y hay más fotos disponibles
@@ -819,7 +821,8 @@ def main():
                             if len(more_photos) > 1:
                                 ai_data_retry = analyze_and_generate_kit(
                                     "WALLAPOP", title, desc, price, landed_cost, is_foreign, target=target,
-                                    conn=conn, health_monitor=health_monitor, raw_images=more_photos, call_type="vision_retry", pre_cex=item["_pre_cex"]
+                                    conn=conn, health_monitor=health_monitor, raw_images=more_photos, call_type="vision_retry", pre_cex=item["_pre_cex"],
+                                    item_key=f"WALLAPOP:{item_id}"
                                 )
                                 if ai_data_retry:
                                     ai_data = ai_data_retry
