@@ -26,8 +26,8 @@ services:
       # S0.1: configuración en vivo en data/ (editable por el bot, sin versionar; ver tools/config_diff.py)
       - CONFIG_PATH=/app/data/config.json
       - CONFIG_HISTORY_DIR=/app/data/config_history
-      # Tope mensual de IA decidido por el usuario el 17/11/2026 (prevalece sobre .env)
-      - AI_MONTHLY_BUDGET_USD=3
+      # Tope mensual de IA: 5 USD, aprobado por el propietario el 10/12/2026 (prevalece sobre .env; el diario sale de .env)
+      - AI_MONTHLY_BUDGET_USD=5
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
@@ -65,7 +65,7 @@ services:
       # S0.1: configuración en vivo en data/ (editable por el bot, sin versionar; ver tools/config_diff.py)
       - CONFIG_PATH=/app/data/config.json
       - CONFIG_HISTORY_DIR=/app/data/config_history
-      - AI_MONTHLY_BUDGET_USD=3
+      - AI_MONTHLY_BUDGET_USD=5
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
@@ -103,7 +103,7 @@ services:
       - CONFIG_HISTORY_DIR=/app/data/config_history
       - LANG=C.UTF-8
       - LC_ALL=C.UTF-8
-      - AI_MONTHLY_BUDGET_USD=3
+      - AI_MONTHLY_BUDGET_USD=5
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
@@ -142,7 +142,7 @@ services:
       - CONFIG_PATH=/app/data/config.json
       - CONFIG_HISTORY_DIR=/app/data/config_history
       - OUTCOME_BACKFILL_DAYS=14
-      - AI_MONTHLY_BUDGET_USD=3
+      - AI_MONTHLY_BUDGET_USD=5
     volumes:
       - ./data:/app/data
       - ./app/antiban.py:/app/antiban.py:ro
