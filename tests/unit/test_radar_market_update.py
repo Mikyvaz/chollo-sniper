@@ -58,7 +58,7 @@ class TestReloadKeepsOfferZone(unittest.TestCase):
 
     def test_scanners_pass_load_config_as_loader(self):
         for fname in ("sniper.py", "vinted_sniper.py"):
-            with open(os.path.join(ROOT, fname), encoding="utf-8") as fh:
+            with open(os.path.join(ROOT, "app", fname), encoding="utf-8") as fh:
                 self.assertIn("config_loader=load_config", fh.read(), fname)
 
 

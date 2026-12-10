@@ -1,8 +1,9 @@
 """Cada módulo local importado por el código de producción debe llegar a los contenedores.
 
-Los servicios montan los .py como volúmenes (docker-compose.yml) y el Dockerfile los copia. Un módulo
-nuevo (p. ej. text_rules.py) que se importe pero no esté en ambos hace caer el servicio con
-ModuleNotFoundError al reiniciar.
+El código vive en app/ y en el contenedor queda plano en /app. Los servicios montan los .py como
+volúmenes (docker-compose.yml) y el Dockerfile copia app/*.py. Un módulo nuevo (p. ej. text_rules.py)
+que se importe pero no esté montado hace caer el servicio con ModuleNotFoundError al reiniciar, y un
+volumen cuyo origen no existe hace que Docker monte un directorio vacío en lugar del módulo.
 """
 import ast
 import os
@@ -12,14 +13,16 @@ import unittest
 import _harness  # noqa: F401  (debe ir primero)
 
 ROOT = _harness._ROOT
+APP = _harness._APP
 
 
 def _root_modules():
-    return {f[:-3] for f in os.listdir(ROOT) if f.endswith(".py")}
+    return {f[:-3] for f in os.listdir(APP) if f.endswith(".py")}
 
 
 def _read(name):
-    with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+    base = APP if name.endswith(".py") and "/" not in name else ROOT
+    with open(os.path.join(base, name), encoding="utf-8") as fh:
         return fh.read()
 
 
@@ -57,7 +60,7 @@ def _compose_services():
         c = re.match(r"^\s+command:.*?([\w]+)\.py", line)
         if cur is not None and c:
             cur.add("@" + c.group(1))
-        v = re.match(r"^\s+-\s+\./([\w]+)\.py:/app/\1\.py(?::ro)?\s*$", line)
+        v = re.match(r"^\s+-\s+\./app/([\w]+)\.py:/app/\1\.py(?::ro)?\s*$", line)
         if cur is not None and v:
             cur.add(v.group(1))
     return services
@@ -67,8 +70,16 @@ def _dockerfile_copied():
     copied = set()
     for line in _read("Dockerfile").splitlines():
         if line.startswith("COPY "):
-            copied |= {t[:-3] for t in line.split()[1:-1] if t.endswith(".py")}
+            for t in line.split()[1:-1]:
+                if t == "app/*.py":
+                    copied |= _root_modules()
+                elif t.endswith(".py"):
+                    copied.add(os.path.basename(t)[:-3])
     return copied
+
+
+def _compose_bind_sources():
+    return re.findall(r"^\s+-\s+(\./[^:\s]+):", _read("docker-compose.yml"), re.MULTILINE)
 
 
 EXPECTED_SERVICES = {"wallapop-sniper", "vinted-sniper", "relister-bot", "outcome-tracker"}
@@ -105,6 +116,15 @@ class TestModulosDesplegados(unittest.TestCase):
             missing = _local_imports(mod, local) - copied
             with self.subTest(modulo=mod):
                 self.assertFalse(missing, f"{mod}.py importa {sorted(missing)} que el Dockerfile no copia")
+
+    def test_volumenes_de_compose_existen(self):
+        sources = _compose_bind_sources()
+        self.assertTrue(sources)
+        for src in sources:
+            if src in ("./data", "./kits"):
+                continue  # estado de producción, no está en el repositorio
+            with self.subTest(origen=src):
+                self.assertTrue(os.path.exists(os.path.join(ROOT, src)), f"{src} no existe: Docker montaría un directorio vacío")
 
     def test_text_rules_desplegado(self):
         self.assertIn("text_rules", _dockerfile_copied())

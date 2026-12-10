@@ -31,15 +31,15 @@ services:
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
-      - ./antiban.py:/app/antiban.py:ro
-      - ./http_client.py:/app/http_client.py:ro
-      - ./core_engine.py:/app/core_engine.py:ro
-      - ./fraud_signals.py:/app/fraud_signals.py:ro
-      - ./text_rules.py:/app/text_rules.py:ro
-      - ./logger.py:/app/logger.py:ro
-      - ./sniper.py:/app/sniper.py:ro
-      - ./bot.py:/app/bot.py:ro
-      - ./healthcheck.py:/app/healthcheck.py:ro
+      - ./app/antiban.py:/app/antiban.py:ro
+      - ./app/http_client.py:/app/http_client.py:ro
+      - ./app/core_engine.py:/app/core_engine.py:ro
+      - ./app/fraud_signals.py:/app/fraud_signals.py:ro
+      - ./app/text_rules.py:/app/text_rules.py:ro
+      - ./app/logger.py:/app/logger.py:ro
+      - ./app/sniper.py:/app/sniper.py:ro
+      - ./app/bot.py:/app/bot.py:ro
+      - ./app/healthcheck.py:/app/healthcheck.py:ro
       - ./tools:/app/tools:ro
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
@@ -67,14 +67,14 @@ services:
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
-      - ./antiban.py:/app/antiban.py:ro
-      - ./http_client.py:/app/http_client.py:ro
-      - ./core_engine.py:/app/core_engine.py:ro
-      - ./fraud_signals.py:/app/fraud_signals.py:ro
-      - ./text_rules.py:/app/text_rules.py:ro
-      - ./logger.py:/app/logger.py:ro
-      - ./vinted_sniper.py:/app/vinted_sniper.py:ro
-      - ./healthcheck.py:/app/healthcheck.py:ro
+      - ./app/antiban.py:/app/antiban.py:ro
+      - ./app/http_client.py:/app/http_client.py:ro
+      - ./app/core_engine.py:/app/core_engine.py:ro
+      - ./app/fraud_signals.py:/app/fraud_signals.py:ro
+      - ./app/text_rules.py:/app/text_rules.py:ro
+      - ./app/logger.py:/app/logger.py:ro
+      - ./app/vinted_sniper.py:/app/vinted_sniper.py:ro
+      - ./app/healthcheck.py:/app/healthcheck.py:ro
       - ./tools:/app/tools:ro
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
@@ -103,15 +103,15 @@ services:
     volumes:
       - ./data:/app/data
       - ./kits:/app/kits
-      - ./antiban.py:/app/antiban.py:ro
-      - ./http_client.py:/app/http_client.py:ro
-      - ./core_engine.py:/app/core_engine.py:ro
-      - ./fraud_signals.py:/app/fraud_signals.py:ro
-      - ./text_rules.py:/app/text_rules.py:ro
-      - ./logger.py:/app/logger.py:ro
-      - ./bot.py:/app/bot.py:ro
-      - ./outcome_tracker.py:/app/outcome_tracker.py:ro
-      - ./healthcheck.py:/app/healthcheck.py:ro
+      - ./app/antiban.py:/app/antiban.py:ro
+      - ./app/http_client.py:/app/http_client.py:ro
+      - ./app/core_engine.py:/app/core_engine.py:ro
+      - ./app/fraud_signals.py:/app/fraud_signals.py:ro
+      - ./app/text_rules.py:/app/text_rules.py:ro
+      - ./app/logger.py:/app/logger.py:ro
+      - ./app/bot.py:/app/bot.py:ro
+      - ./app/outcome_tracker.py:/app/outcome_tracker.py:ro
+      - ./app/healthcheck.py:/app/healthcheck.py:ro
       - ./tools:/app/tools:ro
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
@@ -139,14 +139,14 @@ services:
       - AI_MONTHLY_BUDGET_USD=3
     volumes:
       - ./data:/app/data
-      - ./antiban.py:/app/antiban.py:ro
-      - ./http_client.py:/app/http_client.py:ro
-      - ./core_engine.py:/app/core_engine.py:ro
-      - ./fraud_signals.py:/app/fraud_signals.py:ro
-      - ./text_rules.py:/app/text_rules.py:ro
-      - ./logger.py:/app/logger.py:ro
-      - ./outcome_tracker.py:/app/outcome_tracker.py:ro
-      - ./healthcheck.py:/app/healthcheck.py:ro
+      - ./app/antiban.py:/app/antiban.py:ro
+      - ./app/http_client.py:/app/http_client.py:ro
+      - ./app/core_engine.py:/app/core_engine.py:ro
+      - ./app/fraud_signals.py:/app/fraud_signals.py:ro
+      - ./app/text_rules.py:/app/text_rules.py:ro
+      - ./app/logger.py:/app/logger.py:ro
+      - ./app/outcome_tracker.py:/app/outcome_tracker.py:ro
+      - ./app/healthcheck.py:/app/healthcheck.py:ro
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 30s

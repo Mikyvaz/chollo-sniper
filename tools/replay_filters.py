@@ -13,7 +13,8 @@ import sqlite3
 import sys
 
 assert os.environ.get("SNIPER_ISOLATED") == "1", "Ejecuta con tools/run_isolated.sh"
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(_ROOT, "app") if os.path.isdir(os.path.join(_ROOT, "app")) else _ROOT)
 
 import core_engine as ce  # noqa: E402
 

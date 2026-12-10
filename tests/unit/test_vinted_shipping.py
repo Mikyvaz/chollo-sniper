@@ -63,7 +63,7 @@ class TestVintedShipping(unittest.TestCase):
 
     def test_vinted_sniper_recalculates_after_fetch_item_details(self):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(root, "vinted_sniper.py"), encoding="utf-8") as f:
+        with open(os.path.join(root, "app", "vinted_sniper.py"), encoding="utf-8") as f:
             src = f.read()
 
         idx_details = src.index("vinted.fetch_item_details(")

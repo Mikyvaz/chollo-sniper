@@ -20,7 +20,8 @@ for _k in list(os.environ):
 # Permite importar los módulos del proyecto y este mismo arnés.
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(os.path.dirname(_HERE))
-for _p in (_HERE, _ROOT):
+_APP = os.path.join(_ROOT, "app")  # código de los servicios (en el contenedor, /app)
+for _p in (_HERE, _ROOT, _APP):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

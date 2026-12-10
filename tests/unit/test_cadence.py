@@ -427,7 +427,7 @@ class TestAdaptiveCadence(unittest.TestCase):
         self.assertEqual(parse_adaptive_config({"adaptive": {"alert_bonus": 999}})["alert_bonus"], 50.0)
         for fname in ("sniper.py", "vinted_sniper.py"):
             root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            with open(os.path.join(root, fname), "r", encoding="utf-8") as fh:
+            with open(os.path.join(root, "app", fname), "r", encoding="utf-8") as fh:
                 src = fh.read()
             self.assertIn("scheduler.yield_score(target_candidates, target_alerts)", src, fname)
 

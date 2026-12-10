@@ -301,7 +301,7 @@ class TestSemanticDedupSeller(unittest.TestCase):
 
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         for fname in ("sniper.py", "vinted_sniper.py"):
-            with open(os.path.join(root, fname), "r", encoding="utf-8") as fh:
+            with open(os.path.join(root, "app", fname), "r", encoding="utf-8") as fh:
                 src = fh.read()
             self.assertIn("evaluate_semantic_duplicate(", src, f"{fname} must call evaluate_semantic_duplicate")
             self.assertIn("make_image_hash_prefetcher(", src, f"{fname} must call make_image_hash_prefetcher")

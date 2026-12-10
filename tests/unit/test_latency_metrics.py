@@ -186,7 +186,7 @@ class TestLatencyAndMetrics(unittest.TestCase):
     def test_scanners_instrumented_with_item_pipeline(self):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         for fname in ("sniper.py", "vinted_sniper.py"):
-            with open(os.path.join(root, fname), "r", encoding="utf-8") as fh:
+            with open(os.path.join(root, "app", fname), "r", encoding="utf-8") as fh:
                 src = fh.read()
             self.assertIn("item_pipeline", src, f"{fname} debe emitir métrica item_pipeline")
             for stage in ("fetch", "filters", "enrich", "p1", "image", "vision", "cex", "alert"):

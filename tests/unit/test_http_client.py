@@ -140,7 +140,7 @@ class TestHttpClient(unittest.TestCase):
         with open(os.path.join(root, "Dockerfile"), encoding="utf-8") as fh:
             df = fh.read()
         self.assertIn("requirements.txt", df)
-        self.assertIn("http_client.py", df)
+        self.assertIn("COPY app/*.py /app/", df)  # incluye http_client.py
 
 
 if __name__ == "__main__":

@@ -21,5 +21,5 @@ fi
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$REPO":/src:ro -v "$WORK":/work -w /src \
   -e DB_PATH=/work/test.db -e CONFIG_PATH=/src/config.json -e KITS_DIR=/work/kits -e LOG_DIR=/work/logs \
-  -e HOME=/work -e TZ=Europe/Madrid -e PYTHONPATH=/src -e PYTHONDONTWRITEBYTECODE=1 -e SNIPER_ISOLATED=1 \
+  -e HOME=/work -e TZ=Europe/Madrid -e PYTHONPATH=/src/app:/src -e PYTHONDONTWRITEBYTECODE=1 -e SNIPER_ISOLATED=1 \
   --entrypoint python "$IMAGE" "$@"
