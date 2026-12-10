@@ -25,7 +25,7 @@ from logger import setup_logger, log_metric, compute_pipeline_ms
 import evaluation_state as evs
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL, PROXY_URL, LOCAL_KEYWORDS, CONFIG_PATH,
-    init_db, load_config, purge_old_kits, run_db_maintenance, sync_cex_catalog_mirror,
+    init_db, load_config, purge_old_kits, run_db_maintenance, maybe_sync_cex_mirror,
     check_item_seen_or_dropped, is_duplicate_recent_deal, listing_seller_id, mark_item_seen, count_platform_seen,
     passes_filters, fetch_cex_live, download_item_images,
     analyze_and_generate_kit, evaluate_deal_math_and_score,
@@ -478,8 +478,8 @@ def main():
         if time.time() - last_kit_purge > 21600:
             purge_old_kits(max_days=30)
             run_db_maintenance(conn)
-            threading.Thread(target=sync_cex_catalog_mirror, daemon=True).start()
             last_kit_purge = time.time()
+        maybe_sync_cex_mirror(conn)  # 4A.2: según la última sincronización correcta en la BD, no según el arranque
 
         if scheduler.reload_if_changed():
             config = scheduler.config

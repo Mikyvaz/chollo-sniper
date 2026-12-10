@@ -811,48 +811,12 @@ def init_db(conn=None):
     except Exception as e:
         print(f"[WARN] Tablas de histórico de aprendizaje: {e}")
 
-    # Pre-calentar espejo CeX en segundo plano con control de lockfile para evitar tormenta x4
+    # 4A.2: el espejo CeX ya no se sincroniza al arrancar; lo programa maybe_sync_cex_mirror (wallapop-sniper)
+    # según la última sincronización correcta guardada en cex_sync_runs
     try:
-        lock_dir = os.path.dirname(DB_PATH) or "."
-        lock_path = os.path.join(lock_dir, "cex_sync.lock")
-        should_sync = True
-        if os.path.exists(lock_path):
-            try:
-                mtime = os.path.getmtime(lock_path)
-                if time.time() - mtime < 600:
-                    should_sync = False
-            except OSError:
-                pass
-
-        if should_sync:
-            try:
-                with open(lock_path, "w") as f:
-                    f.write(str(time.time()))
-            except Exception:
-                pass
-
-            def _bg_sync_cex_mirror():
-                bg_conn = None
-                try:
-                    bg_conn = get_db()
-                    sync_cex_catalog_mirror(bg_conn)
-                except Exception:
-                    pass
-                finally:
-                    if bg_conn:
-                        try:
-                            bg_conn.close()
-                        except Exception:
-                            pass
-                    try:
-                        if os.path.exists(lock_path):
-                            os.remove(lock_path)
-                    except Exception:
-                        pass
-
-            threading.Thread(target=_bg_sync_cex_mirror, daemon=True).start()
-    except Exception:
-        pass
+        ensure_cex_sync_table(conn)
+    except sqlite3.OperationalError as e:
+        print(f"[WARN] cex_sync_runs: {e}")
 
     return conn
 
@@ -3611,91 +3575,199 @@ def _score_cex_candidate(box_or_boxes, clean_q="", radar_id="generic", full_ctx=
     return 0.0
 
 
-def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None) -> int:
-    """
-    Pre-calienta y sincroniza el espejo local de fichas CeX España en SQLite (cex_catalog_mirror).
-    Si no han pasado más de 12 horas desde la última sincronización y force=False, no hace nada.
-    Si force=True o han pasado >= 12 horas, consulta Algolia (hitsPerPage=50) para las 12 queries
-    maestras e inserta/actualiza las fichas en cex_catalog_mirror.
-    Devuelve el número total de fichas sincronizadas.
-    """
-    should_close = False
-    if conn is None:
-        conn = get_db()
-        should_close = True
+# ---- Sincronización del espejo CeX (4A.2): programada por la última sincronización CORRECTA guardada en la BD ----
+# Política (sin más peticiones que antes): una sincronización completa (15 consultas) cada 12 h contadas desde la
+# última correcta, no desde el arranque del contenedor; ningún reinicio la adelanta ni la retrasa. Si alguna
+# consulta falla, la sincronización es parcial: se guardan las fichas de las consultas correctas, no se purga nada
+# y se reintentan SOLO las fallidas a las 2 h y a las 4 h; después se espera al ciclo siguiente. Concesión en la BD
+# (una sola sincronización a la vez entre los cuatro contenedores) y ninguna transacción abierta durante la red.
+# Antes (hasta 4A.1): intento en cada arranque de cualquier servicio (bloqueo por fichero) y cada 6 h desde el
+# arranque de wallapop-sniper, con «al día» = cualquier ficha escrita en las últimas 12 h, aunque fuera parcial.
+CEX_SYNC_INTERVAL_S = 12 * 3600.0
+CEX_SYNC_RETRY_S = (2 * 3600.0, 4 * 3600.0)
+CEX_SYNC_LEASE_S = 15 * 60.0
+CEX_SYNC_CHECK_S = 300.0
+CEX_PURGE_DAYS = 7
+_cex_sync_last_check = 0.0
+_cex_sync_running = threading.Lock()
 
+CEX_SYNC_RUNS_SQL = """CREATE TABLE IF NOT EXISTS cex_sync_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner TEXT,
+    mode TEXT,
+    status TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    heartbeat_at REAL,
+    finished_at REAL,
+    duration_s REAL,
+    queries_total INTEGER,
+    queries_ok INTEGER,
+    queries_failed INTEGER,
+    failed_queries TEXT,
+    rows_written INTEGER,
+    mirror_rows INTEGER,
+    purged INTEGER,
+    error TEXT
+)"""
+
+
+def ensure_cex_sync_table(conn):
+    conn.execute(CEX_SYNC_RUNS_SQL)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cex_sync_runs ON cex_sync_runs(status, finished_at)")
+    conn.commit()
+
+
+def _last_cex_ok(conn):
+    """Fin de la última sincronización correcta (epoch). Sin registro (primer arranque con 4A.2): la ficha más
+    reciente del espejo si hay al menos 100, para no repetir la sincronización que ya hizo 4A.1."""
+    row = conn.execute("SELECT MAX(finished_at) FROM cex_sync_runs WHERE status = 'ok'").fetchone()
+    if row and row[0]:
+        return float(row[0])
+    if conn.execute("SELECT COUNT(*) FROM cex_sync_runs").fetchone()[0]:
+        return None
     try:
-        c = conn.cursor()
-        if not force:
-            try:
-                c.execute("""
-                    SELECT count(*), max(last_synced)
-                    FROM cex_catalog_mirror
-                    WHERE last_synced >= datetime('now', '-12 hours')
-                """)
-                row = c.fetchone()
-                if row and row[0] > 0:
-                    return 0
-            except Exception:
-                pass
+        n, last = conn.execute("SELECT COUNT(*), MAX(last_synced) FROM cex_catalog_mirror").fetchone()
+        if n >= 100 and last:
+            return datetime.strptime(last, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    except (sqlite3.OperationalError, ValueError, TypeError):
+        pass
+    return None
 
-        queries_to_sync = master_queries if master_queries is not None else CEX_MASTER_QUERIES
-        url = "https://search.webuy.io/1/indexes/prod_cex_es/query"
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "Origin": "https://es.webuy.com",
-            "Referer": "https://es.webuy.com/"
-        }
-        proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
 
-        total_synced = 0
-        for q in queries_to_sync:
-            try:
-                r = cex_client.post(
-                    url,
-                    json={"query": q, "hitsPerPage": 50},
-                    headers=headers,
-                    proxies=proxies,
-                    timeout=12
-                )
-                if r.status_code != 200:
-                    continue
-
-                hits = r.json().get("hits", [])
-                for h in hits:
-                    box_id = str(h.get("boxId") or "").strip()
-                    if not box_id:
-                        continue
-                    bname = str(h.get("boxName") or "").strip()
-                    cat = str(h.get("categoryFriendlyName") or "").strip()
-                    cash = float(h.get("cashPriceCalculated") or h.get("cashBuyPrice") or h.get("cashPrice") or 0.0)
-                    voucher = float(h.get("exchangePriceCalculated") or h.get("exchangePrice") or 0.0)
-                    sell = float(h.get("sellPrice") or 0.0)
-
-                    if cash <= 0 and sell <= 0:
-                        continue
-
-                    c.execute("""
-                        INSERT OR REPLACE INTO cex_catalog_mirror
-                        (box_id, box_name, category_name, cash_price, voucher_price, sell_price, last_synced)
-                        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-                    """, (box_id, bname, cat, cash, voucher, sell))
-                    total_synced += 1
-
-                conn.commit()
-            except Exception as e:
-                print(f"[WARN] Error sincronizando CeX mirror para '{q}': {e}")
-
+def cex_sync_plan(conn, now=None, master_queries=None):
+    """¿Toca sincronizar? Devuelve (modo, consultas): ('full', todas), ('retry', fallidas) o (None, [])."""
+    now = time.time() if now is None else float(now)
+    queries = list(master_queries if master_queries is not None else CEX_MASTER_QUERIES)
+    last_ok = _last_cex_ok(conn)
+    if last_ok is None or now - last_ok >= CEX_SYNC_INTERVAL_S:
+        # Reintentos de la sincronización parcial de este ciclo
+        since = last_ok or 0.0
+        rows = conn.execute("SELECT status, finished_at, failed_queries, mode FROM cex_sync_runs "
+                            "WHERE status IN ('partial', 'error') AND finished_at > ? ORDER BY id",
+                            (max(since, now - CEX_SYNC_INTERVAL_S),)).fetchall()
+        if not rows:
+            return "full", queries
+        retries = len(rows) - 1  # intentos tras el primer fallo del ciclo
+        last_status, last_end, failed, _mode = rows[-1]
+        if retries >= len(CEX_SYNC_RETRY_S):
+            # Reintentos agotados: la siguiente completa, 12 h después del primer fallo del ciclo
+            return ("full", queries) if now - float(rows[0][1]) >= CEX_SYNC_INTERVAL_S else (None, [])
+        if now - float(last_end) < CEX_SYNC_RETRY_S[retries]:
+            return None, []
         try:
-            c.execute("DELETE FROM cex_catalog_mirror WHERE last_synced < datetime('now', '-7 days')")
-            conn.commit()
-        except Exception as e:
-            print(f"[WARN] Purga del espejo CeX: {e}")
+            failed = [q for q in json.loads(failed or "[]") if q in queries]
+        except ValueError:
+            failed = []
+        return ("retry", failed) if (last_status == "partial" and failed) else ("full", queries)
+    return None, []
 
-        return total_synced
+
+def _begin_cex_sync(conn, owner, mode, n_queries, now):
+    """Concesión en la BD: None si otra sincronización sigue viva. Una abandonada (sin latido) se cierra como error."""
+    with _outbox.atomic(conn):
+        conn.execute("UPDATE cex_sync_runs SET status = 'error', error = 'abandonada', finished_at = ? "
+                     "WHERE status = 'running' AND heartbeat_at < ?", (now, now - CEX_SYNC_LEASE_S))
+        if conn.execute("SELECT 1 FROM cex_sync_runs WHERE status = 'running'").fetchone():
+            return None
+        cur = conn.execute("INSERT INTO cex_sync_runs (owner, mode, status, started_at, heartbeat_at, queries_total)"
+                           " VALUES (?, ?, 'running', ?, ?, ?)", (owner, mode, now, now, n_queries))
+        return cur.lastrowid
+
+
+def _fetch_cex_master_query(q):
+    """Una consulta maestra a Algolia (red, sin BD). Devuelve (hits normalizados, error o '')."""
+    url = "https://search.webuy.io/1/indexes/prod_cex_es/query"
+    headers = {"Content-Type": "application/json", "Accept": "application/json",
+               "Origin": "https://es.webuy.com", "Referer": "https://es.webuy.com/"}
+    proxies = {"http": PROXY_URL, "https": PROXY_URL} if PROXY_URL else None
+    try:
+        r = cex_client.post(url, json={"query": q, "hitsPerPage": 50}, headers=headers, proxies=proxies, timeout=12)
     except Exception as e:
-        print(f"[WARN] sync_cex_catalog_mirror general error: {e}")
+        return None, f"{type(e).__name__}"
+    if r.status_code != 200:
+        return None, f"HTTP {r.status_code}"
+    try:
+        hits = r.json().get("hits", [])
+    except Exception as e:
+        return None, f"JSON {type(e).__name__}"
+    rows = []
+    for h in hits:
+        box_id = str(h.get("boxId") or "").strip()
+        if not box_id:
+            continue
+        cash = float(h.get("cashPriceCalculated") or h.get("cashBuyPrice") or h.get("cashPrice") or 0.0)
+        voucher = float(h.get("exchangePriceCalculated") or h.get("exchangePrice") or 0.0)
+        sell = float(h.get("sellPrice") or 0.0)
+        if cash <= 0 and sell <= 0:
+            continue
+        rows.append((box_id, str(h.get("boxName") or "").strip(), str(h.get("categoryFriendlyName") or "").strip(),
+                     cash, voucher, sell))
+    return rows, ""
+
+
+def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None, owner=None) -> int:
+    """
+    Sincroniza el espejo local de fichas CeX España (cex_catalog_mirror) si toca según cex_sync_plan (o siempre con
+    force=True). Registra cada ejecución en cex_sync_runs (modo, estado, duración, consultas correctas y fallidas,
+    fichas). Conserva el espejo anterior ante errores o resultados parciales (solo purga tras una completa).
+    Devuelve el número de fichas escritas (0 si no tocaba o si otra sincronización está en curso).
+    """
+    should_close = conn is None
+    conn = conn or get_db()
+    owner = owner or f"cex:{socket.gethostname()}:{os.getpid()}"
+    try:
+        ensure_cex_sync_table(conn)
+        all_queries = list(master_queries if master_queries is not None else CEX_MASTER_QUERIES)
+        mode, queries = ("full", all_queries) if force else cex_sync_plan(conn, master_queries=all_queries)
+        if not mode:
+            return 0
+        t0 = time.time()
+        run_id = _begin_cex_sync(conn, owner, mode, len(queries), t0)
+        if run_id is None:
+            return 0
+        fetched, failed = {}, {}
+        for q in queries:  # red, sin transacción abierta
+            rows, err = _fetch_cex_master_query(q)
+            if rows is None:
+                failed[q] = err
+                print(f"[CEX SYNC] '{q}': fallo ({err}); se conserva lo anterior")
+            else:
+                fetched[q] = rows
+            conn.execute("UPDATE cex_sync_runs SET heartbeat_at = ? WHERE id = ?", (time.time(), run_id))
+            conn.commit()
+        written, purged = 0, 0
+        status = "ok" if not failed else ("partial" if (fetched or mode == "retry") else "error")
+        # (un reintento solo pide las fallidas: si vuelve a fallar sigue siendo parcial; si acierta, cierra el ciclo)
+        now = time.time()
+        with _outbox.atomic(conn):
+            for rows in fetched.values():
+                for box_id, bname, cat, cash, voucher, sell in rows:
+                    conn.execute("INSERT OR REPLACE INTO cex_catalog_mirror (box_id, box_name, category_name, "
+                                 "cash_price, voucher_price, sell_price, last_synced) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                                 (box_id, bname, cat, cash, voucher, sell))
+                    written += 1
+            if status == "ok" and mode == "full":
+                purged = conn.execute("DELETE FROM cex_catalog_mirror WHERE last_synced < datetime('now', ?)",
+                                      (f"-{CEX_PURGE_DAYS} days",)).rowcount
+            total = conn.execute("SELECT COUNT(*) FROM cex_catalog_mirror").fetchone()[0]
+            conn.execute("UPDATE cex_sync_runs SET status = ?, finished_at = ?, heartbeat_at = ?, duration_s = ?, "
+                         "queries_ok = ?, queries_failed = ?, failed_queries = ?, rows_written = ?, mirror_rows = ?, "
+                         "purged = ?, error = ? WHERE id = ?",
+                         (status, now, now, round(now - t0, 2), len(fetched), len(failed),
+                          json.dumps(sorted(failed), ensure_ascii=False), written, total, purged,
+                          "; ".join(f"{q}: {e}" for q, e in sorted(failed.items()))[:400] or None, run_id))
+        print(f"[CEX SYNC] {mode} {status}: {len(fetched)}/{len(queries)} consultas, {written} fichas escritas, "
+              f"{purged} purgadas, espejo {total} fichas, {now - t0:.1f} s")
+        try:
+            from logger import log_metric
+            log_metric("cex_sync", service="core_engine", mode=mode, status=status, queries_ok=len(fetched),
+                       queries_failed=len(failed), rows=written, mirror_rows=total, duration_s=round(now - t0, 2))
+        except Exception:
+            pass
+        return written
+    except Exception as e:
+        print(f"[WARN] sync_cex_catalog_mirror: {type(e).__name__}: {e}")
         return 0
     finally:
         if should_close:
@@ -3703,6 +3775,62 @@ def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None) -> int:
                 conn.close()
             except Exception:
                 pass
+
+
+def maybe_sync_cex_mirror(conn, *, now=None):
+    """Desde el bucle de wallapop-sniper (como mucho cada 5 min): si toca según la BD, lanza la sincronización en un
+    hilo con su propia conexión. Ni el arranque ni un reinicio la provocan por sí solos."""
+    global _cex_sync_last_check
+    now = time.time() if now is None else float(now)
+    if now - _cex_sync_last_check < CEX_SYNC_CHECK_S:
+        return False
+    _cex_sync_last_check = now
+    try:
+        ensure_cex_sync_table(conn)
+        mode, _q = cex_sync_plan(conn, now=now)
+    except sqlite3.OperationalError as e:
+        print(f"[CEX SYNC] comprobación: {e}")
+        return False
+    if not mode or not _cex_sync_running.acquire(blocking=False):
+        return False
+
+    def _bg():
+        try:
+            sync_cex_catalog_mirror(None)
+        finally:
+            _cex_sync_running.release()
+
+    threading.Thread(target=_bg, name="cex-sync", daemon=True).start()
+    return True
+
+
+def cex_sync_health(conn, now=None):
+    """Antigüedad del espejo y de la última sincronización correcta, último resultado y fallos seguidos."""
+    now = time.time() if now is None else float(now)
+    try:
+        last_ok = _last_cex_ok(conn)
+        last = conn.execute("SELECT status, finished_at, queries_ok, queries_total, rows_written, mirror_rows, "
+                            "duration_s, error FROM cex_sync_runs WHERE status != 'running' ORDER BY id DESC LIMIT 1"
+                            ).fetchone()
+        fails = 0
+        for (st,) in conn.execute("SELECT status FROM cex_sync_runs WHERE status != 'running' ORDER BY id DESC "
+                                  "LIMIT 10").fetchall():
+            if st == "ok":
+                break
+            fails += 1
+        n, newest = conn.execute("SELECT COUNT(*), MAX(last_synced) FROM cex_catalog_mirror").fetchone()
+        fresh = conn.execute("SELECT COUNT(*) FROM cex_catalog_mirror WHERE last_synced >= datetime('now', ?)",
+                             (f"-{int(CEX_MIRROR_MAX_AGE_HOURS)} hours",)).fetchone()[0]
+    except sqlite3.OperationalError:
+        return {}
+    out = {"last_ok_age_h": round((now - last_ok) / 3600.0, 1) if last_ok else None, "consecutive_failures": fails,
+           "mirror_rows": n, "mirror_fresh_rows": fresh, "newest_row": newest}
+    if last:
+        out.update(last_status=last[0], last_finished_age_h=round((now - (last[1] or now)) / 3600.0, 1),
+                   last_queries=f"{last[2]}/{last[3]}", last_rows=last[4], last_duration_s=last[6], last_error=last[7])
+    mode, _q = cex_sync_plan(conn, now=now)
+    out["due"] = mode
+    return out
 
 
 CEX_MIRROR_MAX_AGE_HOURS = 36

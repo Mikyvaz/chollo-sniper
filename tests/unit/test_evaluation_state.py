@@ -543,6 +543,7 @@ class LoopBase(unittest.TestCase):
             mock.patch.object(m, "send_discord_alert", side_effect=self.fake_alert),
             mock.patch.object(m, "send_one_tap_ntfy_alert"),
             mock.patch.object(m, "drain_notification_outbox"),
+        ] + ([mock.patch.object(m, "maybe_sync_cex_mirror")] if hasattr(m, "maybe_sync_cex_mirror") else []) + [
             mock.patch.object(m, "send_flash_discord_alert", return_value=None),
             mock.patch.object(m, "is_ai_budget_paused", return_value=False),
             mock.patch.object(m, "log_metric"),
