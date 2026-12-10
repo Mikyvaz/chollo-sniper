@@ -507,11 +507,11 @@ class ItemEvaluation:
         caps = radar_caps(self.target)
         return _num(self.target.get("max_price")) or (max(caps) if caps else None)
 
-    def _finish(self, status, stage, reason):
+    def _finish(self, status, stage, reason, conn=None):
         if not self.open:
             return False
         self.open = False
-        return finish(self.conn, self.decision, self.owner, status, stage=stage, reason=reason, price=self.price,
+        return finish(conn if conn is not None else self.conn, self.decision, self.owner, status, stage=stage, reason=reason, price=self.price,
                       cap=self._cap(), content_sig=self.content_sig, criteria=criteria_version(self.target),
                       pipeline_version=self.pipeline_version, outcome=self.outcome or None, now=self.now)
 
@@ -520,8 +520,10 @@ class ItemEvaluation:
             set_item_verdict(self.conn, self.decision.platform, self.decision.item_id, item_verdict, self.price)
         return self._finish("rejected", stage, reason)
 
-    def approve(self, stage="alerted", reason=""):
-        return self._finish("evaluated", stage, reason)
+    def approve(self, stage="alerted", reason="", conn=None):
+        """conn: la transacción de la oportunidad (4A.2, notification_outbox.atomic) para que la decisión se
+        confirme junto con deals y los trabajos de aviso."""
+        return self._finish("evaluated", stage, reason, conn=conn)
 
     def unavailable(self, reason="unavailable"):
         set_item_verdict(self.conn, self.decision.platform, self.decision.item_id, "unavailable", self.price)

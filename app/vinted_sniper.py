@@ -33,7 +33,7 @@ from core_engine import (
     passes_filters, fetch_cex_live, download_item_images,
     analyze_and_generate_kit, evaluate_deal_math_and_score,
     build_kit_folder_name, send_discord_alert,
-    send_flash_discord_alert, resolve_flash_discord_alert, send_one_tap_ntfy_alert, build_ntfy_analysis_payload,
+    send_flash_discord_alert, resolve_flash_discord_alert, send_one_tap_ntfy_alert, drain_notification_outbox,
     touch_heartbeat, sleep_with_heartbeat,
     prescreen_item_text, AI_PRESCREEN_SHADOW_MODE,
     evaluate_fraud_risk, log_fraud_event, calculate_dhash, check_and_record_image_hash,
@@ -800,6 +800,7 @@ def main():
 
     while True:
         touch_heartbeat()
+        drain_notification_outbox(conn)  # 4A.2: reintentos y reclamaciones abandonadas (cada 15 s)
         if time.time() - last_maintenance > 21600:
             run_db_maintenance(conn)
             last_maintenance = time.time()
@@ -1259,12 +1260,8 @@ def main():
 
                     ev.outcome.update(score=score, net_profit=best_net_profit)
                     # Duplicado de aviso ≠ duplicado de evaluación: un solo aviso por anuncio aunque lo aprueben dos
-                    # radares o dos procesos a la vez (reclamación atómica)
-                    if not evs.claim_notification(conn, "VINTED", item_id, radar_id, base_price, eval_owner):
-                        print(f"[VINTED AVISO YA ENVIADO] {title} ({base_price:.0f}€) aprobado por {radar_id}; otro radar ya avisó.")
-                        ev.approve("notified_elsewhere")
-                        _emit_pipeline("notify_duplicate")
-                        continue
+                    # radares o dos procesos a la vez. 4A.2: la reclamación, deals, la decisión y los trabajos de
+                    # aviso (Discord y ntfy) se confirman en una sola transacción dentro de send_discord_alert
                     kit_folder = build_kit_folder_name("VINTED", item_id, ai_data)
                     print(f"[🔥 CHOLLO VINTED ({score}/10) +{best_net_profit:.0f}€] {title} ({landed_cost:.0f}€ en casa) -> Alertando Discord!")
                     seller_info_obj = item.get("seller") or {}
@@ -1276,6 +1273,7 @@ def main():
 
                     t["alert"] = time.perf_counter()
                     ai_data["_pipeline_ms"] = compute_pipeline_ms(t)
+                    alert_res = {}
                     send_discord_alert(
                         conn=conn,
                         platform="VINTED",
@@ -1307,20 +1305,19 @@ def main():
                         seller=item.get("seller"),
                         item_vec=item_vec,
                         listing_published_at=vinted_published_ts,
-                        listing_age_text=upload_date
+                        listing_age_text=upload_date,
+                        evaluation=ev,
+                        radar_id=radar_id,
+                        owner=eval_owner,
+                        result=alert_res,
                     )
-
-                    if country_tag and not item.get("country_tag"):
-                        item["country_tag"] = country_tag
-                    send_one_tap_ntfy_alert(
-                        item,
-                        build_ntfy_analysis_payload(
-                            ai_data, cex_data, best_net_profit, target=target, score=score
-                        ),
-                        is_flash=False
-                    )
+                    if alert_res.get("status") == "notified_elsewhere":
+                        _emit_pipeline("notify_duplicate")
+                        continue
+                    if alert_res.get("status") == "lost":  # transacción deshecha: evaluación devuelta a pendiente
+                        _emit_pipeline("alert_lost")
+                        continue
                     t["alert_end"] = time.perf_counter()
-                    ev.approve("alerted")
                     target_alerts += 1
                     ms_final = _emit_pipeline("alerted")
                     try:

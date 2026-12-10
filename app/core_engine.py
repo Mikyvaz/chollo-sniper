@@ -52,6 +52,7 @@ from fraud_signals import (
 from http_client import cex_client, image_client
 import ai_accounting as _acct
 import evaluation_state as _evs
+import notification_outbox as _outbox
 
 _ORIG_REQUESTS_GET = requests.get
 
@@ -463,6 +464,7 @@ def run_db_maintenance(conn=None):
         deleted = _purge_expired(conn.cursor())
         deleted["ai_budget_reservations"] = _acct.purge_old_reservations(conn.cursor())
         deleted.update(_evs.run_maintenance(conn.cursor()))  # 4A.1: aplazados caducados y purga a 45 días
+        deleted.update(_outbox.run_maintenance(conn.cursor()))  # 4A.2: avisos caducados y purga a 30 días
         preserved["reservations_swept"] = swept
         conn.commit()
         return {"preserved": preserved, "deleted": deleted}
@@ -743,6 +745,8 @@ def init_db(conn=None):
 
         # 4A.1: observación global + evaluación por radar + reclamación de avisos (aditivo, sin reevaluar el histórico)
         _evs.ensure_schema(conn)
+        # 4A.2: bandeja de salida de avisos (vacía al migrar: el histórico no se reenvía)
+        _outbox.ensure_schema(conn)
 
         run_db_maintenance(conn)
 
@@ -2676,6 +2680,7 @@ def send_one_tap_ntfy_alert(item_data, analysis_result=None, is_flash=False):
     """
     Envía notificación push 1-Tap mediante ntfy.sh con cabeceras Click y Actions
     para que al pulsar la notificación en el móvil se abra directamente la app nativa / anuncio.
+    La alerta final ya no pasa por aquí: va por la bandeja de salida (4A.2) desde send_discord_alert.
     """
     if not NTFY_TOPIC_URL:
         return False
@@ -2686,7 +2691,30 @@ def send_one_tap_ntfy_alert(item_data, analysis_result=None, is_flash=False):
         return False
     if not is_flash and (analysis_result or {}).get("already_sent"):
         return True
+    payload = build_ntfy_publish(item_data, analysis_result, is_flash=is_flash)
+    if payload is None:
+        return False
+    try:
+        resp = HTTP_SESSION.post(_ntfy_base(), json=payload, headers=_ntfy_headers(), timeout=3)
+        return resp.status_code in (200, 201)
+    except Exception as e:
+        print(f"[WARN] Error enviando ntfy alert: {_redact(e)}")
+        return False
 
+
+def _ntfy_base():
+    return NTFY_TOPIC_URL.rstrip("/").rsplit("/", 1)[0]
+
+
+def _ntfy_headers():
+    """El token sale del entorno en cada envío: nunca se guarda en la bandeja de salida."""
+    return {"Authorization": f"Bearer {NTFY_TOKEN}"} if NTFY_TOKEN else {}
+
+
+def build_ntfy_publish(item_data, analysis_result=None, is_flash=False):
+    """JSON de publicación de ntfy (sin red ni secretos). None si no se puede construir."""
+    if not NTFY_TOPIC_URL:
+        return None
     try:
         title = item_data.get("title", "")
         raw_price = item_data.get("price", 0.0)
@@ -2741,7 +2769,7 @@ def send_one_tap_ntfy_alert(item_data, analysis_result=None, is_flash=False):
         ]
         body = "\n".join(body_lines)
 
-        base, topic = NTFY_TOPIC_URL.rstrip("/").rsplit("/", 1)
+        topic = NTFY_TOPIC_URL.rstrip("/").rsplit("/", 1)[1]
         # Compra asistida: en un nivel 1 el botón dice lo que hay que hacer (abre el anuncio en la app)
         action_label = f"⚡ Comprar ya ({price:.0f} €)" if top else "Abrir anuncio"
         actions = [{"action": "view", "label": action_label, "url": clean_url, "clear": True}] if _valid_http(clean_url) else []
@@ -2754,12 +2782,10 @@ def send_one_tap_ntfy_alert(item_data, analysis_result=None, is_flash=False):
             "tags": ["rotating_light", "moneybag"] if top else ["moneybag"],
             "actions": actions,
         }
-        headers = {"Authorization": f"Bearer {NTFY_TOKEN}"} if NTFY_TOKEN else {}
-        resp = HTTP_SESSION.post(base, json=payload, headers=headers, timeout=3)
-        return resp.status_code in (200, 201)
+        return payload
     except Exception as e:
-        print(f"[WARN] Error enviando ntfy alert: {_redact(e)}")
-        return False
+        print(f"[WARN] No se pudo construir el push ntfy: {_redact(e)}")
+        return None
 
 
 def build_telegram_inline_keyboard(clean_url, price, item_id, cex_cash=0.0, cex_link=None):
@@ -6797,6 +6823,12 @@ def _discord_send(method, url, *, headers=None, json_payload=None, multipart=Non
                 resp = getattr(HTTP_SESSION, method.lower())(url, **kwargs)
         except Exception as e:
             status, last_err = None, f"{type(e).__name__}: {e}"
+            if isinstance(e, std_requests.exceptions.ConnectTimeout):
+                state["connect_error"] = True  # no llegó a conectar: no pudo publicarse
+                state["err"] = last_err
+                if not last:
+                    time.sleep(backoffs[min(attempt, len(backoffs) - 1)])
+                continue
             ambiguous = True
             state["ambiguous"], state["err"] = True, last_err
             if not last:
@@ -6822,7 +6854,9 @@ def _discord_send(method, url, *, headers=None, json_payload=None, multipart=Non
                     pass
             return True, status, msg_id
         last_err = _redact(getattr(resp, "text", "") or "")[:300]
+        state["err"] = last_err
         if status == 429:
+            state["retry_after"] = _discord_retry_after(resp)
             if not last:
                 time.sleep(min(_discord_retry_after(resp), 5.0))
             continue
@@ -6841,13 +6875,15 @@ def _discord_send(method, url, *, headers=None, json_payload=None, multipart=Non
 
 
 def _discord_post_with_fallback(url, *, headers=None, payload=None, fallback_content="", multipart=None,
-                                flags=None, timeout=10, state=None):
-    """POST con el payload completo; si Discord responde 400, reintenta una vez solo con `content`."""
+                                flags=None, timeout=10, state=None, attempts=3, fallback_extra=None):
+    """POST con el payload completo; si Discord responde 400, reintenta una vez solo con `content`.
+    `fallback_extra` se añade al mensaje de respaldo (p. ej. el nonce de la bandeja de salida)."""
     ok, status, mid = _discord_send("POST", url, headers=headers, json_payload=None if multipart else payload,
-                                    multipart=multipart, timeout=timeout, state=state)
+                                    multipart=multipart, timeout=timeout, state=state, attempts=attempts)
     if not ok and status == 400 and fallback_content:
-        fb = {"content": str(fallback_content)[:1900], **(flags or {})}
-        ok, status, mid = _discord_send("POST", url, headers=headers, json_payload=fb, timeout=timeout, state=state)
+        fb = {"content": str(fallback_content)[:1900], **(flags or {}), **(fallback_extra or {})}
+        ok, status, mid = _discord_send("POST", url, headers=headers, json_payload=fb, timeout=timeout, state=state,
+                                        attempts=attempts)
     return ok, status, mid
 
 
@@ -7174,39 +7210,29 @@ def _delete_flash_message(flash_message):
         _discord_send("DELETE", del_url, timeout=5, attempts=1)
 
 
-def _dispatch_ntfy_push(ai_data, cex_data, net_profit, target, score, should_push, item_data):
-    """Lanza el push ntfy de la alerta final en un hilo aparte (no espera a Discord).
-
-    Marca `ai_data["_ntfy_dispatched"]` para que la llamada posterior del escáner a
-    send_one_tap_ntfy_alert no lo repita. Devuelve el hilo, o None si no había nada que enviar.
-    """
-    if not NTFY_TOPIC_URL or not should_push:
-        return None
-    try:
-        analysis = build_ntfy_analysis_payload(ai_data, cex_data, net_profit, target=target, score=score)
-        analysis["already_sent"] = False
-        th = threading.Thread(target=send_one_tap_ntfy_alert, args=(item_data, analysis),
-                              kwargs={"is_flash": False}, name="ntfy-push", daemon=True)
-        th.start()
-        ai_data["_ntfy_dispatched"] = True
-        return th
-    except Exception as e:
-        print(f"[WARN] No se pudo lanzar el push ntfy: {_redact(e)}")
-        return None
-
-
 def send_discord_alert(
     conn, platform, item_id, title, description, price, landed_cost, fees,
     target, ai_data, cex_data, enhanced_cover_bytes=None, kit_folder="", optimal_price=0.0,
     charger_penalty=0.0, net_profit=0.0, item_url="", checkout_url=None, image_url="",
     seller_city="España", is_local=False, country_tag="ES", shipping_label="📦 Envío disponible",
     price_drop_info=None, image_urls=None, flash_message=None, fraud_banner="", seller=None,
-    item_vec=None, seller_id="", listing_published_at=None, listing_age_text=""
+    item_vec=None, seller_id="", listing_published_at=None, listing_age_text="", evaluation=None, radar_id=None,
+    owner=None, result=None
 ):
+    """Registra la oportunidad y encola su aviso en una sola transacción (4A.2) y lo entrega en el acto.
+
+    Con `evaluation` (escáneres): la reclamación del aviso (`notification_claims`), `deals`, el contexto, la decisión
+    del radar (evaluated) y un trabajo por destino (Discord y, si suena, ntfy) se confirman juntos o no se confirma
+    nada. Si otro radar o proceso ya avisó, la evaluación se cierra como `notified_elsewhere` sin tocar `deals`.
+    Después, fuera de la transacción, Discord y ntfy se envían en paralelo (ntfy no espera a Discord); lo que no se
+    entregue se reintenta desde la bandeja de salida (drain_notification_outbox en el bucle de los escáneres).
+    `result` (dict opcional) recibe el desenlace: queued | delivered | notified_elsewhere | digest | lost.
+    Devuelve True si Discord confirmó la entrega en esta llamada."""
     plat = platform.upper()
     deal_id = f"{plat[:3]}_{item_id}"[:40]
     mode = target.get("mode", "resale")
     ai_data.pop("_ntfy_dispatched", None)  # un veredicto reutilizado no debe arrastrar la marca
+    result = result if isinstance(result, dict) else {}
 
     clean_item_url, clean_checkout_url = normalize_and_build_links(plat, item_id, item_url, checkout_url)
     clean_item_url = sanitize_item_url(clean_item_url, plat) or clean_item_url
@@ -7226,60 +7252,18 @@ def send_discord_alert(
     ai_data["haggle_message"] = haggle_msg
 
     s_id = seller_id or (str(seller.get("id") or seller.get("user_id") or "") if isinstance(seller, dict) else (str(seller) if seller else ""))
-    register_deal_in_db(
-        conn, deal_id, plat, item_id, target, title, description, price, landed_cost, fees,
-        optimal_price, net_profit, ai_data, cex_data, clean_item_url, clean_checkout_url, image_url,
-        kit_folder, seller_city=seller_city, is_local=is_local, image_urls=image_urls,
-        item_vec=item_vec, seller_id=s_id
-    )
     should_push, quiet_reason = decide_alert_push(conn, plat, deal_type, net_profit, mode=mode, seller=seller,
                                                 valuation_confidence=ai_data.get("valuation_confidence"),
                                                 score=score, price_cap_hit=bool(ai_data.get("price_cap_hit")))
     ai_data["_alert_push"] = should_push
     top_deal = is_top_deal(deal_type, score, mode)
-    save_alert_context(conn, deal_id, seller=seller, ai_data=ai_data, fraud_banner=fraud_banner,
-                       country_tag=country_tag,
-                       extra={"seller_id": s_id, "listing_age_text": str(listing_age_text or "")[:60],
-                              "published_at_utc": _to_utc_iso(listing_published_at),
-                              "push": should_push, "quiet_reason": quiet_reason, "top_deal": top_deal})
-
     silent_mode = str(get_notification_policy().get("silent_mode", "individual")).strip().lower()
-    if not should_push and silent_mode == "digest":
-        _delete_flash_message(flash_message)
-        print(f"[SILENT DIGEST] {deal_id} ({plat}) guardado para resumen diario ({quiet_reason})")
-        return False
+    digest = not should_push and silent_mode == "digest"
 
-    # El push al móvil (ntfy) sale ya, en paralelo con el montaje y el envío del mensaje de Discord:
-    # no espera a Discord ni se retrasa si Discord responde lento o con 429.
-    _dispatch_ntfy_push(
-        ai_data, cex_data, net_profit, target, score, should_push,
-        item_data={
-            "title": title, "price": price, "platform": plat, "url": clean_item_url,
-            # En Vinted seller_city es una etiqueta ("Vinted (Sony)"): para el titular vale el país
-            "seller_city": "" if (plat == "VINTED" or seller_city in ("", "España")) else seller_city,
-            "country_tag": country_tag, "seller": seller if isinstance(seller, dict) else {},
-        },
-    )
-
-    if deal_type == "high_risk_opportunity":
-        score_badge = "⚠️ 7/10 • ALTO RIESGO / PRECIO ANÓMALO (REVISAR CON CAUTELA)"
-    elif ai_data.get("deal_tier_label"):
-        score_badge = ai_data["deal_tier_label"]
-    else:
-        score_badge = SCORE_BADGES.get(score, f"⭐ {score}/10 • CHOLLO VERIFICADO")
     identified_model = ai_data.get("identified_model", title)
     vis_conf = str(ai_data.get("visual_confidence", "alta")).upper()
     vis_notes = ai_data.get("visual_notes") or "Producto verificado visualmente en fotos."
-    charger_warn = "\n⚠️ **OJO:** Sin cargador original (-12€ descontados del margen)" if charger_penalty > 0 else ""
     case_penalty = float(ai_data.get("case_penalty", 0.0) or 0.0)
-    case_warn = "\n⚠️ **OJO:** Cartucho suelto sin caja (-12€ ajustados en PVP CeX)" if case_penalty > 0 else ""
-
-    drop_banner = ""
-    if price_drop_info:
-        drop_banner = (
-            f"📉 **¡BAJADA DE PRECIO DETECTADA!** Antes: ~~{price_drop_info['old_price']:.0f}€~~ "
-            f"➔ Ahora: **{price:.0f}€** (**-{price_drop_info['drop_eur']:.0f}€ / -{price_drop_info['drop_pct']}%**)\n"
-        )
 
     loc_badge = f"📍 **{seller_city}** 🔥 *(¡EN MANO SEVILLA!)*" if is_local else f"📍 {seller_city} ({country_tag})"
     ship_badge = f"{shipping_label}: +{fees:.1f}€" if fees > 0 else "🤝 Trato en mano / Envío Gratis (0€)"
@@ -7292,46 +7276,7 @@ def send_discord_alert(
 
     base_cost_for_cex = (offer_landed_cost if deal_type == "offer_opportunity" else landed_cost) + charger_penalty + case_penalty
 
-    if cex_data and cex_data.get("cash", 0) > 0:
-        net_cash = cex_data["cash"] - base_cost_for_cex
-        net_voucher = cex_data["voucher"] - base_cost_for_cex
-        sign_c = "+" if net_cash >= 0 else ""
-        sign_v = "+" if net_voucher >= 0 else ""
-        safety_tag = "🟢 **GANANCIA DIRECTA EN ACTO**" if net_cash >= 5 else "🛡️ **100% AMORTIZADO EN CEX**"
-        cost_ref_label = f"con oferta de {recommended_offer}€" if deal_type == "offer_opportunity" else "al precio actual"
-        bundle_bullet = ""
-        if ai_data.get("bundled_matches"):
-            extras_lines = [f"  • {m['box_name'][:38]}: +{m['cash']:.0f}€ cash / +{m['voucher']:.0f}€ vale" for m in ai_data["bundled_matches"]]
-            bundle_bullet = f"\n🎮 **Extras CeX sumados ({len(ai_data['bundled_matches'])}):**\n" + "\n".join(extras_lines)
-
-        cex_field_val = (
-            f"🏷️ **Ficha CeX:** `{cex_data['box_name']}`\n"
-            f"💵 **Efectivo CeX:** **{cex_data['cash']:.0f}€** (`{sign_c}{net_cash:.0f}€` neto {cost_ref_label}) | "
-            f"🎟️ **Vale CeX:** **{cex_data['voucher']:.0f}€** (`{sign_v}{net_voucher:.0f}€`) *(PVP CeX: {cex_data['sell']:.0f}€)*\n"
-            f"{safety_tag}{bundle_bullet} — [Abrir Ficha Oficial CeX]({cex_link})"
-        )
-    else:
-        cex_field_val = f"{target.get('cex_cash_ref', 'Sin referencia CeX')}\n[🔍 Buscar en CeX]({cex_link})"
-
-    risk_banner = ""
-    if deal_type == "high_risk_opportunity" or ai_data.get("is_anomalously_low"):
-        risk_banner = (
-            "🚨 **AVISO DE SEGURIDAD (PRECIO ANÓMALAMENTE BAJO):**\n"
-            "El precio está muy por debajo de la cotización real en efectivo de CeX (posible anzuelo, estafa o cuenta hackeada). "
-            "Paga **EXCLUSIVAMENTE con protección de envíos dentro de la aplicación**. Jamás aceptes Bizum, transferencia bancaria ni trato externo.\n"
-        )
-    fb_block = f"{risk_banner}\n{fraud_banner}\n" if (risk_banner or fraud_banner) else ""
     seller_line = format_seller_line(seller)
-
-    ai_text = (
-        f"{fb_block}"
-        f"{drop_banner}"
-        f"🏆 **Rating:** **`{score_badge}`**\n"
-        f"🔎 **Modelo Verificado:** `{identified_model}` *(Confianza visual: **{vis_conf}**)*\n"
-        f"👁️ **Inspección Fotos:** {vis_notes}\n"
-        f"{seller_line}"
-        f"💡 **Tip:** {ai_data.get('value_add_tip', 'Oportunidad rápida')}{charger_warn}{case_warn}"
-    )
 
     # T1.13: ya no se pide a la IA; el mensaje rápido sale siempre de la plantilla
     fast_msg = "Hola! Me interesa, funciona todo bien? Si está disponible te lo compro ahora mismo por la aplicación."
@@ -7485,53 +7430,336 @@ def send_discord_alert(
         }
     ]
 
-    # Si había un mensaje Flash previo (Fase 1), lo borramos y enviamos un POST NUEVO
-    # para que salte la 2ª notificación push en el móvil con el veredicto de la IA.
-    _delete_flash_message(flash_message)
+    # ---- Mensaje (puro). Se guarda en la bandeja de salida: un reintento tras reiniciar no necesita memoria. ----
+    bot_payload = {"content": push_notification_content, "embeds": [embed], "components": components, **msg_flags}
+    wh_payload = {"content": push_notification_content, "embeds": [embed], **msg_flags}
+    discord_job_payload = {
+        "deal_id": deal_id, "bot": bot_payload, "webhook": wh_payload, "fallback": push_notification_content,
+        "flags": msg_flags, "components": components,
+        # Si había un mensaje Flash previo (Fase 1) se borra justo antes del aviso final, que es un POST NUEVO
+        # para que salte la 2.ª notificación en el móvil con el veredicto de la IA
+        "flash": flash_message if isinstance(flash_message, dict) else None,
+        "cover_b64": base64.b64encode(enhanced_cover_bytes).decode("ascii") if enhanced_cover_bytes else None,
+    }
+    ntfy_payload = None
+    if should_push and NTFY_TOPIC_URL and not digest:
+        ntfy_payload = build_ntfy_publish(
+            {"title": title, "price": price, "platform": plat, "url": clean_item_url,
+             # En Vinted seller_city es una etiqueta ("Vinted (Sony)"): para el titular vale el país
+             "seller_city": "" if (plat == "VINTED" or seller_city in ("", "España")) else seller_city,
+             "country_tag": country_tag, "seller": seller if isinstance(seller, dict) else {}},
+            build_ntfy_analysis_payload(ai_data, cex_data, net_profit, target=target, score=score))
 
-    def _cover_multipart(payload, file_field):
+    # ---- Transacción: reclamación + oportunidad + decisión + trabajos (todo o nada; sin red dentro) ----
+    owner = owner or _outbox_owner()
+    radar_id = radar_id or target.get("id") or "radar"
+    try:
+        status, job_ids = _commit_alert(
+            conn, evaluation=evaluation, plat=plat, item_id=item_id, radar_id=radar_id, owner=owner, deal_id=deal_id,
+            price=price, register=lambda tx: register_deal_in_db(
+                tx, deal_id, plat, item_id, target, title, description, price, landed_cost, fees,
+                optimal_price, net_profit, ai_data, cex_data, clean_item_url, clean_checkout_url, image_url,
+                kit_folder, seller_city=seller_city, is_local=is_local, image_urls=image_urls,
+                item_vec=item_vec, seller_id=s_id),
+            context=lambda tx: save_alert_context(
+                tx, deal_id, seller=seller, ai_data=ai_data, fraud_banner=fraud_banner, country_tag=country_tag,
+                extra={"seller_id": s_id, "listing_age_text": str(listing_age_text or "")[:60],
+                       "published_at_utc": _to_utc_iso(listing_published_at),
+                       "push": should_push, "quiet_reason": quiet_reason, "top_deal": top_deal}),
+            discord_payload=None if digest else discord_job_payload, ntfy_payload=ntfy_payload)
+    except Exception as e:
+        print(f"[ALERTA] {deal_id}: no se pudo registrar la oportunidad ({type(e).__name__}: {_redact(e)}); "
+              "la evaluación vuelve a quedar pendiente")
+        result["status"] = "lost"
+        return False
+    result["status"] = status
+    if status == "notified_elsewhere":
+        return False
+    if digest:
+        _delete_flash_message(flash_message)
+        print(f"[SILENT DIGEST] {deal_id} ({plat}) guardado para resumen diario ({quiet_reason})")
+        return False
+    if ntfy_payload is not None:
+        ai_data["_ntfy_dispatched"] = True  # el escáner no debe repetir el push
+
+    # ---- Entrega inmediata (fuera de la transacción): Discord y ntfy en paralelo ----
+    states = dispatch_notification_jobs(conn, job_ids, owner=owner)
+    delivered = any(st == "delivered" for jid, st in states.items() if ":discord:" in jid)
+    result["status"] = "delivered" if delivered else "queued"
+    result["jobs"] = states
+    if not delivered:
+        detail = ", ".join(f"{k.split(':')[-2]}={v}" for k, v in states.items())
+        print(f"[DISCORD ERROR] Alerta {deal_id} no entregada aún ({detail}); queda en la bandeja de salida")
+    return delivered
+
+
+# ==================== BANDEJA DE SALIDA DE AVISOS (4A.2) ====================
+
+class _AlertLost(Exception):
+    """La reclamación de la evaluación ya no es de este proceso: se deshace la transacción."""
+
+
+_OUTBOX_LAST_DRAIN = 0.0
+OUTBOX_DRAIN_INTERVAL_S = 15.0
+OUTBOX_JOIN_TIMEOUT_S = 75.0   # < concesión de la bandeja (90 s): lo que no termine se recupera como ambiguo
+
+
+def _outbox_owner():
+    return f"outbox:{socket.gethostname()}:{os.getpid()}"
+
+
+def _commit_alert(conn, *, evaluation, plat, item_id, radar_id, owner, deal_id, price, register, context,
+                  discord_payload, ntfy_payload, now=None):
+    """Una transacción BEGIN IMMEDIATE: reclamación del aviso, deals, contexto, decisión y trabajos.
+    Devuelve (estado, job_ids). Lanza si algo falla (rollback: no queda nada a medias)."""
+    now = time.time() if now is None else float(now)
+    _outbox.ensure_schema(conn)
+    saved_rv = evaluation.decision.row_version if evaluation is not None else None
+    try:
+        with _outbox.atomic(conn) as tx:
+            generation = now
+            if evaluation is not None:
+                if not _evs.claim_notification(tx, plat, item_id, radar_id, price, owner, now=now):
+                    print(f"[{plat} AVISO YA ENVIADO] {deal_id} aprobado por {radar_id}; otro radar ya avisó.")
+                    if not evaluation.approve("notified_elsewhere", conn=tx):
+                        raise _AlertLost("reclamación perdida")
+                    return "notified_elsewhere", []
+            register(tx)
+            if tx.execute("SELECT 1 FROM deals WHERE deal_id = ?", (deal_id,)).fetchone() is None:
+                raise RuntimeError("deals sin la oportunidad")
+            context(tx)
+            if evaluation is not None and not evaluation.approve("alerted", conn=tx):
+                raise _AlertLost("reclamación perdida")
+            jobs = []
+            if discord_payload is not None:
+                jobs.append(dict(job_id=_outbox.job_id("alert", plat, item_id, "discord", generation), kind="alert",
+                                 channel="discord", platform=plat, item_id=item_id, radar_id=radar_id,
+                                 deal_id=deal_id, payload=discord_payload))
+            if ntfy_payload is not None:
+                jobs.append(dict(job_id=_outbox.job_id("alert", plat, item_id, "ntfy", generation), kind="alert",
+                                 channel="ntfy", platform=plat, item_id=item_id, radar_id=radar_id,
+                                 deal_id=deal_id, payload=ntfy_payload))
+            _outbox.enqueue(tx, jobs, now=now)
+            return ("digest" if discord_payload is None else "queued"), [j["job_id"] for j in jobs]
+    except Exception:
+        if evaluation is not None:  # rollback: la evaluación sigue reclamada en la BD; se devuelve como pendiente
+            evaluation.decision.row_version = saved_rv
+            evaluation.open = True
+            try:
+                evaluation.release()
+            except Exception:
+                pass
+        raise
+
+
+def _outbox_discord_transport(job):
+    """Un intento de entrega a Discord (red, sin BD). Bot con nonce + enforce_nonce; webhook solo si no hay bot o el
+    bot falla de forma definitiva y no ambigua."""
+    p = job.get("payload") or {}
+    if not _outbox.resend_allowed(job):
+        return _outbox.Result("ambiguous", error="entrega ambigua previa: no se reenvía (política)")
+    if p.get("flash") and int(job.get("attempts") or 1) <= 1:
+        _delete_flash_message(p["flash"])
+    cover = base64.b64decode(p["cover_b64"]) if p.get("cover_b64") else None
+
+    def _mp(payload, field):
         def _build():
             mp = CurlMime()
-            mp.addpart(name="payload_json", content_type="application/json",
-                       data=json.dumps(payload).encode("utf-8"))
-            mp.addpart(name=file_field, content_type="image/jpeg", filename="portada_chollo.jpg",
-                       data=enhanced_cover_bytes)
+            mp.addpart(name="payload_json", content_type="application/json", data=json.dumps(payload).encode("utf-8"))
+            mp.addpart(name=field, content_type="image/jpeg", filename="portada_chollo.jpg", data=cover)
             return mp
         return _build
 
-    if enhanced_cover_bytes:
-        embed["image"] = {"url": "attachment://portada_chollo.jpg"}
-
-    delivered = False
-    send_state = {}  # compartido bot -> webhook (posible duplicado tras timeout del bot)
-    if BOT_TOKEN and ALERTS_CHANNEL_ID:
-        bot_api_url = f"https://discord.com/api/v10/channels/{ALERTS_CHANNEL_ID}/messages"
-        bot_headers = {"Authorization": f"Bot {BOT_TOKEN}"}
-        bot_payload = {"content": push_notification_content, "embeds": [embed], "components": components, **msg_flags}
-        ok, _status, msg_id = _discord_post_with_fallback(
-            bot_api_url,
-            headers=bot_headers if enhanced_cover_bytes else {**bot_headers, "Content-Type": "application/json"},
-            payload=bot_payload, fallback_content=push_notification_content, flags=msg_flags,
-            multipart=_cover_multipart(bot_payload, "files[0]") if enhanced_cover_bytes else None,
-            timeout=15 if enhanced_cover_bytes else 10, state=send_state)
-        if ok:
-            delivered = True
-            _save_discord_message_id(conn, deal_id, msg_id, ALERTS_CHANNEL_ID, "bot",
-                                     content=push_notification_content, components=components)
-
-    if not delivered and WEBHOOK_URL and "http" in WEBHOOK_URL:
+    flags = p.get("flags") or {}
+    timeout = 15 if cover else 10
+    last = None
+    route_locked = job.get("route") if int(job.get("ambiguous") or 0) else None  # tras un ambiguo, misma ruta
+    if BOT_TOKEN and ALERTS_CHANNEL_ID and route_locked in (None, "bot"):
+        nonce = {"nonce": _outbox.discord_nonce(job["job_id"]), "enforce_nonce": True}
+        payload = {**(p.get("bot") or {}), **nonce}
+        if cover:
+            payload.setdefault("embeds", [{}])[0]["image"] = {"url": "attachment://portada_chollo.jpg"}
+        headers = {"Authorization": f"Bot {BOT_TOKEN}"}
+        if not cover:
+            headers["Content-Type"] = "application/json"
+        st = {}
+        ok, status, mid = _discord_post_with_fallback(
+            f"https://discord.com/api/v10/channels/{ALERTS_CHANNEL_ID}/messages", headers=headers, payload=payload,
+            fallback_content=p.get("fallback", ""), flags=flags, timeout=timeout, state=st, attempts=1,
+            multipart=_mp(payload, "files[0]") if cover else None, fallback_extra=nonce)
+        last = _discord_result(ok, status, mid, st, "bot")
+        if last.outcome in ("delivered", "ambiguous", "retry") or route_locked == "bot":
+            return last
+    if WEBHOOK_URL and "http" in WEBHOOK_URL and route_locked in (None, "webhook"):
         sep = "&" if "?" in WEBHOOK_URL else "?"
-        wh_payload = {"content": push_notification_content, "embeds": [embed], **msg_flags}
-        ok, _status, msg_id = _discord_post_with_fallback(
-            f"{WEBHOOK_URL}{sep}wait=true", payload=wh_payload,
-            fallback_content=push_notification_content, flags=msg_flags,
-            multipart=_cover_multipart(wh_payload, "file") if enhanced_cover_bytes else None,
-            timeout=15 if enhanced_cover_bytes else 10, state=send_state)
-        if ok:
-            delivered = True
-            _save_discord_message_id(conn, deal_id, msg_id, "", "webhook",
-                                     content=push_notification_content)
+        payload = dict(p.get("webhook") or {})
+        if cover:
+            payload.setdefault("embeds", [{}])[0]["image"] = {"url": "attachment://portada_chollo.jpg"}
+        st = {}
+        ok, status, mid = _discord_post_with_fallback(
+            f"{WEBHOOK_URL}{sep}wait=true", payload=payload, fallback_content=p.get("fallback", ""), flags=flags,
+            timeout=timeout, state=st, attempts=1, multipart=_mp(payload, "file") if cover else None)
+        return _discord_result(ok, status, mid, st, "webhook")
+    return last or _outbox.Result("permanent", error="sin bot ni webhook de Discord configurados")
 
-    if not delivered:
-        print(f"[DISCORD ERROR] Alerta {deal_id} NO entregada por bot ni webhook")
-    return delivered
+
+def _discord_result(ok, status, mid, st, route):
+    if ok:
+        return _outbox.Result("delivered", status=status, provider_ref=mid, route=route)
+    err = _redact(st.get("err", ""))[:200]
+    if st.get("ambiguous"):
+        return _outbox.Result("ambiguous", status=status, error=err, route=route)
+    if status == 429:
+        return _outbox.Result("retry", status=429, retry_after=st.get("retry_after"), error=err, route=route)
+    if status is None or status >= 500 or st.get("connect_error"):
+        return _outbox.Result("retry", status=status, error=err, route=route)
+    return _outbox.Result("permanent", status=status, error=err, route=route)
+
+
+def _ntfy_reconcile(payload, since_s):
+    """¿Publicó ntfy ya este aviso? Consulta la caché del tema (`poll=1&since=`) y busca el mismo título y enlace.
+    Devuelve el id del mensaje, False si la caché responde y no está, o None si no se puede comprobar (sin permiso de
+    lectura, caché desactivada, error)."""
+    try:
+        topic = payload.get("topic") or NTFY_TOPIC_URL.rstrip("/").rsplit("/", 1)[1]
+        url = f"{_ntfy_base()}/{topic}/json?poll=1&since={max(60, int(since_s))}s"
+        resp = HTTP_SESSION.get(url, headers=_ntfy_headers(), timeout=4)
+        if resp.status_code != 200:
+            return None
+        for line in (resp.text or "").splitlines():
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if (msg.get("event") == "message" and msg.get("title") == payload.get("title")
+                    and msg.get("click") == payload.get("click")):
+                return str(msg.get("id") or "ok")
+        return False
+    except Exception:
+        return None
+
+
+def _outbox_ntfy_transport(job):
+    """Un intento de push ntfy (red, sin BD). Tras un intento ambiguo, primero reconcilia con la caché del tema."""
+    p = job.get("payload") or {}
+    since = time.time() - float(job.get("created_at") or time.time()) + 60
+    if int(job.get("ambiguous") or 0):
+        found = _ntfy_reconcile(p, since)
+        if found:
+            return _outbox.Result("delivered", provider_ref=found, reconciled=True)
+        if found is None and not _outbox.resend_allowed(job):
+            return _outbox.Result("ambiguous", error="entrega ambigua no comprobable: no se reenvía (política)")
+    try:
+        resp = HTTP_SESSION.post(_ntfy_base(), json=p, headers=_ntfy_headers(), timeout=3)
+    except std_requests.exceptions.ConnectTimeout as e:
+        return _outbox.Result("retry", error=f"{type(e).__name__}")
+    except Exception as e:
+        found = _ntfy_reconcile(p, since)  # timeout o corte tras enviar: puede haber llegado
+        if found:
+            return _outbox.Result("delivered", provider_ref=found, reconciled=True)
+        return _outbox.Result("ambiguous", error=_redact(f"{type(e).__name__}: {e}")[:200])
+    status = resp.status_code
+    if status in (200, 201):
+        try:
+            ref = str((resp.json() or {}).get("id") or "")
+        except Exception:
+            ref = ""
+        return _outbox.Result("delivered", status=status, provider_ref=ref or None)
+    if status == 429:
+        ra = None
+        try:
+            ra = float((getattr(resp, "headers", None) or {}).get("Retry-After"))
+        except (TypeError, ValueError):
+            ra = None
+        return _outbox.Result("retry", status=429, retry_after=ra)
+    if status >= 500:
+        return _outbox.Result("retry", status=status)
+    return _outbox.Result("permanent", status=status, error=_redact(getattr(resp, "text", "") or "")[:200])
+
+
+def _outbox_transports():
+    return {"discord": _outbox_discord_transport, "ntfy": _outbox_ntfy_transport}
+
+
+def _outbox_parallel(calls):
+    """Ejecuta los envíos en hilos (solo red; ninguna conexión SQLite cruza de hilo). ntfy no espera a Discord."""
+    results = [None] * len(calls)
+
+    def _run(i, job, fn):
+        results[i] = _outbox._safe_call(fn, job)
+
+    threads = []
+    for i, (job, fn) in enumerate(calls):
+        th = threading.Thread(target=_run, args=(i, job, fn), daemon=True,
+                              name="ntfy-push" if job["channel"] == "ntfy" else f"{job['channel']}-alert")
+        th.start()
+        threads.append(th)
+    deadline = time.monotonic() + OUTBOX_JOIN_TIMEOUT_S
+    for th in threads:
+        th.join(timeout=max(0.0, deadline - time.monotonic()))
+    return results
+
+
+def _outbox_on_result(conn, job, res):
+    """Tras registrar: message_id de Discord (lo usa el ciclo de vida de la alerta) y métricas."""
+    p = job.get("payload") or {}
+    if job["channel"] == "discord" and res.outcome == "delivered" and res.provider_ref:
+        if res.route == "webhook":
+            _save_discord_message_id(conn, p.get("deal_id") or job.get("deal_id"), res.provider_ref, "", "webhook",
+                                     content=p.get("fallback"))
+        else:
+            _save_discord_message_id(conn, p.get("deal_id") or job.get("deal_id"), res.provider_ref,
+                                     ALERTS_CHANNEL_ID, "bot", content=p.get("fallback"),
+                                     components=p.get("components"))
+    if job.get("status") in ("uncertain", "failed") or res.reconciled:
+        print(f"[OUTBOX] {job['job_id']} -> {job.get('status')} ({res.outcome}, {res.status}, {res.error[:120]})")
+        try:
+            from logger import log_metric
+            log_metric("outbox_" + ("reconciled" if res.reconciled else job.get("status")), service="core_engine",
+                       channel=job["channel"], kind=job.get("kind"), status=res.status, detail=res.error[:200])
+        except Exception:
+            pass
+
+
+def dispatch_notification_jobs(conn, job_ids=None, *, owner=None, limit=10, quick_retry_s=5.0, max_rounds=3):
+    """Entrega trabajos de la bandeja de salida. Con job_ids (justo tras encolar) repite en el acto los que vencen en
+    menos de quick_retry_s (5xx, 429 corto, ambiguo con nonce), como hacían los reintentos de _discord_send.
+    Devuelve {job_id: estado}."""
+    owner = owner or _outbox_owner()
+    states = {}
+    pending = list(job_ids) if job_ids is not None else None
+    run_at = None
+    for _ in range(max_rounds):
+        out = _outbox.run(conn, owner, _outbox_transports(), job_ids=pending, limit=limit, now=run_at,
+                          run_parallel=_outbox_parallel, on_result=_outbox_on_result)
+        for job, _res, state in out:
+            states[job["job_id"]] = state
+        if job_ids is None:
+            break
+        pending = [j for j, st in states.items() if st == "deferred"]
+        if not pending:
+            break
+        row = conn.execute(f"SELECT MIN(next_attempt_at) FROM notification_outbox WHERE job_id IN "
+                           f"({', '.join('?' for _ in pending)})", pending).fetchone()
+        wait = (row[0] or 0) - time.time() if row else quick_retry_s + 1
+        if wait > quick_retry_s:
+            break
+        time.sleep(max(0.0, wait))
+        run_at = max(time.time(), row[0] or 0)  # ya se esperó hasta el vencimiento
+    return states
+
+
+def drain_notification_outbox(conn, *, force=False):
+    """Barrido periódico desde los escáneres (como mucho cada 15 s): reintentos vencidos y reclamaciones abandonadas.
+    Una consulta indexada cuando no hay nada que hacer."""
+    global _OUTBOX_LAST_DRAIN
+    now = time.time()
+    if not force and now - _OUTBOX_LAST_DRAIN < OUTBOX_DRAIN_INTERVAL_S:
+        return {}
+    _OUTBOX_LAST_DRAIN = now
+    try:
+        return dispatch_notification_jobs(conn, None)
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            print(f"[OUTBOX] barrido: {e}")
+        return {}

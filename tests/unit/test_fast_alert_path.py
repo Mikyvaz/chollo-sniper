@@ -51,6 +51,7 @@ class TestNtfyDispatchedBeforeDiscord(unittest.TestCase):
             mock.patch.object(ce, "generate_multilingual_haggle_msg", return_value="hola"),
             mock.patch.object(ce, "decide_alert_push", side_effect=lambda *a, **k: self.push_decision[0]),
             mock.patch.object(ce, "get_notification_policy", return_value=dict(ce.NOTIFICATION_DEFAULTS)),
+            mock.patch.object(ce, "_ntfy_reconcile", return_value=None),  # 4A.2: nunca a la red
         ]
         for p in patches:
             p.start()

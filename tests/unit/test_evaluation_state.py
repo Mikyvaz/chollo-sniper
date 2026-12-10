@@ -514,7 +514,11 @@ class LoopBase(unittest.TestCase):
         return dict(r) if isinstance(r, dict) else r
 
     def fake_alert(self, **kw):
-        self.alerts.append((kw["item_id"], kw["target"]["id"]))
+        """send_discord_alert real (reclamación, deals, decisión y trabajos en una transacción) sin la entrega."""
+        with mock.patch.object(ce, "dispatch_notification_jobs", return_value={}):
+            ce.send_discord_alert(**kw)
+        if kw["result"].get("status") in ("queued", "delivered"):
+            self.alerts.append((kw["item_id"], kw["target"]["id"]))
 
     def common_patches(self, m):
         return [
@@ -538,6 +542,7 @@ class LoopBase(unittest.TestCase):
             mock.patch.object(m, "evaluate_deal_math_and_score", return_value=(True, 10, 150, 50, 0, "")),
             mock.patch.object(m, "send_discord_alert", side_effect=self.fake_alert),
             mock.patch.object(m, "send_one_tap_ntfy_alert"),
+            mock.patch.object(m, "drain_notification_outbox"),
             mock.patch.object(m, "send_flash_discord_alert", return_value=None),
             mock.patch.object(m, "is_ai_budget_paused", return_value=False),
             mock.patch.object(m, "log_metric"),

@@ -60,6 +60,7 @@ class TestAlertPayload(unittest.TestCase):
             mock.patch.object(ce, "register_deal_in_db"),
             mock.patch.object(ce, "generate_multilingual_haggle_msg", return_value="Hola, te ofrezco 110 euros ahora mismo."),
             mock.patch.object(ce.time, "sleep"),
+            mock.patch.object(ce, "_ntfy_reconcile", return_value=None),  # 4A.2: nunca a la red
         ]
         for p in self.patches:
             p.start()

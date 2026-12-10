@@ -52,17 +52,20 @@ class TestCexSimracingQuery(unittest.TestCase):
 
 
 class TestDiscordAmbiguousBotThenWebhook(DiscordTestBase):
-    def test_bot_timeouts_y_webhook_ok_avisa_posible_duplicado(self):
-        buf = io.StringIO()
+    def test_bot_timeout_reintenta_por_bot_con_nonce_y_no_salta_al_webhook(self):
+        """4A.2: tras un timeout del bot (pudo publicarse) no se salta al webhook (sin nonce, duplicaría): se repite
+        por el bot con el mismo nonce y enforce_nonce, que Discord deduplica."""
         with mock.patch.object(ce, "WEBHOOK_URL", "https://discord.com/api/webhooks/1/abc"), \
                 mock.patch.object(ce.HTTP_SESSION, "post",
-                                  side_effect=[TimeoutError("t"), TimeoutError("t"), TimeoutError("t"),
-                                               FakeResp(200, {"id": "w1"})]) as post, \
-                mock.patch("logger.log_metric") as metric, contextlib.redirect_stdout(buf):
+                                  side_effect=[TimeoutError("t"), FakeResp(200, {"id": "b1"})]) as post, \
+                contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(self.send())
-        self.assertEqual(post.call_count, 4)
-        self.assertIn("Posible duplicado", buf.getvalue())
-        self.assertIn("discord_possible_duplicate", [c.args[0] for c in metric.call_args_list])
+        urls = [c.args[0] for c in post.call_args_list]
+        self.assertEqual(len(urls), 2)
+        self.assertTrue(all("/channels/555/messages" in u for u in urls), urls)
+        nonces = {(c.kwargs["json"]["nonce"], c.kwargs["json"]["enforce_nonce"]) for c in post.call_args_list}
+        self.assertEqual(len(nonces), 1)
+        self.assertTrue(list(nonces)[0][1])
 
     def test_bot_403_y_webhook_ok_no_avisa(self):
         buf = io.StringIO()
