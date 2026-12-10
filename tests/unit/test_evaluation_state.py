@@ -132,6 +132,102 @@ class PerRadarTest(unittest.TestCase):
         self.assertEqual(self.conn.total_changes, before)
 
 
+class ContentSignatureTest(unittest.TestCase):
+    """4A.2: una observación parcial no es un cambio de contenido (el primer dry-run vio 11.648 «cambios» al firmar
+    solo el título contra huellas con descripción)."""
+
+    def setUp(self):
+        self.conn = fresh_db()
+
+    def tearDown(self):
+        self.conn.close()
+
+    def _decide(self, **kw):
+        return evs.decide(self.conn, observe(self.conn, **kw), RADAR_A)
+
+    def test_new_listing_full_signature_identical_content_is_not_reevaluated(self):
+        run_to_decision(self.conn, RADAR_A, desc="Como nueva, con caja")
+        for _ in range(3):
+            self.assertEqual(self._decide(desc="Como nueva, con caja").action, "skip")
+
+    def test_missing_description_is_partial_not_a_change(self):
+        run_to_decision(self.conn, RADAR_A, desc="Como nueva, con caja")
+        self.assertEqual(self._decide(desc="").action, "skip")
+        self.assertEqual(self._decide(desc=None).action, "skip")
+        # La observación parcial no borra el cuerpo conocido: al volver la descripción, sigue sin cambio
+        self.assertEqual(self._decide(desc="Como nueva, con caja").action, "skip")
+        sig = self.conn.execute("SELECT content_sig FROM market_seen_items").fetchone()[0]
+        self.assertNotEqual(evs._parse_sig(sig)[2], None)
+
+    def test_real_description_change_reopens(self):
+        run_to_decision(self.conn, RADAR_A, desc="Como nueva, con caja")
+        self.assertEqual(self._decide(desc="").action, "skip")
+        d = self._decide(desc="Pantalla rota, para piezas")
+        self.assertEqual((d.action, d.reason), ("evaluate", "content_changed"))
+
+    def test_real_title_change_reopens_even_without_description(self):
+        run_to_decision(self.conn, RADAR_A, desc="Como nueva")
+        d = evs.decide(self.conn, observe(self.conn, title="Switch Lite rota", desc=""), RADAR_A)
+        self.assertEqual(d.reason, "content_changed")
+
+    def test_irrelevant_formatting_variations(self):
+        base = evs.content_signature("Nintendo Switch OLED", "Cámara y mandos. ¡Como nueva!")
+        for title, desc in [("nintendo  switch oled ", "camara y mandos como nueva"),
+                            ("NINTENDO SWITCH OLED!!", "Cámara&nbsp;y mandos... ¡¡Como nueva!! 😀"),
+                            ("Nintendo Switch OLED", "Cámara y mandos https://x.y/z ¡Como nueva!"),
+                            ("Nintendo-Switch-OLED", "C&aacute;mara y mandos, como nueva")]:
+            self.assertFalse(evs.signature_changed(base, evs.content_signature(title, desc)), (title, desc))
+        self.assertTrue(evs.signature_changed(base, evs.content_signature("Nintendo Switch OLED", "Sin mandos")))
+
+    def test_reappearance_after_restart_without_changes(self):
+        path = os.path.join(tempfile.mkdtemp(), "s.db")
+        try:
+            conn = fresh_db(path)
+            run_to_decision(conn, RADAR_A, desc="Como nueva")
+            conn.close()
+            conn = fresh_db(path)  # reinicio: nueva conexión y migración idempotente
+            before = conn.total_changes
+            for desc in ("Como nueva", "", "como  NUEVA"):
+                self.assertEqual(evs.decide(conn, observe(conn, desc=desc), RADAR_A).action, "skip")
+            self.assertEqual(conn.total_changes, before)  # sin escrituras: misma huella completada
+            conn.close()
+        finally:
+            shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+
+    def test_signatures_stored_by_4a1_are_compared_without_rewrite_storm(self):
+        """Filas y decisiones con la huella de 4A.1 (16 hex): la misma observación completa o parcial no es cambio;
+        un cambio real con observación completa sí."""
+        old_full = evs._legacy_signature("Switch OLED", "Como nueva")
+        old_title = evs._legacy_signature("Switch OLED")
+        for stored in (old_full, old_title):
+            self.assertFalse(evs.signature_changed(stored, evs.content_signature("Switch OLED", "Como nueva")))
+            self.assertFalse(evs.signature_changed(stored, evs.content_signature("Switch OLED")))
+        self.assertTrue(evs.signature_changed(old_full, evs.content_signature("Switch OLED", "Rota")))
+        # Fila de radar decidida con huella de 4A.1
+        run_to_decision(self.conn, RADAR_A, desc="Como nueva")
+        self.conn.execute("UPDATE radar_evaluations SET content_sig = ?", (old_full,))
+        self.conn.execute("UPDATE market_seen_items SET content_sig = ?", (old_full,))
+        self.assertEqual(self._decide(desc="Como nueva").action, "skip")
+        self.assertEqual(self._decide(desc="").action, "skip")
+        self.assertEqual(self._decide(desc="Rota").reason, "content_changed")
+
+    def test_legacy_row_keeps_reference_until_a_radar_evaluates_the_change(self):
+        self.conn.execute("INSERT INTO market_seen_items (platform, item_id, title, price, state, seen_at, content_sig)"
+                          " VALUES ('WALLAPOP', '9', 'Switch OLED', 125, 'seen', CURRENT_TIMESTAMP, ?)",
+                          (evs._legacy_signature("Switch OLED", "Como nueva"),))
+        self.assertEqual(evs.decide(self.conn, observe(self.conn, item_id="9", desc="Como nueva"), RADAR_A).reason,
+                         "legacy")
+        for _ in range(2):  # el cambio sigue visible mientras ningún radar lo evalúe
+            d = evs.decide(self.conn, observe(self.conn, item_id="9", desc="Rota"), RADAR_A)
+            self.assertEqual(d.reason, "content_changed")
+
+    def test_vinted_fallback_parsers_do_not_sign_invented_fields(self):
+        full = evs.content_signature("Switch OLED", "Nintendo", "Muy bueno")
+        partial = evs.content_signature("Switch OLED")
+        self.assertFalse(evs.signature_changed(full, partial))
+        self.assertFalse(evs.signature_changed(partial, full))
+
+
 class DeferredTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -264,7 +360,8 @@ class MigrationTest(unittest.TestCase):
         cols = {r[1] for r in conn.execute("PRAGMA table_info(market_seen_items)")}
         self.assertTrue({"first_seen_at", "content_sig", "item_verdict"} <= cols)
         for target in (RADAR_A, RADAR_B):
-            d = evs.decide(conn, evs.observe(conn, "WALLAPOP", "old", "Switch", 100.0, content_sig="x"), target)
+            d = evs.decide(conn, evs.observe(conn, "WALLAPOP", "old", "Switch", 100.0,
+                                                content_sig=evs.content_signature("Switch", "x")), target)
             self.assertEqual((d.action, d.reason), ("skip", "legacy"))
         # Un cambio relevante sí lo reabre para cada radar, y el fin de una reserva antigua también
         self.assertEqual(evs.decide(conn, evs.observe(conn, "WALLAPOP", "old", "Switch", 80.0), RADAR_A).reason,
@@ -272,7 +369,8 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(evs.decide(conn, evs.observe(conn, "WALLAPOP", "res", "Switch", 100.0), RADAR_A).reason,
                          "reservation_released")
         # La huella de referencia de una fila legacy no se pisa: un cambio posterior se detecta
-        self.assertEqual(evs.decide(conn, evs.observe(conn, "WALLAPOP", "old", "Switch", 100.0, content_sig="y"),
+        self.assertEqual(evs.decide(conn, evs.observe(conn, "WALLAPOP", "old", "Switch", 100.0,
+                                                   content_sig=evs.content_signature("Switch", "y")),
                                     RADAR_A).reason, "content_changed")
 
     def test_rollback_previous_code_keeps_working_on_migrated_schema(self):
@@ -330,6 +428,19 @@ class MigrationTest(unittest.TestCase):
                   f" {conn.total_changes - changes} escrituras (huella de referencia, una vez), {elapsed:.2f} s")
             print(reasons)
             self.assertEqual(evaluate, 0)
+            # 4A.2: las filas que 4A.1 ya firmó con descripción, observadas ahora solo con el título (observación
+            # parcial), tampoco cuentan como cambio de contenido (antes: 11.648 falsos «cambios»)
+            touched = conn.execute(
+                "SELECT platform, item_id, title, price FROM market_seen_items WHERE platform IN ('WALLAPOP', 'VINTED')"
+                " AND state = 'seen' AND content_sig IS NOT NULL AND seen_at >= datetime('now', '-3 days')").fetchall()
+            changed = 0
+            for plat, item_id, title, price in touched:
+                obs = evs.observe(conn, plat, item_id, title, price, content_sig=evs.content_signature(title))
+                for target in targets:
+                    if plat.lower() in target.get("platforms", ["wallapop", "vinted"]):
+                        changed += evs.decide(conn, obs, target).reason == "content_changed"
+            print(f"[4A.2] observación parcial sobre {len(touched)} anuncios firmados -> {changed} cambios de contenido")
+            self.assertEqual(changed, 0)
             conn.close()
         finally:
             shutil.rmtree(d, ignore_errors=True)

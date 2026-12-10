@@ -268,6 +268,8 @@ class VintedClient:
                             "title": title,
                             "brand_title": brand,
                             "status": status_cond,
+                            # 4A.2: marca y estado reales (los otros parsers no los traen o los rellenan)
+                            "content_complete": bool(item_box.get("secondLine")),
                             "price": price,
                             "total_item_price": total_with_fee,
                             "url": full_url,
@@ -885,7 +887,8 @@ def main():
                 observations.append((evs.observe(
                     conn, "VINTED", item["id"], o_title, o_price,
                     reserved=bool(item.get("is_reserved")), sold=bool(item.get("is_closed")),
-                    content_sig=evs.content_signature(o_title, item.get("brand_title", ""), item.get("status", ""))),
+                    content_sig=evs.content_signature(o_title, *((item.get("brand_title", ""), item.get("status", ""))
+                                                                  if item.get("content_complete") else ()))),
                     item))
             planned = evs.plan(conn, target, observations, drop_pct=drop_pct, drop_eur=drop_eur,
                                budget_paused=lambda: is_ai_budget_paused(conn))

@@ -36,6 +36,7 @@ import json
 import re
 import sqlite3
 import time
+import unicodedata
 from dataclasses import dataclass, field
 
 # ==================== ESQUEMA (migración aditiva) ====================
@@ -127,12 +128,79 @@ def _norm(text):
     return " ".join(re.sub(r"[^\w]+", " ", t).split())
 
 
-def content_signature(*parts):
-    """Huella del contenido visible (título y, si la búsqueda la trae, descripción u otros campos). '' -> None."""
+def _fold(text):
+    """_norm sin tildes ni diacríticos: «Cámara» = «camara» (variación de formato, no de contenido)."""
+    t = unicodedata.normalize("NFKD", _norm(text))
+    return "".join(ch for ch in t if not unicodedata.combining(ch))
+
+
+def _legacy_signature(*parts):
+    """Huella de 4A.1 (16 hex sobre las partes no vacías). Se sigue calculando para comparar con las guardadas."""
     text = "\n".join(_norm(p) for p in parts if p)
     if not text.strip():
         return None
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _h(text):
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+
+
+def content_signature(title, *body):
+    """Huella del contenido visible, por partes (4A.2): «v2:<título>:<cuerpo>:<4A.1 completa>:<4A.1 título>».
+
+    El cuerpo (descripción en Wallapop; marca y estado en Vinted) solo se firma si la búsqueda lo trae: si falta,
+    queda «-» y la observación es PARCIAL. Una observación parcial nunca cuenta como cambio de contenido (la
+    búsqueda a veces llega sin descripción). Las dos huellas de 4A.1 permiten comparar con lo guardado antes de
+    4A.2 sin reescribir nada. None si no hay título ni cuerpo."""
+    body = [p for p in body if p and _norm(p)]
+    t, b = _fold(title), "\n".join(_fold(p) for p in body)
+    if not t and not b:
+        return None
+    full = _legacy_signature(title, *body) if body else None
+    only_title = _legacy_signature(title) if t else None
+    return ":".join(["v2", _h(t) if t else "-", _h(b) if b else "-", full or "-", only_title or "-"])
+
+
+def _parse_sig(sig):
+    """(versión, título, cuerpo, 4A.1 completa, 4A.1 título); None si no hay huella."""
+    if not sig:
+        return None
+    if str(sig).startswith("v2:"):
+        parts = (str(sig).split(":") + ["-"] * 5)[1:5]
+        return ("v2",) + tuple(None if p == "-" else p for p in parts)
+    return ("v1", None, None, str(sig), None)  # huella de 4A.1: no se sabe si incluía el cuerpo
+
+
+def signature_changed(stored, current):
+    """¿Cambio REAL de contenido entre la huella guardada y la observada? Solo compara las partes presentes en las
+    dos: una observación parcial (sin cuerpo) o una huella guardada en otro formato sin parte comparable nunca es
+    un cambio. Contra una huella de 4A.1 (que pudo firmarse con o sin cuerpo) hace falta que la observación actual
+    sea completa y no coincida con ninguna de las dos variantes."""
+    old, new = _parse_sig(stored), _parse_sig(current)
+    if old is None or new is None or new[0] != "v2":
+        return False
+    if old[0] == "v1":
+        if new[3] is None:  # observación parcial: no comparable con una huella de 4A.1
+            return False
+        return old[3] not in (new[3], new[4])
+    if old[1] and new[1] and old[1] != new[1]:
+        return True
+    return bool(old[2] and new[2] and old[2] != new[2])
+
+
+def merge_signature(stored, current):
+    """Huella a guardar: la actual, completada con las partes que la actual no trae (una observación parcial no
+    borra el cuerpo conocido). Una huella de 4A.1 se sustituye por la actual."""
+    old, new = _parse_sig(stored), _parse_sig(current)
+    if new is None:
+        return stored
+    if old is None or old[0] != "v2" or new[0] != "v2":
+        return current
+    t = new[1] or old[1]
+    b, full = (new[2], new[3]) if new[2] else (old[2], old[3])
+    only_title = new[4] or old[4]
+    return ":".join(["v2"] + [p or "-" for p in (t, b, full, only_title)])
 
 
 _CRITERIA_EXCLUDED = {"name", "tier", "enabled", "platforms", "keywords", "wallapop_keywords", "vinted_keywords",
@@ -215,9 +283,13 @@ def observe(conn, platform, item_id, title, price, *, reserved=False, sold=False
     if not legacy and abs(float(old_price or 0.0) - price) > 1e-9:
         sets += ["price = ?", "title = ?"]
         params += [price, title]
-    if content_sig and (old_sig is None or (not legacy and old_sig != content_sig)):
-        sets.append("content_sig = ?")  # legacy: se fija la primera huella como referencia
-        params.append(content_sig)
+    # Legacy: la huella guardada es la referencia; solo se completa (o se pasa al formato v2) si no hay cambio real,
+    # para que un cambio se siga detectando hasta que el radar lo evalúe. El resto: la última observada, completada.
+    if content_sig and not (legacy and signature_changed(old_sig, content_sig)):
+        new_sig = merge_signature(old_sig, content_sig)
+        if new_sig != old_sig:
+            sets.append("content_sig = ?")
+            params.append(new_sig)
     if sets:
         conn.execute(f"UPDATE market_seen_items SET {', '.join(sets)} WHERE platform = ? AND item_id = ?",
                      params + [plat, sid])
@@ -302,7 +374,7 @@ def decide(conn, obs, target, *, drop_pct=15.0, drop_eur=10.0, now=None, budget_
             return Decision("evaluate", why, price_drop_info=info, **base)
         if obs.released_at:
             return Decision("evaluate", "reservation_released", **base)
-        if obs.ref_sig and obs.content_sig and obs.ref_sig != obs.content_sig:
+        if signature_changed(obs.ref_sig, obs.content_sig):
             return Decision("evaluate", "content_changed", **base)
         return Decision("skip", "legacy", **base)
 
@@ -332,8 +404,7 @@ def decide(conn, obs, target, *, drop_pct=15.0, drop_eur=10.0, now=None, budget_
         return Decision("evaluate", why, price_drop_info=info, **common)
     if obs.released_at and obs.released_at > (row["decided_at"] or 0):
         return Decision("evaluate", "reservation_released", **common)
-    if (row["content_sig"] and obs.content_sig and row["content_sig"] != obs.content_sig
-            and row["content_revisions"] < MAX_CONTENT_REVISIONS):
+    if signature_changed(row["content_sig"], obs.content_sig) and row["content_revisions"] < MAX_CONTENT_REVISIONS:
         return Decision("evaluate", "content_changed", **common)
     return Decision("skip", status, **common)
 
@@ -383,6 +454,7 @@ def finish(conn, decision, owner, status, *, stage, reason="", price=None, cap=N
     """Decisión definitiva para esta revisión: rejected | evaluated | expired."""
     assert status in FINAL_STATUSES, status
     now = time.time() if now is None else float(now)
+    content_sig = merge_signature((decision.row or {}).get("content_sig"), content_sig)
     sets = ["status = ?", "stage = ?", "reason = ?", "price = ?", "cap = ?", "content_sig = COALESCE(?, content_sig)",
             "criteria_version = ?", "pipeline_version = ?", "outcome_json = ?", "attempts = 0", "defer_reason = NULL",
             "deferred_since = NULL", "next_attempt_at = NULL", "decided_at = ?"]
@@ -397,6 +469,7 @@ def defer(conn, decision, owner, reason, *, price=None, content_sig=None, now=No
     now = time.time() if now is None else float(now)
     first_wait, max_wait, max_attempts, ttl = DEFER_POLICY.get(reason, DEFER_POLICY["ai_error"])
     row = _load_row(conn, decision.platform, decision.item_id, decision.radar_id) or {}
+    content_sig = merge_signature(row.get("content_sig"), content_sig)
     same = row.get("defer_reason") == reason
     attempts = (int(row.get("attempts") or 0) if same else 0) + (0 if reason == "budget" else 1)
     since = row.get("deferred_since") if row.get("deferred_since") else now
