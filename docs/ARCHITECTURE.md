@@ -19,12 +19,12 @@ Dockerfile, docker-compose.yml, requirements.txt
 
 | Contenedor | Entrada | Qué hace |
 |---|---|---|
-| `wallapop-sniper` | `app/sniper.py` | Escáner de Wallapop. También lanza el mantenimiento de la BD y la sincronización del espejo CeX cada 6 h. |
+| `wallapop-sniper` | `app/sniper.py` | Escáner de Wallapop. También lanza el mantenimiento de la BD (cada 6 h) y, cuando toca según `cex_sync_runs`, la sincronización del espejo CeX. |
 | `vinted-sniper` | `app/vinted_sniper.py` | Escáner de Vinted (cookies de sesión, envío por país, ficha del vendedor). |
 | `relister-bot` | `app/bot.py` | Bot de Discord: comandos (`/radares`, `/cartera`, `/estado`, `/costes`, `/calificar`, `/resultados`…), resumen diario a las 21:00 y botones de las alertas. |
 | `outcome-tracker` | `app/outcome_tracker.py` | Vuelve a consultar cada alerta a los 15 min, 1 h, 3 h, 6 h, 24 h y 72 h y comprueba la muestra antifraude a las 24 h. |
 
-Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` en solo lectura (un módulo nuevo necesita su línea en los cuatro servicios; `test_deploy_modules` lo comprueba). El *healthcheck* comprueba el latido `/tmp/heartbeat` (< 5 min).
+Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` en solo lectura (un módulo nuevo necesita su línea en los cuatro servicios; `test_deploy_modules` lo comprueba). El *healthcheck* de Docker comprueba el latido `/tmp/heartbeat` (< 5 min); la salud **funcional** (lecturas, rondas, avisos, CeX) es aparte y solo se observa (`service_health`).
 
 ## Módulos (`app/`)
 
@@ -33,6 +33,8 @@ Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` e
 | `core_engine.py` | Núcleo: BD (`init_db`, `get_db`, `run_db_maintenance`), `load_config`, CeX (`fetch_cex_live`, espejo `cex_catalog_mirror`), umbrales (`resolve_min_profit`), filtros (`passes_filters`), Puerta 1 (`prescreen_item_text`), Puerta 2 (`analyze_and_generate_kit`), valoración y niveles (`evaluate_deal_math_and_score`, `classify_deal_tier`), extras de lote (`evaluate_bundle_cex_bonus`), deduplicación semántica y alertas (Discord, ntfy, `decide_alert_push`). |
 | `ai_accounting.py` | Contabilidad de IA (F0.3), sin dependencias: tarifas oficiales por id exacto con vigencia y fuente, normalización del uso de Gemini y OpenRouter, precio por llamada (estimado, confirmado, no verificado, desconocido o sin consumo), esquema aditivo, agregación diaria, histórico sin duplicidades, informe (`/costes`, `cost_report.py`) y conciliación con extractos. 4A.1: reserva atómica del presupuesto (`reserve_budget`, `settle_reservation`, `sweep_expired_reservations`) y gasto efectivo `budget_spend` = comprometido (legacy corregido) + reservas pendientes. |
 | `evaluation_state.py` | 4A.1, sin dependencias: observación global del anuncio (precio, disponibilidad, huella del contenido, veredicto común), decisión y estado de evaluación **por radar** (`radar_evaluations`), aplazados persistentes con backoff y caducidad, reclamaciones con concesión y aviso único entre radares y procesos (`notification_claims`). |
+| `notification_outbox.py` | 4A.2, sin dependencias: bandeja de salida persistente de avisos (`notification_outbox`). Un trabajo por destino (Discord, ntfy) y generación, con `job_id` idempotente, reclamación *compare-and-set* con concesión de 90 s, estados `pending`, `sending`, `delivered`, `deferred`, `uncertain` y `failed`, backoff persistente (2 s → 15 min) y `Retry-After` (≤ 15 min), 8 intentos, caducidad a las 6 h y política explícita para entregas ambiguas. Los transportes de red están en `core_engine` (`_outbox_discord_transport`, `_outbox_ntfy_transport`); el módulo solo guarda estado. |
+| `service_health.py` | 4A.2, sin dependencias: salud funcional de los cuatro servicios (`service_health`: latido funcional, arranques en 24 h, rondas con y sin lecturas, pausas) e informe `report`/`render` para `/estado` y `tools/health_report.py`. Solo observa: no reinicia ni pide nada. |
 | `sniper.py` / `vinted_sniper.py` | Captura y embudo por plataforma. |
 | `text_rules.py` | Normalización y clasificador determinista consola / juego suelto / accesorio (`classify_console_listing`). |
 | `fraud_signals.py` | Antifraude de coste cero: perfil del vendedor (`enrich_seller_profile`), reputación, coherencia de precio, teléfonos camuflados y huellas de imagen. |
@@ -46,7 +48,7 @@ Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` e
 ## Embudo de un anuncio
 
 1. **Captura:** cada consulta se sondea según `QueryScheduler` (`config.json → scheduling`). Si la cuota (`rate_per_s`) no da para todas, todas las cadencias se alargan en la misma proporción. La 2.ª página de Wallapop se deja de pedir en consultas que la traen vacía (`SecondPagePolicy`).
-2. **Puerta 0, observación y filtros locales:** `evaluation_state.observe` anota el anuncio en `market_seen_items` (solo si es nuevo o cambia precio, disponibilidad o huella) y `decide` resuelve por radar: nuevo, rebaja (15 % y 10 €), cruce de un tope del radar, fin de reserva, cambio de contenido (≤ 3), aplazado vencido o nada; reservado, vendido y veredicto común (fraude, sin envío) no se evalúan. `plan` ordena lo nuevo y añade como mucho 3 aplazados; `claim` reclama la evaluación (*compare-and-set*, concesión de 5 min). Después, `passes_filters` + `text_rules` (juegos y accesorios sueltos fuera), rango de precio, `global_blacklist` y la lista negra del radar. Cada salida del embudo cierra la evaluación (`reject`/`approve`/`defer`/`unavailable`) con su etapa y motivo.
+2. **Puerta 0, observación y filtros locales:** `evaluation_state.observe` anota el anuncio en `market_seen_items` (solo si es nuevo o cambia precio, disponibilidad o huella) y `decide` resuelve por radar: nuevo, rebaja (15 % y 10 €), cruce de un tope del radar, fin de reserva, cambio de contenido (≤ 3; 4A.2: la huella va por partes, título y cuerpo, y solo se comparan las presentes en ambas observaciones: que falte la descripción o cambie el formato no es un cambio), aplazado vencido o nada; reservado, vendido y veredicto común (fraude, sin envío) no se evalúan. `plan` ordena lo nuevo y añade como mucho 3 aplazados; `claim` reclama la evaluación (*compare-and-set*, concesión de 5 min). Después, `passes_filters` + `text_rules` (juegos y accesorios sueltos fuera), rango de precio, `global_blacklist` y la lista negra del radar. Cada salida del embudo cierra la evaluación (`reject`/`approve`/`defer`/`unavailable`) con su etapa y motivo.
 3. **Cola *fast-lane*:** primero el mayor descuento relativo (`price / max_price`).
 4. **Vendedor y antifraude:** `enrich_seller_profile` (Wallapop 0-100 → 0-5), `seller_reputation`, cuentas nuevas sin ventas, caja vacía y fotos reutilizadas (`seen_image_hashes`). `should_block` o riesgo ≥ 4 descarta sin gastar IA; el 10 % se guarda en `fraud_samples` para medir falsos positivos.
 5. **Alerta *flash*** (`notifications.flash_mode`, `off` por defecto): antes de la IA, si `price <= direct_buy_max_price` y el vendedor es fiable.
@@ -55,7 +57,28 @@ Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` e
 8. **Deduplicación semántica:** embeddings locales de 64 dimensiones (hashing, coste 0) por vendedor y entre plataformas.
 9. **Puerta 2 (visión):** hasta 3 fotos a `ai.image_max_dim` (384 px, JPEG Q76); estado, originalidad, extras y modelo. `select_multimodal_model` solo usa `gemini-3.5-flash` en lotes complejos de ≥ 150 €.
 10. **Valoración:** CeX (efectivo/vale/venta) + extras de lote + valor P2P → nota y **nivel** (1 arbitraje CeX, 2 chollo P2P con colchón CeX, 3 reventa P2P). Los radares `alert_rule: "price_cap"` (componentes, HDD) aprueban por tope de submodelo.
-11. **Alerta:** `claim_notification` reclama el aviso del anuncio (48 h; si otro radar o proceso ya lo tiene, se cierra como `notified_elsewhere`); `deals` + `price_history`; Discord con botones y ntfy de un toque.
+11. **Alerta (4A.2):** `send_discord_alert` prepara los mensajes (sin secretos) y confirma en **una** transacción: `claim_notification` (48 h; si otro radar o proceso ya lo tiene, la evaluación se cierra como `notified_elsewhere`), `deals`, el contexto de la alerta, la decisión `alerted` del radar y los trabajos de `notification_outbox`. Si algo falla antes del commit no queda nada y la evaluación vuelve a `pending`. Después, `dispatch_notification_jobs` entrega cada destino por separado (hasta 3 rondas rápidas en línea; lo demás lo reintenta el barrido de los escáneres cada 15 s). La oportunidad se conserva aunque no se pueda avisar. La *flash* es otro tipo de trabajo (`flash`) y su política no cambia.
+
+### Entrega de avisos (4A.2)
+
+| Estado | Significado |
+|---|---|
+| `pending` | Encolado con la oportunidad; aún sin intento. |
+| `sending` | Reclamado por un proceso (concesión de 90 s). Si el proceso muere, otro lo recupera como **ambiguo** (pudo salir). |
+| `delivered` | El proveedor confirmó (Discord: id del mensaje; ntfy: id o reconciliación con la caché del tema). |
+| `deferred` | Fallo transitorio (red sin conexión, 5xx, 429): reintento en `next_attempt_at` con backoff o `Retry-After`. |
+| `uncertain` | Pudo entregarse y no se puede comprobar: no se reenvía. Se informa en `/estado`. |
+| `failed` | Error permanente (4xx), intentos agotados o caducado (6 h); la oportunidad sigue en `deals`. |
+
+- **Ambiguo** (timeout tras enviar, proceso muerto en `sending`): Discord por bot se repite **una vez** con el mismo `nonce` y `enforce_nonce` (Discord descarta el duplicado durante unos minutos; a los 2 min se considera inseguro y espera 30 s), nunca saltando al webhook, que no tiene `nonce`; por webhook, un reenvío como mucho. ntfy consulta la caché del tema (`/json?poll=1&since=`): si el mensaje está, `delivered`; si consta que no, se reintenta; si no se puede saber, `uncertain` sin reenviar.
+- Un error de conexión (`ConnectTimeout`, nada salió) no es ambiguo. Cada destino es independiente: que falle ntfy no repite Discord y viceversa.
+- Mantenimiento: caduca lo vencido y purga lo terminal a los 30 días. Migración sin reenvíos: las alertas anteriores no tienen trabajos.
+
+### Espejo CeX (4A.2)
+
+- `cex_sync_runs` registra cada sincronización (modo, estado `running`/`ok`/`partial`/`error`, duración, consultas correctas y fallidas, fichas escritas, tamaño del espejo, purgadas).
+- La siguiente completa toca **12 h después de la última correcta** guardada en la BD; ni el arranque ni un reinicio la adelantan o la retrasan. `maybe_sync_cex_mirror` lo comprueba desde el bucle de `wallapop-sniper` como mucho cada 5 min y la lanza en un hilo. Una sola a la vez entre los cuatro contenedores (concesión en la BD de 15 min con latido; una abandonada se cierra como `error`).
+- Las 15 consultas van sin transacción abierta y se escriben juntas al final. Si alguna falla: se guardan las correctas, se conservan las fichas anteriores, no se purga y se reintentan **solo las fallidas** a las 2 h y a las 4 h; luego, al ciclo siguiente. Purga de fichas de más de 7 días solo tras una completa correcta. Mismas peticiones que antes como máximo (antes: cada arranque de cualquier servicio y cada 6 h).
 
 ### Presupuesto de IA (4A.1)
 
@@ -74,8 +97,11 @@ Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` e
 | Tabla | Contenido | Retención |
 |---|---|---|
 | `market_seen_items` | Observación global: último precio y estado (`seen`/`reserved`/`sold`); 4A.1 añade `first_seen_at` (NULL = anterior, cuenta como decidido para todos los radares), `content_sig`, `released_at`, `item_verdict` y `verdict_price` | 45 d |
-| `radar_evaluations` | 4A.1. Una fila por anuncio y radar: `status` (`pending`, `evaluating`, `deferred`, `rejected`, `evaluated`, `expired`), etapa y motivo, precio y tope evaluados, huella, `criteria_version`, `pipeline_version`, `outcome_json` (identificación aparte de la decisión), intentos, motivo y siguiente intento del aplazado, reclamación (`claimed_by`, `claim_until`, `row_version`) | 45 d sin cambios |
+| `radar_evaluations` | 4A.1. Una fila por anuncio y radar: `status` (`pending`, `evaluating`, `deferred`, `rejected`, `evaluated`, `expired`), etapa y motivo, precio y tope evaluados, huella, `criteria_version`, `pipeline_version`, `outcome_json` (identificación aparte de la decisión), intentos, motivo y siguiente intento del aplazado, reclamación (`claimed_by`, `claim_until`, `row_version`); 4A.2: `recovered` (un aplazado que llegó a decidirse) | 45 d sin cambios |
 | `notification_claims` | 4A.1. Aviso reclamado por anuncio (radar, dueño, fecha) | 7 d |
+| `notification_outbox` | 4A.2. Un trabajo por aviso, destino y generación: tipo (`alert`/`flash`), canal, anuncio, radar, `deal_id`, estado, payload sin secretos, intentos, ambigüedad, siguiente intento, caducidad, reclamación, último estado HTTP y error, ruta y referencia del proveedor | 30 d tras terminar |
+| `cex_sync_runs` | 4A.2. Una fila por sincronización del espejo CeX (ver «Espejo CeX») | — |
+| `service_health` | 4A.2. Una fila por servicio: latido funcional, arranques en 24 h, última ronda (leídos, nuevos, evaluados, duración), últimas lecturas y novedades, rondas vacías seguidas, pausa | — |
 | `ai_budget_reservations` | 4A.1. Reserva por intento de IA: cota, `pending`/`settled`/`expired`/`settled_late`, caducidad, coste liquidado, proveedor, modelo, radar, anuncio | 60 d |
 | `seen_items`, `vinted_seen_items` | Heredadas, duplicadas en `market_seen_items` (sin escrituras desde el 03/11) | 45 d |
 | `cex_catalog_mirror`, `cex_query_hits`, `cex_cache` | Espejo del catálogo CeX y cachés de consulta | —, 2 d, 3 d |
@@ -103,6 +129,7 @@ Las tablas de cachés y registros se purgan en `run_db_maintenance` (cada 6 h, d
 | `run_isolated.sh` | Python en un contenedor sin red con copia de la BD y sin secretos. |
 | `backup_db.py`, `pull_backups.ps1` | Copias diarias/semanales y descarga al portátil. |
 | `config_diff.py` | Diferencias y sincronización entre `config.json` y `data/config.json`. |
+| `health_report.py` | Salud funcional (solo lectura): estado de cada servicio, avisos pendientes, inciertos, fallidos y caducados, espejo CeX y aplazados (`--json`). |
 | `cost_report.py` | Coste de IA (solo lectura): presupuesto con las mismas cifras que el cortafuegos, ventana reciente, histórico, recálculo con tarifas verificadas y conciliación (`--add-statement`, `--usd-per-eur`). |
 | `top_deals_report.py`, `cadence_report.py`, `latency_report.py`, `metrics_report.py` | Informes de solo lectura (precisión por nota, cadencias, latencias, embudo). |
 | `replay_filters.py` | Repite la Puerta 0 sobre alertas reales (aislado). |

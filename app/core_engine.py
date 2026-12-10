@@ -81,7 +81,7 @@ CONFIG_PATH = os.getenv("CONFIG_PATH", "/app/config.json" if os.path.exists("/ap
 KITS_DIR = os.getenv("KITS_DIR", "/app/kits" if os.path.exists("/app") else "./kits")
 
 # Marca de versión del pipeline: se guarda en cada alerta (alert_context_json). Incrementar en cada despliegue.
-PIPELINE_VERSION = "2026.12.10-iter4a1"
+PIPELINE_VERSION = "2026.12.10-iter4a2"
 
 AI_DAILY_BUDGET_USD, AI_MONTHLY_BUDGET_USD = _acct.budget_limits_from_env()
 AI_PRESCREEN_SHADOW_MODE = os.getenv("AI_PRESCREEN_SHADOW_MODE", "false").strip().lower() in ("true", "1", "yes")
