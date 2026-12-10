@@ -1,5 +1,7 @@
 # Sniper V2 — Línea base basada en datos
 
+> **Nota (10/12/2026, saneamiento):** el código está ahora en `app/` (`core_engine.py` → `app/core_engine.py`, etc.). Ya están hechos la retirada de las tiendas secundarias y de `multi_sniper.py` (F1.3), la limpieza de agentes y herramientas (F0.5) y la de documentos y tests heredados (F5); los archivos que aquí se citan como candidatos a borrar ya no existen. Estado al día en [`ROADMAP.md`](ROADMAP.md).
+
 **Fecha:** 10/12/2026 · **Producción:** `v2026.11.26-componentes` · **Datos:** copia consistente (API de backup de SQLite, `integrity_check = ok`) de `data/sniper.db` tomada a las 10:33 UTC, logs de `data/logs` y ficheros de `/opt/wallapop-sniper`, todo en solo lectura. Sin llamadas a IA, marketplaces ni CeX. Las cifras detalladas están en [`SNIPER_V2_METRICS.json`](SNIPER_V2_METRICS.json).
 
 ## 0. Cómo leer este informe

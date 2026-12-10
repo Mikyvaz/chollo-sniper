@@ -1,5 +1,7 @@
 # Sniper V2 — Plan ejecutable
 
+> **Nota (10/12/2026, saneamiento):** el código está ahora en `app/` (`core_engine.py` → `app/core_engine.py`, etc.). Ya están hechos la retirada de las tiendas secundarias y de `multi_sniper.py` (F1.3), la limpieza de agentes y herramientas (F0.5) y la de documentos y tests heredados (F5); los archivos que aquí se citan como candidatos a borrar ya no existen. Estado al día en [`ROADMAP.md`](ROADMAP.md).
+
 **Base:** [`SNIPER_V2_BASELINE.md`](SNIPER_V2_BASELINE.md) y [`SNIPER_V2_METRICS.json`](SNIPER_V2_METRICS.json) del 10/12/2026. Este plan sustituye como guía de trabajo al plan del 11/11 (`docs/audits/2026-11-11-plan-maestro.md`) y al plan maestro externo; de ambos conserva solo las invariantes de `AGENTS.md` §5 y la separación entre desarrollo y producción.
 
 **Orden:** primero fiabilidad y verdad de datos (F0), después coste y ruido (F1) y luego **Sniper Bundle Intelligence** (F2) como funcionalidad estratégica. SniperBrain (F3), el dashboard (F4), la estructura (F5) y los radares nuevos (F6) vienen detrás.
