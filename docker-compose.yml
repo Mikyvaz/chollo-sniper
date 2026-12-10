@@ -35,6 +35,7 @@ services:
       - ./app/http_client.py:/app/http_client.py:ro
       - ./app/core_engine.py:/app/core_engine.py:ro
       - ./app/ai_accounting.py:/app/ai_accounting.py:ro
+      - ./app/evaluation_state.py:/app/evaluation_state.py:ro
       - ./app/fraud_signals.py:/app/fraud_signals.py:ro
       - ./app/text_rules.py:/app/text_rules.py:ro
       - ./app/logger.py:/app/logger.py:ro
@@ -72,6 +73,7 @@ services:
       - ./app/http_client.py:/app/http_client.py:ro
       - ./app/core_engine.py:/app/core_engine.py:ro
       - ./app/ai_accounting.py:/app/ai_accounting.py:ro
+      - ./app/evaluation_state.py:/app/evaluation_state.py:ro
       - ./app/fraud_signals.py:/app/fraud_signals.py:ro
       - ./app/text_rules.py:/app/text_rules.py:ro
       - ./app/logger.py:/app/logger.py:ro
@@ -109,6 +111,7 @@ services:
       - ./app/http_client.py:/app/http_client.py:ro
       - ./app/core_engine.py:/app/core_engine.py:ro
       - ./app/ai_accounting.py:/app/ai_accounting.py:ro
+      - ./app/evaluation_state.py:/app/evaluation_state.py:ro
       - ./app/fraud_signals.py:/app/fraud_signals.py:ro
       - ./app/text_rules.py:/app/text_rules.py:ro
       - ./app/logger.py:/app/logger.py:ro
@@ -146,6 +149,7 @@ services:
       - ./app/http_client.py:/app/http_client.py:ro
       - ./app/core_engine.py:/app/core_engine.py:ro
       - ./app/ai_accounting.py:/app/ai_accounting.py:ro
+      - ./app/evaluation_state.py:/app/evaluation_state.py:ro
       - ./app/fraud_signals.py:/app/fraud_signals.py:ro
       - ./app/text_rules.py:/app/text_rules.py:ro
       - ./app/logger.py:/app/logger.py:ro

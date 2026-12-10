@@ -3017,6 +3017,12 @@ def _run_purgar_vistas(horas: int):
         deleted_market = c.rowcount
         c.execute("DELETE FROM seen_items WHERE seen_at >= datetime('now', ?)", (f"-{horas} hours",))
         deleted_seen = c.rowcount
+        try:  # 4A.1: sin borrar también la decisión de cada radar, la purga no forzaría la reevaluación
+            c.execute("DELETE FROM radar_evaluations WHERE updated_at >= ?", (time.time() - int(horas) * 3600,))
+            deleted_seen += c.rowcount
+        except Exception as e:  # BD sin migrar a 4A.1
+            if "no such table" not in str(e):
+                raise
         c.execute("DELETE FROM ai_prescreen_cache WHERE evaluated_at >= datetime('now', ?)", (f"-{horas} hours",))
         deleted_prescreen = c.rowcount
         c.execute("DELETE FROM ai_eval_cache WHERE evaluated_at >= datetime('now', ?)", (f"-{horas} hours",))

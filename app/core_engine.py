@@ -51,6 +51,7 @@ from fraud_signals import (
 )
 from http_client import cex_client, image_client
 import ai_accounting as _acct
+import evaluation_state as _evs
 
 _ORIG_REQUESTS_GET = requests.get
 
@@ -78,7 +79,7 @@ CONFIG_PATH = os.getenv("CONFIG_PATH", "/app/config.json" if os.path.exists("/ap
 KITS_DIR = os.getenv("KITS_DIR", "/app/kits" if os.path.exists("/app") else "./kits")
 
 # Marca de versión del pipeline: se guarda en cada alerta (alert_context_json). Incrementar en cada despliegue.
-PIPELINE_VERSION = "2026.12.10-iter3"
+PIPELINE_VERSION = "2026.12.10-iter4a1"
 
 AI_DAILY_BUDGET_USD, AI_MONTHLY_BUDGET_USD = _acct.budget_limits_from_env()
 AI_PRESCREEN_SHADOW_MODE = os.getenv("AI_PRESCREEN_SHADOW_MODE", "false").strip().lower() in ("true", "1", "yes")
@@ -461,11 +462,7 @@ def run_db_maintenance(conn=None):
         preserved = preserve_learning_data(conn)
         deleted = _purge_expired(conn.cursor())
         deleted["ai_budget_reservations"] = _acct.purge_old_reservations(conn.cursor())
-        try:
-            import evaluation_state as _evs
-            deleted.update(_evs.run_maintenance(conn))
-        except ImportError:
-            pass
+        deleted.update(_evs.run_maintenance(conn.cursor()))  # 4A.1: aplazados caducados y purga a 45 días
         preserved["reservations_swept"] = swept
         conn.commit()
         return {"preserved": preserved, "deleted": deleted}
@@ -743,6 +740,9 @@ def init_db(conn=None):
             c.execute("ALTER TABLE market_seen_items ADD COLUMN state TEXT DEFAULT 'seen';")
         except sqlite3.OperationalError:
             pass  # columna ya existente (o añadida a la vez por otro contenedor)
+
+        # 4A.1: observación global + evaluación por radar + reclamación de avisos (aditivo, sin reevaluar el histórico)
+        _evs.ensure_schema(conn)
 
         run_db_maintenance(conn)
 
@@ -2368,8 +2368,11 @@ def mark_item_seen(conn, platform, item_id, title, price, state="seen"):
     st = str(state or "seen").strip().lower() or "seen"
     c = conn.cursor()
     try:
+        # UPSERT: conserva las columnas de 4A.1 (first_seen_at, huella, veredicto) de la fila existente
         c.execute(
-            "INSERT OR REPLACE INTO market_seen_items (platform, item_id, title, price, state, seen_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+            "INSERT INTO market_seen_items (platform, item_id, title, price, state, seen_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+            "ON CONFLICT(platform, item_id) DO UPDATE SET title = excluded.title, price = excluded.price, "
+            "state = excluded.state, seen_at = excluded.seen_at",
             (plat, sid, title, p, st)
         )
     except sqlite3.OperationalError:

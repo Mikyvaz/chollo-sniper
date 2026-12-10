@@ -8,6 +8,7 @@ Vinted Sniper Engine v4.2 (Boti Arbitrage & Homelab Suite).
 """
 
 import os
+import socket
 import copy
 import json
 import re
@@ -24,6 +25,7 @@ from antiban import (
     acquire_item_token
 )
 from logger import setup_logger, log_metric, compute_pipeline_ms
+import evaluation_state as evs
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL, PROXY_URL, CONFIG_PATH,
     init_db, load_config, run_db_maintenance,
@@ -39,7 +41,7 @@ from core_engine import (
     enrich_seller_profile, evaluate_seller_risk,
     find_semantic_duplicate, save_item_embedding, evaluate_semantic_duplicate, make_image_hash_prefetcher, is_ai_budget_paused,
     CONSOLE_RADAR_IDS, evaluate_bundle_cex_bonus, pre_gate_cex_offer_margin, estimate_cex_from_title,
-    parse_relative_age_minutes, DB_PATH
+    parse_relative_age_minutes, DB_PATH, PIPELINE_VERSION
 )
 
 SCAN_INTERVAL = int(os.getenv("VINTED_SCAN_INTERVAL_SECONDS", os.getenv("SCAN_INTERVAL_SECONDS", "45")))
@@ -413,12 +415,16 @@ class VintedClient:
             print(f"[ERROR] Vinted '{query_text}': {outcome} ({type(e).__name__})")
             return self._catalog_failure(outcome, query_text)
 
-    def fetch_item_details(self, item_url):
+    def fetch_item_details(self, item_url, priority=True):
         if self.is_in_cooldown():
             return None
         bkt = get_platform_bucket("VINTED")
-        # La ficha de un anuncio nuevo no espera detrás de la cola de búsquedas (token prioritario)
-        acquire_item_token(bkt)
+        # La ficha de un anuncio nuevo no espera detrás de la cola de búsquedas (token prioritario). Una
+        # recuperación de un aplazado es un reintento: token normal (invariante 8).
+        if priority:
+            acquire_item_token(bkt)
+        elif bkt is not None:
+            bkt.acquire()
         t0 = time.time()
         try:
             r = self.session.get(item_url, timeout=12)
@@ -630,6 +636,27 @@ def handle_vinted_details_result(conn, item_id, title, base_price, details_res, 
 
 VintedScraper = VintedClient
 
+DETAILS_CACHE_TTL_S = 1800.0
+DETAILS_CACHE_MAX = 500
+
+
+def cached_vinted_details(cache, item_id, now=None):
+    """Ficha leída hace menos de DETAILS_CACHE_TTL_S (o None). 4A.1: varios radares evalúan el mismo anuncio sin
+    multiplicar las peticiones a Vinted."""
+    hit = cache.get(str(item_id))
+    now = time.monotonic() if now is None else now
+    if hit and now - hit[0] < DETAILS_CACHE_TTL_S:
+        return hit[1]
+    return None
+
+
+def remember_vinted_details(cache, item_id, details, now=None):
+    now = time.monotonic() if now is None else now
+    if len(cache) >= DETAILS_CACHE_MAX:
+        for key in sorted(cache, key=lambda k: cache[k][0])[:DETAILS_CACHE_MAX // 5]:
+            cache.pop(key, None)
+    cache[str(item_id)] = (now, details)
+
 
 def is_vinted_item_fresh(upload_date):
     """
@@ -737,9 +764,10 @@ def main():
 
     seen_cnt = count_platform_seen(conn, "VINTED")
     warmup = seen_cnt == 0
-    item_eval_fails = {}
-    details_fail = {}
-    budget_deferred = set()  # Anuncios aplazados por pausa de presupuesto IA (A-001)
+    # 4A.1: evaluación por radar y aplazados persistentes (evaluation_state): sobreviven a reinicios
+    eval_owner = f"vinted:{socket.gethostname()}:{os.getpid()}"
+    # Fichas leídas hace poco: un segundo radar que evalúa el mismo anuncio no vuelve a pedirla a Vinted
+    details_cache = {}
     round_num = 0
 
     engine_name = f"Google Gemini ({AI_ANALYST_MODEL} Multimodal)" if GEMINI_API_KEY else f"OpenRouter ({AI_MODEL})"
@@ -772,8 +800,6 @@ def main():
         touch_heartbeat()
         if time.time() - last_maintenance > 21600:
             run_db_maintenance(conn)
-            item_eval_fails.clear()
-            details_fail.clear()
             last_maintenance = time.time()
 
         if scheduler.reload_if_changed():
@@ -845,12 +871,36 @@ def main():
             fast_lane_key = lambda it: (0 if _get_vinted_price(it) <= direct_max else 1, _get_vinted_price(it) / tgt_max)
             raw_items.sort(key=fast_lane_key)
 
+            # 4A.1: observación global y decisión de ESTE radar (sin reclamar aún). Primero lo nuevo y los cambios
+            # relevantes; después, con tope por sondeo, las recuperaciones de aplazados y abandonados.
+            observations = []
             for item in raw_items:
+                if not item.get("id"):
+                    continue
+                o_title = item.get("title", "")
+                o_price = parse_vinted_price(item, shipping_table=config.get("vinted_shipping_eur"))[0]
+                if warmup:
+                    evs.mark_cold_start(conn, "VINTED", item["id"], o_title, o_price)
+                    continue
+                observations.append((evs.observe(
+                    conn, "VINTED", item["id"], o_title, o_price,
+                    reserved=bool(item.get("is_reserved")), sold=bool(item.get("is_closed")),
+                    content_sig=evs.content_signature(o_title, item.get("brand_title", ""), item.get("status", ""))),
+                    item))
+            planned = evs.plan(conn, target, observations, drop_pct=drop_pct, drop_eur=drop_eur,
+                               budget_paused=lambda: is_ai_budget_paused(conn))
+
+            ev = None
+            for decision, _obs, item in planned:
+                    if ev is not None:
+                        ev.close_if_open()
+                        ev = None
                     if vinted.is_in_cooldown():
                         break
+                    ev = evs.start(conn, decision, _obs, target, eval_owner, pipeline_version=PIPELINE_VERSION)
+                    if ev is None:
+                        continue  # otro proceso la reclamó
                     item_id = item.get("id")
-                    if not item_id:
-                        continue
 
                     t = {"fetch": float(item.get("_t_fetch") or time.perf_counter())}
                     radar_id = target.get("id", "")
@@ -867,46 +917,40 @@ def main():
                         item, shipping_table=config.get("vinted_shipping_eur")
                     )
 
-                    already_seen, price_drop_info = check_item_seen_or_dropped(
-                        conn, "VINTED", item_id, base_price, min_drop_pct=drop_pct, min_drop_eur=drop_eur
-                    )
-                    if already_seen:
-                        continue
-
-                    # Aplazado por presupuesto: esperar a que se reanude la IA sin repetir la alerta flash
-                    was_budget_deferred = item_id in budget_deferred
-                    if was_budget_deferred:
-                        if is_ai_budget_paused(conn):
-                            continue
-                        budget_deferred.discard(item_id)
+                    price_drop_info = decision.price_drop_info
+                    # Recuperación (aplazado por presupuesto o IA, reclamación abandonada): sin repetir la alerta
+                    # flash, sin descartarlo por antigüedad y con token normal para la ficha
+                    was_budget_deferred = decision.was_deferred
 
                     target_new_count += 1
                     round_new += 1
-
-                    if warmup:
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
-                        continue
 
                     extra_meta_str = f"{brand} {status_cond}"
                     # FASE 1A: Pre-Filtro sobre título/marca antes de abrir la ficha
                     t["filters"] = time.perf_counter()
                     if not passes_filters(title, "", base_price, target, global_blacklist, extra_text=extra_meta_str):
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        ev.reject("filters")
                         continue
 
                     if is_duplicate_recent_deal(conn, "VINTED", title, base_price, item_id=item_id,
                                                 seller_id=listing_seller_id(item)):
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        ev.reject("already_alerted")
                         continue
 
                     if vinted.is_in_cooldown():
+                        ev.release()
                         break
-                    details_res = vinted.fetch_item_details(item["url"])
-                    platform_paused = details_res is None and vinted.is_in_cooldown()
-                    if not handle_vinted_details_result(conn, item_id, title, base_price, details_res, details_fail,
-                                                        platform_paused=platform_paused):
-                        if platform_paused:
+                    details_res = cached_vinted_details(details_cache, item_id)
+                    if details_res is None:
+                        details_res = vinted.fetch_item_details(item["url"], priority=not was_budget_deferred)
+                        if details_res is not None:
+                            remember_vinted_details(details_cache, item_id, details_res)
+                    if details_res is None:
+                        if vinted.is_in_cooldown():
+                            ev.release()  # pausa de la plataforma: no cuenta como intento
                             break
+                        ev.defer("details")  # 3 intentos con espera; después, no disponible para todos los radares
+                        log_metric("item_skipped", "vinted-sniper", "VINTED", reason="details_unavailable", item_id=item_id)
                         continue
                     desc, extra_photos, upload_date, seller_info = details_res
                     _age_min = parse_relative_age_minutes(upload_date)
@@ -930,12 +974,12 @@ def main():
 
                     if not was_budget_deferred and not is_vinted_item_fresh(upload_date):
                         print(f"[VINTED DESCARTADO - ANUNCIO ANTIGUO ({upload_date})] {title} ({base_price:.0f}€)")
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        ev.reject("stale")
                         continue
 
                     # FASE 1B: Pre-Filtro sobre descripción completa desescapada
                     if not passes_filters(title, desc, base_price, target, global_blacklist, extra_text=extra_meta_str):
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        ev.reject("filters_description")
                         continue
 
                     item["platform"] = "VINTED"
@@ -963,7 +1007,7 @@ def main():
                             seller=item.get("seller"),
                         )
                         print(f"[VINTED FRAUDE BLOQUEADO] {title} ({base_price:.0f}€) -> {[h['label'] for h in fraud_eval['hits']]}")
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        ev.reject("fraud", item_verdict="fraud")
                         continue
 
                     # ALERTA FLASH + 1-TAP (Vendedor fiable reviews >= 2 y rating >= 4.0)
@@ -993,7 +1037,7 @@ def main():
                         print(f"[VINTED PRE-GATE CEX DESCARTADO] {title} ({base_price:.0f}€) -> {pregate_reason}")
                         if flash_msg:
                             resolve_flash_discord_alert(flash_msg, approved=False, reason=f"Pre-gate CeX: {pregate_reason}", title=title, price=base_price, item_url=item.get("url", ""))
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        ev.reject("pre_cex", pregate_reason)
                         continue
 
                     # La foto de portada se descarga ya, en paralelo con la Puerta 1 (ahorra su latencia
@@ -1022,7 +1066,7 @@ def main():
                                     flash_msg, approved=False, reason=f"Descartado texto Puerta 1: {ps_reason}",
                                     title=title, price=base_price, item_url=item.get("url", "")
                                 )
-                            mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                            ev.reject("prescreen", ps_reason)
                             _emit_pipeline("p1_reject")
                             continue
 
@@ -1035,7 +1079,7 @@ def main():
                                 flash_msg, approved=False, reason=f"Riesgo moderado antifraude",
                                 title=title, price=base_price, item_url=item.get("url", "")
                             )
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        ev.reject("prescreen_fraud")
                         _emit_pipeline("p1_unsure_fraud")
                         continue
 
@@ -1057,7 +1101,7 @@ def main():
                     if sem_action == "reject":
                         if flash_msg:
                             resolve_flash_discord_alert(flash_msg, approved=False, reason=f"Duplicado semántico rechazado: {sem_rej}", title=title, price=base_price, item_url=item.get("url", ""))
-                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        ev.reject("semantic_duplicate", sem_rej)
                         _emit_pipeline("sem_dup_reject")
                         continue
 
@@ -1092,7 +1136,7 @@ def main():
                                         print(f"[VINTED FRAUDE POR FOTO REUTILIZADA] Bloqueado anuncio {item_id} (riesgo={fraud_eval['risk']})")
                                         if flash_msg:
                                             resolve_flash_discord_alert(flash_msg, approved=False, reason=f"Foto reutilizada de {r_info['platform']} ({r_info['item_id']})", title=title, price=base_price, item_url=item.get("url", ""))
-                                        mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                                        ev.reject("image_fraud", item_verdict="fraud")
                                         _emit_pipeline("image_fraud_reject")
                                         continue
 
@@ -1136,26 +1180,26 @@ def main():
                             )
 
                     if ai_data and ai_data.get("_budget_paused"):
-                        budget_deferred.add(item_id)
+                        ev.defer("budget")
                         print(f"[VINTED BUDGET] '{title}' ({base_price:.0f}€) aplazado hasta que se reanude el presupuesto IA.")
                         _emit_pipeline("budget_paused")
                         continue
 
                     if not ai_data or ai_data.get("_api_error"):
-                        fail_cnt = item_eval_fails.get(item_id, 0) + 1
-                        item_eval_fails[item_id] = fail_cnt
-                        if fail_cnt >= 2:
-                            mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                        print(f"[VINTED WARN] Fallo temporal IA en {title} ({base_price:.0f}€). Aplazado con reintento.")
+                        ev.defer("ai_error")  # una caída del proveedor nunca es un rechazo definitivo
                         _emit_pipeline("vision_error")
                         continue
 
-                    mark_item_seen(conn, "VINTED", item_id, title, base_price)
+                    ev.outcome.update(prescreen=ps_decision, identified_model=ai_data.get("identified_model"),
+                                      vision_valid=bool(ai_data.get("is_valid_deal")))
 
                     if not ai_data.get("is_valid_deal", False) or ai_data.get("is_pro_seller", False) or ai_data.get("has_defect_or_missing_parts", False):
                         reason = ai_data.get("reject_reason") or "Descartado en inspección visual IA"
                         print(f"[VINTED DESCARTADO IA] {title} ({base_price:.0f}€) -> {reason}")
                         if flash_msg:
                             resolve_flash_discord_alert(flash_msg, approved=False, reason=reason, title=title, price=base_price, item_url=item.get("url", ""))
+                        ev.reject("vision", reason)
                         _emit_pipeline("vision_reject")
                         continue
 
@@ -1205,9 +1249,19 @@ def main():
                                 flash_msg, approved=False, reason=reject_msg,
                                 title=title, price=base_price, item_url=item.get("url", "")
                             )
+                        ev.outcome.update(score=score, net_profit=best_net_profit)
+                        ev.reject("valuation", reject_msg)
                         _emit_pipeline("math_reject")
                         continue
 
+                    ev.outcome.update(score=score, net_profit=best_net_profit)
+                    # Duplicado de aviso ≠ duplicado de evaluación: un solo aviso por anuncio aunque lo aprueben dos
+                    # radares o dos procesos a la vez (reclamación atómica)
+                    if not evs.claim_notification(conn, "VINTED", item_id, radar_id, base_price, eval_owner):
+                        print(f"[VINTED AVISO YA ENVIADO] {title} ({base_price:.0f}€) aprobado por {radar_id}; otro radar ya avisó.")
+                        ev.approve("notified_elsewhere")
+                        _emit_pipeline("notify_duplicate")
+                        continue
                     kit_folder = build_kit_folder_name("VINTED", item_id, ai_data)
                     print(f"[🔥 CHOLLO VINTED ({score}/10) +{best_net_profit:.0f}€] {title} ({landed_cost:.0f}€ en casa) -> Alertando Discord!")
                     seller_info_obj = item.get("seller") or {}
@@ -1263,6 +1317,7 @@ def main():
                         is_flash=False
                     )
                     t["alert_end"] = time.perf_counter()
+                    ev.approve("alerted")
                     target_alerts += 1
                     ms_final = _emit_pipeline("alerted")
                     try:
@@ -1275,6 +1330,8 @@ def main():
                     except Exception:
                         pass
 
+            if ev is not None:
+                ev.close_if_open()
             print(f"[RADAR VINTED] {target.get('name', task.radar_id)} ('{q}'): {target_items_count} items ({target_new_count} nuevos)")
 
         observed = vinted.catalog_outcome in ("items", "empty")

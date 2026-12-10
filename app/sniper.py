@@ -8,6 +8,7 @@ Wallapop Sniper Engine v4.2 (Boti Arbitrage & Homelab Suite).
 """
 
 import os
+import socket
 import copy
 import json
 import time
@@ -21,6 +22,7 @@ from antiban import (
 )
 from http_client import wallapop_client
 from logger import setup_logger, log_metric, compute_pipeline_ms
+import evaluation_state as evs
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL, PROXY_URL, LOCAL_KEYWORDS, CONFIG_PATH,
     init_db, load_config, purge_old_kits, run_db_maintenance, sync_cex_catalog_mirror,
@@ -35,7 +37,8 @@ from core_engine import (
     record_fraud_sample,
     enrich_seller_profile, evaluate_seller_risk,
     find_semantic_duplicate, save_item_embedding, evaluate_semantic_duplicate, make_image_hash_prefetcher, is_ai_budget_paused,
-    CONSOLE_RADAR_IDS, evaluate_bundle_cex_bonus, pre_gate_cex_offer_margin, estimate_cex_from_title, DB_PATH
+    CONSOLE_RADAR_IDS, evaluate_bundle_cex_bonus, pre_gate_cex_offer_margin, estimate_cex_from_title, DB_PATH,
+    PIPELINE_VERSION
 )
 
 SCAN_INTERVAL = int(os.getenv("SCAN_INTERVAL_SECONDS", "8"))
@@ -439,8 +442,8 @@ def main():
 
     seen_cnt = count_platform_seen(conn, "WALLAPOP")
     warmup = seen_cnt == 0
-    item_eval_fails = {}
-    budget_deferred = set()  # Anuncios aplazados por pausa de presupuesto IA (A-001)
+    # 4A.1: evaluación por radar y aplazados persistentes (evaluation_state): sobreviven a reinicios
+    eval_owner = f"wallapop:{socket.gethostname()}:{os.getpid()}"
     round_num = 0
 
     engine_name = f"Google Gemini ({AI_ANALYST_MODEL} Multimodal)" if GEMINI_API_KEY else f"OpenRouter ({AI_MODEL})"
@@ -475,7 +478,6 @@ def main():
             purge_old_kits(max_days=30)
             run_db_maintenance(conn)
             threading.Thread(target=sync_cex_catalog_mirror, daemon=True).start()
-            item_eval_fails.clear()
             last_kit_purge = time.time()
 
         if scheduler.reload_if_changed():
@@ -547,10 +549,32 @@ def main():
             fast_lane_key = lambda it: (0 if _get_price(it) <= direct_max else 1, _get_price(it) / tgt_max)
             raw_items.sort(key=fast_lane_key)
 
+            # 4A.1: observación global y decisión de ESTE radar (sin reclamar aún). Primero lo nuevo y los cambios
+            # relevantes; después, con tope por sondeo, las recuperaciones de aplazados y abandonados.
+            observations = []
             for item in raw_items:
+                if not item.get("id"):
+                    continue
+                o_price, o_title = _get_price(item), item.get("title", "")
+                if warmup:
+                    evs.mark_cold_start(conn, "WALLAPOP", item["id"], o_title, o_price)
+                    continue
+                observations.append((evs.observe(
+                    conn, "WALLAPOP", item["id"], o_title, o_price,
+                    reserved=bool((item.get("reserved") or {}).get("flag", False)),
+                    sold=bool((item.get("sold") or {}).get("flag", False)),
+                    content_sig=evs.content_signature(o_title, item.get("description", ""))), item))
+            planned = evs.plan(conn, target, observations, drop_pct=drop_pct, drop_eur=drop_eur,
+                               budget_paused=lambda: is_ai_budget_paused(conn))
+
+            ev = None
+            for decision, _obs, item in planned:
+                    if ev is not None:
+                        ev.close_if_open()
+                    ev = evs.start(conn, decision, _obs, target, eval_owner, pipeline_version=PIPELINE_VERSION)
+                    if ev is None:
+                        continue  # otro proceso la reclamó
                     item_id = item.get("id")
-                    if not item_id:
-                        continue
 
                     t = {"fetch": float(item.get("_t_fetch") or time.perf_counter())}
                     radar_id = target.get("id", "")
@@ -566,31 +590,17 @@ def main():
                     title = item.get("title", "")
                     desc = item.get("description", "")
 
-                    is_reserved_now = bool((item.get("reserved") or {}).get("flag", False))
-                    should_skip_item, price_drop_info = handle_seen_and_reserved(
-                        conn, item_id, title, price, is_reserved_now,
-                        drop_pct=drop_pct, drop_eur=drop_eur,
-                    )
-                    if should_skip_item:
-                        continue
-
-                    # Aplazado por presupuesto: esperar a que se reanude la IA sin repetir la alerta flash
-                    was_budget_deferred = item_id in budget_deferred
-                    if was_budget_deferred:
-                        if is_ai_budget_paused(conn):
-                            continue
-                        budget_deferred.discard(item_id)
+                    price_drop_info = decision.price_drop_info
+                    # Recuperación (aplazado por presupuesto o IA, reclamación abandonada): sin repetir la alerta
+                    # flash y sin descartarlo por antigüedad
+                    was_budget_deferred = decision.was_deferred
 
                     target_new_count += 1
                     round_new += 1
 
-                    if warmup:
-                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
-                        continue
-
                     # Retraso de detección: cuánto llevaba publicado al verlo por primera vez.
                     # Mide el índice de Wallapop + nuestra cadencia con miles de muestras, no solo alertas.
-                    if price_drop_info is None:
+                    if decision.reason == "new":
                         _age_s = listing_age_seconds(item)
                         if _age_s is not None and _age_s <= 3600.0:
                             fresh_ages.append(_age_s)
@@ -598,18 +608,18 @@ def main():
                     # FASE 1: Pre-Filtro Determinista (0 tokens, 0 descargas de fotos)
                     t["filters"] = time.perf_counter()
                     if not passes_filters(title, desc, price, target, global_blacklist):
-                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                        ev.reject("filters")
                         continue
 
                     if is_duplicate_recent_deal(conn, "WALLAPOP", title, price, item_id=item_id,
                                                 seller_id=listing_seller_id(item)):
-                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                        ev.reject("already_alerted")
                         continue
 
                     is_local = is_item_local(item)
                     shippable = item.get("shipping", {}).get("item_is_shippable", False)
                     if not is_local and not shippable:
-                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                        ev.reject("not_shippable", item_verdict="not_shippable")
                         continue
 
                     created_at_ms = item.get("created_at") or item.get("creation_date") or item.get("modified_at")
@@ -625,9 +635,9 @@ def main():
                             if should_skip_stale_listing(
                                 conn, item_id, age_days,
                                 price_drop_info=price_drop_info,
-                                was_budget_deferred=was_budget_deferred,
+                                was_budget_deferred=was_budget_deferred or decision.reason == "reservation_released",
                             ):
-                                mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                                ev.reject("stale")
                                 continue
                         except Exception:
                             pass
@@ -671,7 +681,7 @@ def main():
                             item_url=item_url, seller=seller,
                         )
                         print(f"[WALLAPOP FRAUDE BLOQUEADO] {title} ({price:.0f}€) -> {[h['label'] for h in fraud_eval['hits']]}")
-                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                        ev.reject("fraud", item_verdict="fraud")
                         continue
 
                     # --- FASE 1.5: ALERTA FLASH (<80ms, SIN IA) ---
@@ -704,7 +714,7 @@ def main():
                         print(f"[WALLAPOP PRE-GATE CEX DESCARTADO] {title} ({price:.0f}€) -> {pregate_reason}")
                         if flash_msg:
                             resolve_flash_discord_alert(flash_msg, approved=False, reason=f"Pre-gate CeX: {pregate_reason}", title=title, price=price)
-                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                        ev.reject("pre_cex", pregate_reason)
                         continue
 
                     # La foto de portada se descarga ya, en paralelo con la Puerta 1 (ahorra su latencia
@@ -731,7 +741,7 @@ def main():
                                     flash_msg, approved=False, reason=f"Descartado texto Puerta 1: {ps_reason}",
                                     title=title, price=price, item_url=item_url
                                 )
-                            mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                            ev.reject("prescreen", ps_reason)
                             _emit_pipeline("p1_reject")
                             continue
 
@@ -744,7 +754,7 @@ def main():
                                 flash_msg, approved=False, reason=f"Riesgo moderado antifraude: {fraud_eval.get('warning_banner', '')[:60]}",
                                 title=title, price=price, item_url=item_url
                             )
-                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                        ev.reject("prescreen_fraud")
                         _emit_pipeline("p1_unsure_fraud")
                         continue
 
@@ -762,7 +772,7 @@ def main():
                                 flash_msg, approved=False, reason=f"Duplicado semántico rechazado: {sem_rej}",
                                 title=title, price=price, item_url=item_url
                             )
-                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                        ev.reject("semantic_duplicate", sem_rej)
                         _emit_pipeline("sem_dup_reject")
                         continue
 
@@ -800,7 +810,7 @@ def main():
                                                 flash_msg, approved=False, reason=f"Foto reutilizada de {r_info['platform']} ({r_info['item_id']})",
                                                 title=title, price=price, item_url=item_url
                                             )
-                                        mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                                        ev.reject("image_fraud", item_verdict="fraud")
                                         _emit_pipeline("image_fraud_reject")
                                         continue
 
@@ -840,21 +850,19 @@ def main():
                             )
 
                     if ai_data and ai_data.get("_budget_paused"):
-                        budget_deferred.add(item_id)
+                        ev.defer("budget")
                         print(f"[WALLAPOP BUDGET] '{title}' ({price:.0f}€) aplazado hasta que se reanude el presupuesto IA.")
                         _emit_pipeline("budget_paused")
                         continue
 
                     if not ai_data or ai_data.get("_api_error"):
-                        print(f"[WALLAPOP WARN] Fallo temporal IA en {title} ({price:.0f}€). Fail-open.")
-                        fail_cnt = item_eval_fails.get(item_id, 0) + 1
-                        item_eval_fails[item_id] = fail_cnt
-                        if fail_cnt >= 2:
-                            mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                        print(f"[WALLAPOP WARN] Fallo temporal IA en {title} ({price:.0f}€). Aplazado con reintento.")
+                        ev.defer("ai_error")  # una caída del proveedor nunca es un rechazo definitivo
                         _emit_pipeline("vision_error")
                         continue
 
-                    mark_item_seen(conn, "WALLAPOP", item_id, title, price)
+                    ev.outcome.update(prescreen=ps_decision, identified_model=ai_data.get("identified_model"),
+                                      vision_valid=bool(ai_data.get("is_valid_deal")))
 
                     # Descarte rápido antes de consultar CeX si la IA ya detectó que no es válido
                     if not ai_data.get("is_valid_deal", False) or ai_data.get("is_pro_seller", False) or ai_data.get("has_defect_or_missing_parts", False):
@@ -865,6 +873,7 @@ def main():
                                 flash_msg, approved=False, reason=reason,
                                 title=title, price=price, item_url=item_url
                             )
+                        ev.reject("vision", reason)
                         _emit_pipeline("vision_reject")
                         continue
 
@@ -914,9 +923,19 @@ def main():
                                 flash_msg, approved=False, reason=reject_msg,
                                 title=title, price=price, item_url=item_url
                             )
+                        ev.outcome.update(score=score, net_profit=best_net_profit)
+                        ev.reject("valuation", reject_msg)
                         _emit_pipeline("math_reject")
                         continue
 
+                    ev.outcome.update(score=score, net_profit=best_net_profit)
+                    # Duplicado de aviso ≠ duplicado de evaluación: un solo aviso por anuncio aunque lo aprueben dos
+                    # radares o dos procesos a la vez (reclamación atómica)
+                    if not evs.claim_notification(conn, "WALLAPOP", item_id, radar_id, price, eval_owner):
+                        print(f"[WALLAPOP AVISO YA ENVIADO] {title} ({price:.0f}€) aprobado por {radar_id}; otro radar ya avisó.")
+                        ev.approve("notified_elsewhere")
+                        _emit_pipeline("notify_duplicate")
+                        continue
                     kit_folder = build_kit_folder_name("WALLAPOP", item_id, ai_data)
                     print(f"[🔥 CHOLLO WALLAPOP ({score}/10) +{best_net_profit:.0f}€] {title} ({landed_cost:.0f}€ puesto en casa) -> Alertando Discord!")
                     t["alert"] = time.perf_counter()
@@ -967,6 +986,7 @@ def main():
                         is_flash=False
                     )
                     t["alert_end"] = time.perf_counter()
+                    ev.approve("alerted")
                     target_alerts += 1
                     ms_final = _emit_pipeline("alerted")
                     try:
@@ -979,6 +999,8 @@ def main():
                     except Exception:
                         pass
 
+            if ev is not None:
+                ev.close_if_open()
             print(f"[RADAR WALLAPOP] {target.get('name', task.radar_id)} ('{q}'): {target_items_count} items ({target_new_count} nuevos)")
 
         scheduler.done(task, yield_count=scheduler.yield_score(target_candidates, target_alerts))

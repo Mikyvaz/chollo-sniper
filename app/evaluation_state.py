@@ -1,0 +1,564 @@
+# -*- coding: utf-8 -*-
+"""Estado persistente de las evaluaciones (4A.1).
+
+Tres capas separadas, compartidas por los escáneres de Wallapop y Vinted (un único módulo, sin dependencias del
+resto de la aplicación, solo biblioteca estándar):
+
+A. Observación global del anuncio: `market_seen_items` (una fila por plataforma e id). Guarda el último precio y la
+   disponibilidad observados (seen | reserved | sold), la huella del contenido y, si lo hay, un veredicto que vale
+   para cualquier radar (fraude, sin envío, ficha no disponible). `first_seen_at` NULL marca las filas anteriores a
+   4A.1 (y el arranque en frío): cuentan como decididas para TODOS los radares, así el despliegue no reevalúa el
+   histórico; solo un cambio relevante (rebaja, tope cruzado, fin de la reserva, contenido) las vuelve a abrir.
+B. Evaluación por radar: `radar_evaluations` (plataforma, anuncio, radar). Cada radar decide por su cuenta y con su
+   propia revisión: un descarte de un radar no impide que otro evalúe el mismo anuncio. La misma fila es la cola
+   persistente de evaluaciones aplazadas (sin cola aparte):
+       pending     -> registrada o devuelta sin decidir (se reintenta en cuanto vuelva a aparecer)
+       evaluating  -> reclamada por un proceso hasta claim_until (concesión); caducada = abandonada y recuperable
+       deferred    -> fallo temporal (presupuesto, proveedor de IA, ficha): motivo, intentos y siguiente intento
+       rejected    -> evaluación completa sin oportunidad (definitiva para esa revisión)
+       evaluated   -> evaluación completa con oportunidad (aprobada; avisada o ya avisada por otro radar)
+       expired     -> aplazada demasiado tiempo o demasiados intentos, o anuncio no disponible. NO es un rechazo:
+                      una rebaja, un tope cruzado o un cambio de contenido la reabren
+   La recuperación es pasiva: un aplazado se reevalúa cuando su radar lo vuelve a ver en los resultados, que dan el
+   precio y la reserva actuales sin peticiones extra a la plataforma.
+C. Notificación: `notification_claims` reclama de forma atómica el aviso de un anuncio (un único aviso aunque dos
+   radares o dos procesos lo aprueben a la vez). La entrega persistente (outbox) es 4A.2.
+
+Versionado (preparación de 4B): cada decisión guarda `criteria_version` (huella de la configuración del radar que
+influye en la decisión), `pipeline_version` y, en `outcome_json`, la identificación del producto aparte de la
+decisión económica. 4A.1 NO reevalúa por cambio de criterios (sería una reevaluación masiva en cada despliegue).
+
+Tiempos en segundos epoch (REAL). Cada escritura es una transacción corta; ninguna se mantiene durante red.
+"""
+import hashlib
+import html
+import json
+import re
+import sqlite3
+import time
+from dataclasses import dataclass, field
+
+# ==================== ESQUEMA (migración aditiva) ====================
+
+MARKET_SEEN_COLUMNS = (
+    ("first_seen_at", "REAL"),    # NULL = fila anterior a 4A.1 o arranque en frío: decidida para todos los radares
+    ("content_sig", "TEXT"),      # huella del contenido observado (NULL = desconocida, nunca «cambiada»)
+    ("released_at", "REAL"),      # última vez que pasó de reservado a disponible
+    ("item_verdict", "TEXT"),     # veredicto válido para cualquier radar: fraud | not_shippable | unavailable
+    ("verdict_price", "REAL"),    # precio del veredicto (una rebaja relevante lo invalida)
+)
+
+RADAR_EVALUATIONS_SQL = """CREATE TABLE IF NOT EXISTS radar_evaluations (
+    platform TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    radar_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    stage TEXT,
+    reason TEXT,
+    price REAL,
+    cap REAL,
+    content_sig TEXT,
+    criteria_version TEXT,
+    pipeline_version TEXT,
+    outcome_json TEXT,
+    revision INTEGER NOT NULL DEFAULT 0,
+    content_revisions INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    defer_reason TEXT,
+    deferred_since REAL,
+    next_attempt_at REAL,
+    claimed_by TEXT,
+    claim_until REAL,
+    row_version INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    decided_at REAL,
+    PRIMARY KEY (platform, item_id, radar_id)
+)"""
+
+NOTIFICATION_CLAIMS_SQL = """CREATE TABLE IF NOT EXISTS notification_claims (
+    platform TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    radar_id TEXT,
+    price REAL,
+    claimed_by TEXT,
+    claimed_at REAL NOT NULL,
+    PRIMARY KEY (platform, item_id)
+)"""
+
+FINAL_STATUSES = ("rejected", "evaluated", "expired")
+CLAIM_LEASE_S = 300.0                 # > peor evaluación (Puerta 1 10 s + visión 2×20 s + CeX + aviso)
+NOTIFY_WINDOW_S = 48 * 3600.0         # como is_duplicate_recent_deal
+MAX_CONTENT_REVISIONS = 3             # reevaluaciones por cambio de contenido (evita el ping-pong de ediciones)
+RETENTION_S = 45 * 86400.0            # como market_seen_items
+# Política de aplazamiento por motivo: (espera inicial s, espera máxima s, intentos máx. o None, caducidad s)
+DEFER_POLICY = {
+    "budget": (600.0, 600.0, None, 36 * 3600.0),     # pausa de presupuesto: no es un fallo del anuncio
+    "ai_error": (120.0, 3600.0, 6, 24 * 3600.0),     # proveedor caído, timeout, respuesta vacía
+    "details": (60.0, 900.0, 3, 6 * 3600.0),         # ficha de Vinted no disponible
+}
+MAX_RECOVERIES_PER_TASK = 3  # aplazados que un sondeo puede reevaluar (los nuevos van antes, ver los escáneres)
+
+
+def ensure_schema(conn):
+    """Idempotente; tolera que otro contenedor migre a la vez. No toca filas existentes (sin reevaluación masiva)."""
+    c = conn.cursor()
+    existing = {r[1] for r in c.execute("PRAGMA table_info(market_seen_items)")}
+    if existing:
+        for name, decl in MARKET_SEEN_COLUMNS:
+            if name not in existing:
+                try:
+                    c.execute(f"ALTER TABLE market_seen_items ADD COLUMN {name} {decl}")
+                except sqlite3.OperationalError as e:
+                    if "duplicate column" not in str(e).lower():
+                        raise
+    c.execute(RADAR_EVALUATIONS_SQL)
+    c.execute(NOTIFICATION_CLAIMS_SQL)
+    c.execute("CREATE INDEX IF NOT EXISTS idx_radar_eval_status ON radar_evaluations(status, next_attempt_at)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_radar_eval_updated ON radar_evaluations(updated_at)")
+    conn.commit()
+
+
+# ==================== HUELLAS ====================
+
+def _norm(text):
+    t = html.unescape(str(text or "")).lower()
+    t = re.sub(r"https?://\S+", " ", t)
+    return " ".join(re.sub(r"[^\w]+", " ", t).split())
+
+
+def content_signature(*parts):
+    """Huella del contenido visible (título y, si la búsqueda la trae, descripción u otros campos). '' -> None."""
+    text = "\n".join(_norm(p) for p in parts if p)
+    if not text.strip():
+        return None
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+
+
+_CRITERIA_EXCLUDED = {"name", "tier", "enabled", "platforms", "keywords", "wallapop_keywords", "vinted_keywords",
+                      "multi_keywords", "est_resale", "cex_cash_ref", "offer_sniping", "scheduling", "interval_s"}
+
+
+def criteria_version(target):
+    """Huella de la configuración del radar que influye en la decisión (topes, listas, guía, reglas). Se guarda con
+    cada decisión; no dispara reevaluaciones en 4A.1."""
+    if not isinstance(target, dict):
+        return None
+    relevant = {k: v for k, v in target.items() if k not in _CRITERIA_EXCLUDED}
+    blob = json.dumps(relevant, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
+
+
+def _num(v):
+    try:
+        f = float(v)
+        return f if f > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def radar_caps(target):
+    """Topes del radar (max_price, direct_buy_max_price y topes por submodelo), de menor a mayor."""
+    if not isinstance(target, dict):
+        return []
+    caps = {_num(target.get("max_price")), _num(target.get("direct_buy_max_price"))}
+    sub = target.get("submodel_price_caps")
+    values = sub.values() if isinstance(sub, dict) else (sub if isinstance(sub, list) else [])
+    for v in values:
+        caps.add(_num(v.get("max_price") if isinstance(v, dict) else v))
+    return sorted(c for c in caps if c)
+
+
+# ==================== CAPA A: OBSERVACIÓN GLOBAL ====================
+
+@dataclass
+class Observation:
+    platform: str
+    item_id: str
+    price: float
+    state: str                 # seen | reserved | sold
+    legacy: bool               # decidida para todos los radares (anterior a 4A.1 o arranque en frío)
+    is_new: bool
+    ref_price: float | None    # legacy: precio de su decisión
+    content_sig: str | None    # actual
+    ref_sig: str | None        # legacy: huella de referencia (primera observada)
+    released_at: float | None
+    item_verdict: str | None
+    verdict_price: float | None
+
+
+def observe(conn, platform, item_id, title, price, *, reserved=False, sold=False, content_sig=None, now=None):
+    """Registra lo observado en la búsqueda y devuelve la observación. Solo escribe si es nuevo o cambia el estado,
+    el precio o la huella (los anuncios repetidos en cada sondeo no generan escrituras)."""
+    now = time.time() if now is None else float(now)
+    plat, sid, price = str(platform).upper(), str(item_id), float(price or 0.0)
+    state = "sold" if sold else ("reserved" if reserved else "seen")
+    row = conn.execute("SELECT price, state, first_seen_at, content_sig, released_at, item_verdict, verdict_price "
+                       "FROM market_seen_items WHERE platform = ? AND item_id = ?", (plat, sid)).fetchone()
+    if row is None:
+        conn.execute("INSERT OR IGNORE INTO market_seen_items (platform, item_id, title, price, state, seen_at, "
+                     "first_seen_at, content_sig) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)",
+                     (plat, sid, title, price, state, now, content_sig))
+        conn.commit()
+        return Observation(plat, sid, price, state, False, True, None, content_sig, None, None, None, None)
+    old_price, old_state, first_seen, old_sig, released_at, verdict, verdict_price = row
+    old_state = str(old_state or "seen").strip().lower() or "seen"
+    legacy = first_seen is None
+    sets, params = [], []
+    if old_state == "reserved" and state == "seen":
+        released_at = now
+        sets.append("released_at = ?")
+        params.append(now)
+    if state != old_state:
+        sets.append("state = ?")
+        params.append(state)
+    if not legacy and abs(float(old_price or 0.0) - price) > 1e-9:
+        sets += ["price = ?", "title = ?"]
+        params += [price, title]
+    if content_sig and (old_sig is None or (not legacy and old_sig != content_sig)):
+        sets.append("content_sig = ?")  # legacy: se fija la primera huella como referencia
+        params.append(content_sig)
+    if sets:
+        conn.execute(f"UPDATE market_seen_items SET {', '.join(sets)} WHERE platform = ? AND item_id = ?",
+                     params + [plat, sid])
+        conn.commit()
+    ref_sig = (old_sig or content_sig) if legacy else None
+    return Observation(plat, sid, price, state, legacy, False, float(old_price or 0.0) if legacy else None,
+                       content_sig, ref_sig, released_at, verdict, verdict_price)
+
+
+def set_item_verdict(conn, platform, item_id, verdict, price):
+    """Veredicto válido para cualquier radar (fraude, sin envío, ficha no disponible)."""
+    conn.execute("UPDATE market_seen_items SET item_verdict = ?, verdict_price = ?, seen_at = CURRENT_TIMESTAMP "
+                 "WHERE platform = ? AND item_id = ?", (verdict, float(price or 0.0), str(platform).upper(),
+                                                         str(item_id)))
+    conn.commit()
+
+
+def mark_cold_start(conn, platform, item_id, title, price):
+    """Arranque en frío (BD vacía): visto para todos los radares, como una fila anterior a 4A.1."""
+    conn.execute("INSERT OR IGNORE INTO market_seen_items (platform, item_id, title, price, state, seen_at) "
+                 "VALUES (?, ?, ?, ?, 'seen', CURRENT_TIMESTAMP)",
+                 (str(platform).upper(), str(item_id), title, float(price or 0.0)))
+    conn.commit()
+
+
+# ==================== CAPA B: EVALUACIÓN POR RADAR ====================
+
+@dataclass
+class Decision:
+    action: str                       # evaluate | skip
+    reason: str
+    platform: str
+    item_id: str
+    radar_id: str
+    row_version: int | None = None    # None = sin fila (se insertará al reclamar)
+    price_drop_info: dict | None = None
+    was_deferred: bool = False        # recuperación: sin alerta flash y sin filtro de antigüedad
+    defer_reason: str | None = None
+    row: dict = field(default_factory=dict)
+
+
+def _drop_info(old_price, new_price, drop_pct, drop_eur, caps):
+    """(info de rebaja o None, motivo). Rebaja relevante = umbral general (pct y €) o cruce de un tope del radar."""
+    if not old_price or old_price <= 0 or new_price <= 0 or new_price >= old_price:
+        return None, None
+    diff = old_price - new_price
+    pct = diff / old_price * 100.0
+    info = {"old_price": old_price, "new_price": new_price, "drop_eur": diff, "drop_pct": round(pct)}
+    if diff >= drop_eur and pct >= drop_pct:
+        return info, "price_drop"
+    if any(new_price <= cap < old_price for cap in caps):
+        return dict(info, cap_crossed=True), "cap_crossed"
+    return None, None
+
+
+def _load_row(conn, platform, item_id, radar_id):
+    cur = conn.execute("SELECT * FROM radar_evaluations WHERE platform = ? AND item_id = ? AND radar_id = ?",
+                       (platform, item_id, radar_id))
+    row = cur.fetchone()
+    return dict(zip([d[0] for d in cur.description], row)) if row else None
+
+
+def decide(conn, obs, target, *, drop_pct=15.0, drop_eur=10.0, now=None, budget_paused=None):
+    """¿Tiene que evaluar este radar el anuncio ahora? Sin escrituras."""
+    now = time.time() if now is None else float(now)
+    radar_id = str((target or {}).get("id") or "")
+    base = dict(platform=obs.platform, item_id=obs.item_id, radar_id=radar_id)
+    if obs.state in ("reserved", "sold"):
+        return Decision("skip", obs.state, **base)
+    caps = radar_caps(target)
+    row = _load_row(conn, obs.platform, obs.item_id, radar_id)
+
+    if obs.item_verdict and (row is None or row["status"] in FINAL_STATUSES):
+        info, why = _drop_info(obs.verdict_price, obs.price, drop_pct, drop_eur, caps)
+        if not why:
+            return Decision("skip", f"item_{obs.item_verdict}", **base)
+    if row is None:
+        if not obs.legacy:
+            return Decision("evaluate", "new", **base)
+        info, why = _drop_info(obs.ref_price, obs.price, drop_pct, drop_eur, caps)
+        if why:
+            return Decision("evaluate", why, price_drop_info=info, **base)
+        if obs.released_at:
+            return Decision("evaluate", "reservation_released", **base)
+        if obs.ref_sig and obs.content_sig and obs.ref_sig != obs.content_sig:
+            return Decision("evaluate", "content_changed", **base)
+        return Decision("skip", "legacy", **base)
+
+    common = dict(base, row_version=row["row_version"], row=row)
+    status = row["status"]
+    if status == "evaluating":
+        if (row["claim_until"] or 0) > now:
+            return Decision("skip", "claimed", **common)
+        return Decision("evaluate", "abandoned", was_deferred=True, defer_reason=row["defer_reason"], **common)
+    if status in ("pending", "deferred"):
+        if status == "deferred" and (row["next_attempt_at"] or 0) > now:
+            return Decision("skip", "backoff", **common)
+        if row["defer_reason"] == "budget" and budget_paused is not None and budget_paused():
+            return Decision("skip", "budget_paused", **common)
+        info, _why = _drop_info(row["price"], obs.price, drop_pct, drop_eur, caps)
+        return Decision("evaluate", "deferred_due" if status == "deferred" else "pending", price_drop_info=info,
+                        was_deferred=True, defer_reason=row["defer_reason"], **common)
+
+    # Decidida (rejected | evaluated | expired): solo un cambio relevante la reabre
+    info, why = _drop_info(row["price"], obs.price, drop_pct, drop_eur, caps)
+    if not why and row["cap"] and (row["price"] or 0) > row["cap"] and caps and obs.price <= max(caps):
+        info, why = {"old_price": row["price"], "new_price": obs.price,
+                     "drop_eur": max(0.0, (row["price"] or 0) - obs.price),
+                     "drop_pct": round(max(0.0, (row["price"] - obs.price) / row["price"] * 100.0)),
+                     "cap_crossed": True}, "cap_crossed"   # el propietario subió el tope
+    if why:
+        return Decision("evaluate", why, price_drop_info=info, **common)
+    if obs.released_at and obs.released_at > (row["decided_at"] or 0):
+        return Decision("evaluate", "reservation_released", **common)
+    if (row["content_sig"] and obs.content_sig and row["content_sig"] != obs.content_sig
+            and row["content_revisions"] < MAX_CONTENT_REVISIONS):
+        return Decision("evaluate", "content_changed", **common)
+    return Decision("skip", status, **common)
+
+
+def claim(conn, decision, owner, *, now=None, lease_s=CLAIM_LEASE_S, price=None, content_sig=None):
+    """Reclama la evaluación (compare-and-set sobre row_version): solo un proceso gana aunque dos decidan a la vez.
+    Devuelve True si este proceso la ha reclamado."""
+    now = time.time() if now is None else float(now)
+    content_rev = 1 if decision.reason == "content_changed" else 0
+    if decision.row_version is None:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO radar_evaluations (platform, item_id, radar_id, status, price, content_sig, "
+            "revision, content_revisions, claimed_by, claim_until, row_version, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'evaluating', ?, ?, 1, ?, ?, ?, 1, ?, ?)",
+            (decision.platform, decision.item_id, decision.radar_id, price, content_sig, content_rev, owner,
+             now + lease_s, now, now))
+    else:
+        cur = conn.execute(
+            "UPDATE radar_evaluations SET status = 'evaluating', claimed_by = ?, claim_until = ?, "
+            "revision = revision + 1, content_revisions = content_revisions + ?, row_version = row_version + 1, "
+            "updated_at = ? WHERE platform = ? AND item_id = ? AND radar_id = ? AND row_version = ?",
+            (owner, now + lease_s, content_rev, now, decision.platform, decision.item_id, decision.radar_id,
+             decision.row_version))
+    won = cur.rowcount == 1
+    conn.commit()
+    if won:
+        decision.row_version = (decision.row_version or 0) + 1
+    return won
+
+
+def _update_owned(conn, decision, owner, sets, params, now):
+    """Actualiza la fila solo si sigue reclamada por este proceso (otro pudo recuperarla tras caducar)."""
+    cur = conn.execute(
+        f"UPDATE radar_evaluations SET {', '.join(sets)}, claimed_by = NULL, claim_until = NULL, "
+        "row_version = row_version + 1, updated_at = ? WHERE platform = ? AND item_id = ? AND radar_id = ? "
+        "AND row_version = ? AND claimed_by = ?",
+        list(params) + [now, decision.platform, decision.item_id, decision.radar_id, decision.row_version, owner])
+    ok = cur.rowcount == 1
+    conn.commit()
+    if ok:
+        decision.row_version += 1
+    return ok
+
+
+def finish(conn, decision, owner, status, *, stage, reason="", price=None, cap=None, content_sig=None,
+           criteria=None, pipeline_version=None, outcome=None, now=None):
+    """Decisión definitiva para esta revisión: rejected | evaluated | expired."""
+    assert status in FINAL_STATUSES, status
+    now = time.time() if now is None else float(now)
+    sets = ["status = ?", "stage = ?", "reason = ?", "price = ?", "cap = ?", "content_sig = COALESCE(?, content_sig)",
+            "criteria_version = ?", "pipeline_version = ?", "outcome_json = ?", "attempts = 0", "defer_reason = NULL",
+            "deferred_since = NULL", "next_attempt_at = NULL", "decided_at = ?"]
+    params = [status, stage, str(reason or "")[:200], price, cap, content_sig, criteria, pipeline_version,
+              json.dumps(outcome, ensure_ascii=False, separators=(",", ":"), default=str) if outcome else None, now]
+    return _update_owned(conn, decision, owner, sets, params, now)
+
+
+def defer(conn, decision, owner, reason, *, price=None, content_sig=None, now=None):
+    """Fallo temporal: backoff por motivo; al agotar intentos o caducar pasa a 'expired' (nunca a 'rejected').
+    Devuelve el estado resultante ('deferred' | 'expired') o None si la reclamación ya no era de este proceso."""
+    now = time.time() if now is None else float(now)
+    first_wait, max_wait, max_attempts, ttl = DEFER_POLICY.get(reason, DEFER_POLICY["ai_error"])
+    row = _load_row(conn, decision.platform, decision.item_id, decision.radar_id) or {}
+    same = row.get("defer_reason") == reason
+    attempts = (int(row.get("attempts") or 0) if same else 0) + (0 if reason == "budget" else 1)
+    since = row.get("deferred_since") if row.get("deferred_since") else now
+    if (max_attempts is not None and attempts >= max_attempts) or now - since >= ttl:
+        sets = ["status = 'expired'", "stage = 'deferred'", "reason = ?", "price = COALESCE(?, price)",
+                "attempts = ?", "decided_at = ?", "next_attempt_at = NULL"]
+        ok = _update_owned(conn, decision, owner, sets, [f"{reason}: agotado", price, attempts, now], now)
+        return "expired" if ok else None
+    wait = min(max_wait, first_wait * (2 ** max(0, attempts - 1)))
+    sets = ["status = 'deferred'", "defer_reason = ?", "attempts = ?", "deferred_since = ?", "next_attempt_at = ?",
+            "price = COALESCE(?, price)", "content_sig = COALESCE(?, content_sig)"]
+    ok = _update_owned(conn, decision, owner, sets, [reason, attempts, since, now + wait, price, content_sig], now)
+    return "deferred" if ok else None
+
+
+def release(conn, decision, owner, *, now=None):
+    """Devuelve la reclamación sin decidir (p. ej. pausa de la plataforma a mitad): 'pending', sin penalizar."""
+    now = time.time() if now is None else float(now)
+    return _update_owned(conn, decision, owner, ["status = 'pending'"], [], now)
+
+
+class ItemEvaluation:
+    """Una evaluación reclamada por el escáner. Cada salida del embudo la cierra con reject/approve/defer/release;
+    close_if_open() es la red de seguridad al pasar al siguiente anuncio."""
+
+    def __init__(self, conn, decision, owner, target, price, content_sig, pipeline_version=None, now=None):
+        self.conn, self.decision, self.owner = conn, decision, owner
+        self.now = now  # reloj fijo solo en pruebas; None = hora real en cada cierre
+        self.target, self.price, self.content_sig = target or {}, float(price or 0.0), content_sig
+        self.pipeline_version = pipeline_version
+        self.open = True
+        self.outcome = {}
+
+    def _cap(self):
+        caps = radar_caps(self.target)
+        return _num(self.target.get("max_price")) or (max(caps) if caps else None)
+
+    def _finish(self, status, stage, reason):
+        if not self.open:
+            return False
+        self.open = False
+        return finish(self.conn, self.decision, self.owner, status, stage=stage, reason=reason, price=self.price,
+                      cap=self._cap(), content_sig=self.content_sig, criteria=criteria_version(self.target),
+                      pipeline_version=self.pipeline_version, outcome=self.outcome or None, now=self.now)
+
+    def reject(self, stage, reason="", item_verdict=None):
+        if item_verdict:
+            set_item_verdict(self.conn, self.decision.platform, self.decision.item_id, item_verdict, self.price)
+        return self._finish("rejected", stage, reason)
+
+    def approve(self, stage="alerted", reason=""):
+        return self._finish("evaluated", stage, reason)
+
+    def unavailable(self, reason="unavailable"):
+        set_item_verdict(self.conn, self.decision.platform, self.decision.item_id, "unavailable", self.price)
+        return self._finish("expired", "unavailable", reason)
+
+    def defer(self, reason):
+        if not self.open:
+            return False
+        self.open = False
+        status = defer(self.conn, self.decision, self.owner, reason, price=self.price, content_sig=self.content_sig,
+                       now=self.now)
+        if status == "expired" and reason == "details":  # ficha agotada: no disponible para cualquier radar
+            set_item_verdict(self.conn, self.decision.platform, self.decision.item_id, "unavailable", self.price)
+        return status
+
+    def release(self):
+        if not self.open:
+            return False
+        self.open = False
+        return release(self.conn, self.decision, self.owner, now=self.now)
+
+    def close_if_open(self):
+        """Salida no clasificada (no debería ocurrir): se cierra como rechazo para no repetir llamadas de pago."""
+        if self.open:
+            print(f"[EVAL_STATE] Salida sin cerrar en {self.decision.platform}:{self.decision.item_id} "
+                  f"({self.decision.radar_id}); se cierra como rechazo")
+            return self.reject("unclassified")
+        return False
+
+
+def plan(conn, target, observations, *, drop_pct=15.0, drop_eur=10.0, budget_paused=None,
+         max_recoveries=MAX_RECOVERIES_PER_TASK, now=None):
+    """Decide para un sondeo de un radar. observations = [(Observation, payload)] en orden de prioridad (fast-lane).
+    Devuelve [(Decision, Observation, payload)] a evaluar: primero lo nuevo y los cambios relevantes (rebajas, topes,
+    reservas, contenido) y después, como mucho max_recoveries recuperaciones (aplazados y abandonados), para que un
+    atasco al reanudarse el presupuesto o el proveedor no retrase los anuncios frescos ni dispare ráfagas."""
+    fresh, recoveries = [], []
+    for obs, payload in observations:
+        d = decide(conn, obs, target, drop_pct=drop_pct, drop_eur=drop_eur, now=now, budget_paused=budget_paused)
+        if d.action == "evaluate":
+            (recoveries if d.was_deferred else fresh).append((d, obs, payload))
+    return fresh + recoveries[:max(0, int(max_recoveries))]
+
+
+def start(conn, decision, obs, target, owner, *, pipeline_version=None, now=None):
+    """Reclama una decisión de plan(). None si otro proceso la reclamó antes (o cambió desde que se decidió)."""
+    if not claim(conn, decision, owner, now=now, price=obs.price, content_sig=obs.content_sig):
+        return None
+    return ItemEvaluation(conn, decision, owner, target, obs.price, obs.content_sig, pipeline_version, now)
+
+
+def begin(conn, obs, target, owner, *, drop_pct, drop_eur, budget_paused=None, pipeline_version=None, now=None):
+    """decide + claim. Devuelve (ItemEvaluation o None, Decision)."""
+    d = decide(conn, obs, target, drop_pct=drop_pct, drop_eur=drop_eur, now=now, budget_paused=budget_paused)
+    if d.action != "evaluate":
+        return None, d
+    if not claim(conn, d, owner, now=now, price=obs.price, content_sig=obs.content_sig):
+        d.action, d.reason = "skip", "claim_lost"
+        return None, d
+    return ItemEvaluation(conn, d, owner, target, obs.price, obs.content_sig, pipeline_version, now), d
+
+
+# ==================== CAPA C: NOTIFICACIÓN ====================
+
+def claim_notification(conn, platform, item_id, radar_id, price, owner, *, now=None, window_s=NOTIFY_WINDOW_S):
+    """Reclama de forma atómica el aviso de un anuncio. False si otro radar o proceso ya lo avisó en la ventana."""
+    now = time.time() if now is None else float(now)
+    cur = conn.execute(
+        "INSERT INTO notification_claims (platform, item_id, radar_id, price, claimed_by, claimed_at) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(platform, item_id) DO UPDATE SET radar_id = excluded.radar_id, "
+        "price = excluded.price, claimed_by = excluded.claimed_by, claimed_at = excluded.claimed_at "
+        "WHERE notification_claims.claimed_at < ?",
+        (str(platform).upper(), str(item_id), radar_id, float(price or 0.0), owner, now, now - window_s))
+    won = cur.rowcount == 1
+    conn.commit()
+    return won
+
+
+# ==================== MANTENIMIENTO Y MÉTRICAS ====================
+
+def run_maintenance(c, now=None):
+    """Dentro de la transacción de run_db_maintenance (sin commit). Caduca aplazados viejos y reclamaciones
+    olvidadas y purga lo decidido hace más de 45 días. Devuelve recuentos."""
+    now = time.time() if now is None else float(now)
+    out = {}
+    try:
+        expired = 0
+        for reason, (_w, _m, _a, ttl) in DEFER_POLICY.items():
+            cur = c.execute("UPDATE radar_evaluations SET status = 'expired', stage = 'deferred', reason = ?, "
+                            "decided_at = ?, next_attempt_at = NULL, row_version = row_version + 1, updated_at = ? "
+                            "WHERE status = 'deferred' AND defer_reason = ? AND deferred_since <= ?",
+                            (f"{reason}: caducado", now, now, reason, now - ttl))
+            expired += cur.rowcount
+        out["radar_evaluations_expired"] = expired
+        cur = c.execute("DELETE FROM radar_evaluations WHERE updated_at < ?", (now - RETENTION_S,))
+        out["radar_evaluations"] = cur.rowcount
+        cur = c.execute("DELETE FROM notification_claims WHERE claimed_at < ?", (now - 7 * 86400.0,))
+        out["notification_claims"] = cur.rowcount
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+    return out
+
+
+def status_counts(conn):
+    """{estado: filas} y aplazados por motivo, para métricas y /estado."""
+    try:
+        by_status = dict(conn.execute("SELECT status, COUNT(*) FROM radar_evaluations GROUP BY status").fetchall())
+        deferred = dict(conn.execute("SELECT defer_reason, COUNT(*) FROM radar_evaluations WHERE status = 'deferred' "
+                                     "GROUP BY defer_reason").fetchall())
+    except sqlite3.OperationalError:
+        return {}, {}
+    return by_status, deferred

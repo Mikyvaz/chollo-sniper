@@ -134,3 +134,22 @@ class TestModulosDesplegados(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BudgetEnvCoherenceTest(unittest.TestCase):
+    """4A.1: la reserva del presupuesto es común a todos los procesos; si un servicio tuviera otro tope, podría gastar
+    lo que otro ya no puede. Todos leen el mismo .env (tope diario) y el mismo tope mensual en docker-compose.yml."""
+
+    def test_all_services_share_budget_settings(self):
+        text = _read("docker-compose.yml")
+        blocks = re.split(r"\n  (?=[\w-]+:\s*\n)", text.split("\nservices:", 1)[1])
+        monthly, env_files = set(), set()
+        for block in blocks:
+            if "command:" not in block:
+                continue
+            m = re.findall(r"AI_MONTHLY_BUDGET_USD=([\d.]+)", block)
+            monthly.add(tuple(m))
+            env_files.add(".env" in block)
+            self.assertNotIn("AI_DAILY_BUDGET_USD=", block, "el tope diario va solo en .env, común a todos")
+        self.assertEqual(len(monthly), 1, monthly)
+        self.assertEqual(env_files, {True})
