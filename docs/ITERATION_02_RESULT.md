@@ -15,12 +15,13 @@
 | `69bc453` | Configuración: Vinted experimental en `pokemon_ds_gba` (commit aparte) |
 | `646eff3` | Documentación: ROADMAP y ARCHITECTURE |
 | `821ae49` | F0.2: la clave de `vision_verdicts` incluye la fase |
+| `1409222` | F0.2: relleno de las decisiones de la Puerta 1 ya cacheadas y agregación de coste acotada |
 | este documento | Informe de la iteración |
 
 - Archivos modificados:
   - Código: `app/core_engine.py`, `app/text_rules.py`, `app/sniper.py`, `app/vinted_sniper.py` y `app/bot.py`.
   - Configuración: `config.json`.
-  - Tests: `tests/unit/test_bundle_extras.py` (nuevo, 26 tests), `tests/unit/test_retention_rollup.py` (nuevo, 19 tests), `tests/unit/test_pc_components.py` y `tests/unit/test_radar_market_update.py`.
+  - Tests: `tests/unit/test_bundle_extras.py` (nuevo, 26 tests), `tests/unit/test_retention_rollup.py` (nuevo, 21 tests), `tests/unit/test_pc_components.py` y `tests/unit/test_radar_market_update.py`.
   - Documentación: `docs/ROADMAP.md`, `docs/ARCHITECTURE.md` y este archivo.
 
 ## Paso 1 · Verificación inicial
@@ -28,7 +29,7 @@
 - El árbol de trabajo estaba limpio, con `origin/main` = desarrollo = `a494535`.
 - F0.5, F1.3 y la parte de documentos de F5 están completos: ya no existen `multi_sniper.py`, `store_breaker.py`, `AUDIT_CONCLUSION.md`, `docs/audits`, `.agents`, `.codex`, `.claude/agents` ni los tests heredados.
 - **Suite inicial: 467 tests, OK.**
-- **Suite final: 513 tests, OK**, tanto en `tools/run_isolated.sh` como en el dry-run de despliegue.
+- **Suite final: 515 tests, OK** en `tools/run_isolated.sh` sobre `1409222`. El dry-run de despliegue (sobre `821ae49`) pasó 513.
 
 ## F0.1 · Extras de lote
 
@@ -88,7 +89,7 @@ Migración aditiva en `init_db` y en el mantenimiento: tres tablas nuevas, sin p
 
 - **`ai_cost_daily`**
   - Coste por día UTC, plataforma, radar, modelo y tipo de llamada.
-  - Cada fila de `ai_cost_log` se suma una sola vez y queda marcada con `rolled_up = 1`.
+  - Cada fila de `ai_cost_log` se suma una sola vez y queda marcada con `rolled_up = 1`. La agregación se acota al `MAX(id)` leído al empezar, porque `log_ai_cost` escribe por la conexión de quien llama: una fila escrita a mitad de la agregación queda para la siguiente.
   - La purga de 60 días solo borra filas ya sumadas: repetir el mantenimiento no duplica importes, y una fila que llegue tarde se suma una vez.
 - **`vision_verdicts`**
   - Guarda la fase (`vision` o `alert`), la validez, la clase y el motivo del rechazo, el modelo identificado, los defectos, la caja, el riesgo, el tipo, el nivel y la puntuación, y los márgenes CeX y P2P.
@@ -99,6 +100,7 @@ Migración aditiva en `init_db` y en el mantenimiento: tres tablas nuevas, sin p
   - Guarda las decisiones reales de la Puerta 1: decisión, confianza, clase de motivo, motivo anonimizado, modelo, título anonimizado, precio y características.
   - `ai_prescreen_cache` no guarda el texto del anuncio; esta tabla sí.
   - El *fail-open* ni se cachea ni se registra.
+  - Las decisiones que ya estaban en `ai_prescreen_cache` antes de F0.2 se copian en el mantenimiento y en `/purgar_vistas`, pero solo con decisión, confianza y motivo: la caché guarda un hash, no el texto ni el radar. Se reconocen por `features_version` NULL.
 - **Texto y características**
   - El título y el motivo pasan por `anonymize_listing_text`, que quita correos, URL, teléfonos o números largos y @usuarios, y recorta a 140 caracteres. Los números de modelo se mantienen (RED-001, 128GB).
   - `learning_features` (con `LEARNING_FEATURES_VERSION = 1`) guarda la clase del título según `classify_console_listing`, el número de palabras, la marca de lote y el precio. En la Puerta 1 añade además la longitud de la descripción e indicadores deterministas (defecto, caja, sin caja, cargador, lote).
@@ -109,7 +111,7 @@ Migración aditiva en `init_db` y en el mantenimiento: tres tablas nuevas, sin p
 
 ### Validación
 
-- **Tests (`test_retention_rollup.py`, 19):**
+- **Tests (`test_retention_rollup.py`, 21):**
   - el coste purgado se conserva al céntimo, con llamadas y tokens;
   - el mantenimiento repetido no duplica;
   - las filas nuevas o tardías se suman una sola vez;
@@ -119,16 +121,18 @@ Migración aditiva en `init_db` y en el mantenimiento: tres tablas nuevas, sin p
   - visión y alerta en el mismo segundo se conservan como fases distintas;
   - los veredictos se copian antes de la purga y sobreviven a `/purgar_vistas`;
   - el texto se anonimiza;
-  - la decisión de la Puerta 1 se registra, los aciertos de caché no la duplican y el *fail-open* no se registra.
+  - la decisión de la Puerta 1 se registra, los aciertos de caché no la duplican y el *fail-open* no se registra;
+  - las filas antiguas de la caché se copian antes de purgarse, y una decisión en vivo no se copia dos veces.
 - **Copia de la BD de producción** (`run_isolated`, sin red; producción no se toca):
 
 | Comprobación | Resultado |
 |---|---|
 | Coste agregado | 20.349 filas de `ai_cost_log` → 1.895 filas diarias, con el mismo total (2,398532 USD = 2,398532 USD) |
 | Veredictos conservados | 3.190 de 3.190 (2.630 de visión y 560 de alerta); 322 con extras |
-| Segundo mantenimiento | 0 filas agregadas, 0 copiadas, 0 borradas; total sin cambios |
-| Duración | 0,84 s la primera vez, 0,01 s la siguiente |
-| Tamaño | `integrity_check` correcto; 54,9 → 57,3 MB (las tablas nuevas ocupan unos 1,3 MB) |
+| Decisiones de la Puerta 1 | 2.436 copiadas de la caché, todas antes de su purga (1.889 `reject`, 498 `proceed`, 49 `unsure`) |
+| Segundo mantenimiento | 0 filas agregadas, 0 copiadas, 0 rellenadas, 0 borradas; total sin cambios |
+| Duración | 1,1 s la primera vez, 0,01 s la siguiente |
+| Tamaño | `integrity_check` correcto; 54,9 → 58,2 MB (las tablas nuevas ocupan unos 2,2 MB) |
 
 ## Configuración (solo en el repositorio)
 
@@ -142,6 +146,7 @@ Migración aditiva en `init_db` y en el mantenimiento: tres tablas nuevas, sin p
 ## Despliegue: comprobado, no hecho
 
 - `tools/deploy.sh <etiqueta> --dry-run` se lanzó sobre `821ae49` con una etiqueta temporal, borrada después. Resultado: 513 tests OK y «producción no se ha tocado».
+- El último commit de código (`1409222`) solo se ha probado con `run_isolated` (515 OK, misma imagen y copia de la BD). El dry-run definitivo se hará sobre la etiqueta de `main`.
 - Después, producción sigue en `9ae6464` y no se creó ninguna etiqueta definitiva.
 
 Pasos propuestos, todos decisión del propietario:
@@ -165,7 +170,8 @@ Pasos propuestos, todos decisión del propietario:
 - Las cotas del replay de F0.1 dependen de la caché offline: 89 cajas antiguas no se pueden verificar. Con el espejo completo de CeX la cifra real estará entre las dos cotas.
 - F0.1 rechaza extras ambiguos legítimos (el caso calificado como bueno). No se ha medido cuántos chollos reales se pierden; hace falta F0.4 y el conjunto de referencia humano.
 - `reason_class` es una clasificación aproximada por palabras clave: 459 de 3.190 veredictos quedan como `other`. Va versionada para poder recalcularla.
-- No se ha probado una concurrencia real entre los escáneres y el bot durante el mantenimiento. `BEGIN IMMEDIATE` y `busy_timeout=30000` lo serializan, y el bloqueo dura menos de 1 s.
+- No se ha probado una concurrencia real entre los escáneres y el bot durante el mantenimiento. `BEGIN IMMEDIATE` y `busy_timeout=30000` serializan las conexiones distintas, y el bloqueo dura menos de 1 s la primera vez y 0,01 s después.
+- Las decisiones de la Puerta 1 anteriores al despliegue solo conservan decisión y motivo, sin título ni radar: no sirven para entrenar, solo para contar.
 - El experimento de Vinted no se ha ejecutado: no se sabe cuántos anuncios ni qué calidad dará.
 - Los textos guardados son títulos anonimizados, no descripciones. La anonimización es por expresiones regulares y puede dejar pasar datos con formatos raros.
 
@@ -173,11 +179,19 @@ Pasos propuestos, todos decisión del propietario:
 
 - Hasta que se despliegue F0.2 se siguen perdiendo veredictos: `item_embeddings` purga los de hace 30 días cada día (el más antiguo es del 10/11), y `ai_cost_log` empieza a perder filas el 02/01/2027.
 - Habrá menos alertas de lote en Switch y 3DS de Vinted. Es lo esperado, pero conviene vigilarlo las dos primeras semanas.
-- Las tablas nuevas crecen sin purga, unos 1,3 MB al mes al ritmo actual: `vision_verdicts` ocupa 1,16 MB con 30 días de veredictos.
+- Las tablas nuevas crecen sin purga, unos 5 MB al mes al ritmo actual: unos 1,2 MB de veredictos de visión y unos 4 MB de decisiones de la Puerta 1, que serán unas 10.000 al mes.
 
 ## Confirmación
 
-No se ha modificado producción. Ni código, ni `data/config.json`, ni contenedores, ni la BD: el mantenimiento y la migración se ejecutaron solo sobre copias en `run_isolated`. No hubo llamadas a Gemini, OpenRouter, CeX ni a los marketplaces, no se instalaron dependencias, no se borraron datos y no se hizo push.
+No se ha modificado producción: ni el código desplegado (sigue en `9ae6464`, sin cambios), ni `data/config.json`, ni los contenedores, ni la BD. El mantenimiento y la migración se ejecutaron solo sobre copias en `run_isolated`.
+
+El único rastro está en el repositorio git que comparten desarrollo y producción (`/opt/wallapop-sniper/.git`) y viene del dry-run autorizado:
+
+- la etiqueta temporal `it2-dryrun-candidate`, creada y borrada;
+- un worktree temporal de `deploy.sh`, añadido y retirado;
+- el archivo de bloqueo `data/.deploy.lock`, que `deploy.sh` abre y deja vacío (ya lo estaba).
+
+Los commits de esta rama están en ese mismo repositorio, como siempre con los worktrees de desarrollo. No hubo llamadas a Gemini, OpenRouter, CeX ni a los marketplaces, no se instalaron dependencias, no se borraron datos y no se hizo push.
 
 ## Siguiente tarea recomendada
 

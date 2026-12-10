@@ -15,9 +15,9 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 Detalle, mediciones y vuelta atrás en [`ITERATION_02_RESULT.md`](ITERATION_02_RESULT.md).
 
 - **F0.1** (`9d68adf`): `evaluate_bundle_cex_bonus` valora cada extra con la plataforma de la consola principal, solo en categorías de juegos o accesorios de CeX, sin consultas genéricas, sin accesorios que ya trae la caja, sin contar dos veces y con efectivo y vale por separado. Límite de extras común a prompt, parser y evaluador. En el histórico, 9 de las 12 alertas que dependían del margen de extras no se habrían enviado con los datos verificables.
-- **F0.2** (`28eef84`): `ai_cost_daily`, `vision_verdicts` y `prescreen_decisions`, sin purga; agregación idempotente y purga en una sola transacción; `/purgar_vistas` ya no borra el histórico. Migración aditiva comprobada en una copia de la BD de producción.
+- **F0.2** (`28eef84`, `821ae49`, `1409222`): `ai_cost_daily`, `vision_verdicts` y `prescreen_decisions`, sin purga (las decisiones ya cacheadas se copian sin título); agregación idempotente y purga en una sola transacción; `/purgar_vistas` ya no borra el histórico. Migración aditiva comprobada en una copia de la BD de producción.
 - **Configuración** (`309ee80`, `69bc453`, solo en el repositorio): 11 radares en pausa; Vinted experimental en `pokemon_ds_gba` en un commit aparte.
-- Suite: 467 → 512 pruebas, todas OK.
+- Suite: 467 → 515 pruebas, todas OK.
 
 **Urgencia:** `item_embeddings` ya pierde cada día los veredictos de hace 30 días (el más antiguo es del 10/11) y `ai_cost_log` empieza a perder filas el 02/01/2027. F0.2 solo los conserva desde que se despliegue.
 
