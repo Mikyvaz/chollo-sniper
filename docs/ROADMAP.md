@@ -9,17 +9,19 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | Saneamiento, iteración 2 (F0.1, F0.2) | sí | sí, 10/12 (`v2026.12.10-iteracion2`) | primera alerta a Discord con el código nuevo |
 | Iteración 3 (F0.3, F0.4) | sí | sí, 10/12 17:33 (`v2026.12.10-iteracion3`) | filas de OpenRouter, primera calificación con ejes, `/costes` en Discord, sincronización CeX |
 | **4A.1** fiabilidad del motor | sí | sí, 10/12 (`v2026.12.10-iteracion4a1-presupuesto`) | aplazados recuperados o caducados, aviso `notified_elsewhere` (dependen del tráfico) |
-| **4A.2** entrega fiable y cierre del núcleo | sí | **no** (pendiente de aprobación) | ver «Aceptación tras desplegar» de 4A.2 |
+| **4A.2** entrega fiable y cierre del núcleo | sí | sí, 10/12 (`v2026.12.10-iteracion4a2`) | primera alerta entregada por la bandeja, primera sincronización CeX registrada (ver «Aceptación tras desplegar» de 4A.2) |
 
-- **Producción:** etiqueta `v2026.12.10-iteracion4a1-presupuesto` (`a4fd427`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado.
+- **Producción:** etiqueta `v2026.12.10-iteracion4a2` (`704d8d9`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` = `094535a` (producción + documentación). La rama `claude/sniper-v2-4a2-outbox` lleva 4A.2 encima, sin desplegar. `v2026.12.10-iteracion4a1-presupuesto` (`a4fd427`) se desplegó el 10/12 a las 18:21 UTC (19:21 en Madrid) con aprobación del propietario (612 tests, cuatro servicios *healthy*, configuración sin diferencias); contiene solo el tope mensual de 5 USD y un ajuste de test. Las etiquetas anteriores no se han tocado.
+- **Desarrollo:** la rama `claude/sniper-v2-4a2-outbox` lleva 4A.2 (desplegada) y esta nota; `main` sigue en `094535a` hasta integrarla. `v2026.12.10-iteracion4a2` (`704d8d9`) se desplegó el 10/12 a las 19:15 UTC (20:15 en Madrid) con aprobación del propietario. Las etiquetas anteriores no se han tocado.
 - **Presupuestos aprobados por el propietario (10/12/2026):** 5 USD/mes, en compose y confirmado por el propietario en `/costes`; 0,25 USD/día, que fija él en `AI_DAILY_BUDGET_USD` de `.env` (no lo lee Claude; mientras no esté, rige 0,10 USD por defecto); límite externo de Gemini sin cambios. Objetivo futuro: 1–2 EUR/mes.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
 
-### 10/12/2026 · 4A.2: entrega fiable y cierre del núcleo (sin desplegar)
+### 10/12/2026 · 4A.2: entrega fiable y cierre del núcleo (desplegada)
+
+**Despliegue:** `v2026.12.10-iteracion4a2` (`704d8d9`) el 10/12 a las 19:15 UTC: 660 tests sobre la etiqueta, copia de la BD, cuatro servicios *healthy*, configuración en vivo sin diferencias. Primeros minutos: sin errores en ningún servicio; escáneres leyendo (rondas con «0 nuevos»); tablas `notification_outbox`, `cex_sync_runs` y `service_health` creadas; **ninguna sincronización CeX extra** al arrancar (última hace 1 h, la siguiente hacia las 06:14 UTC del 11/12); bandeja vacía (sin avisos todavía); `relister-bot` y `outcome-tracker` en `ok`, los escáneres `arrancando` hasta cerrar su primera ronda. **IA en pausa por presupuesto:** gasto efectivo de hoy 0,0997 USD (día de Madrid) y 5 evaluaciones aplazadas por `budget` desde antes del despliegue, lo que encaja con un tope diario de 0,10 USD (el valor por defecto); el valor real de `.env` no se ha leído. Los aplazados se reintentan cada 10 min durante 36 h y el día se reinicia a las 23:00 UTC.
 
 **Comprobaciones de 4A.1 en producción** (solo lectura, 18:31 UTC, 10 min después de desplegar `…-presupuesto`):
 - **Escáneres:** Wallapop 428 y Vinted 148 sondeos en 20 min, sin 429, bloqueos, captchas ni errores; 39 y 36 anuncios nuevos.
@@ -160,7 +162,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 | 1–2 | desplegada 10/12 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2. Validación pendiente: primera alerta a Discord con el código nuevo | Datos para evaluar |
 | 3 | desplegada 10/12 | ~~F0.3~~ y ~~F0.4~~. Validación pendiente: OpenRouter, `/costes`, CeX, 30 calificaciones con ejes por radar prioritario y conciliar con un extracto por clave y día | Coste real y etiquetas fiables |
 | **4A.1** | desplegada 10/12 | ~~Deduplicación por radar~~, ~~aplazados persistentes~~, ~~reserva atómica del presupuesto~~, estructuras para versionar. Topes aprobados (0,25 USD/día, 5 USD/mes); `…-presupuesto` desplegada. Validado a los 3 min: 65 `radar_evaluations` (`rejected`), 3 `ai_budget_reservations` liquidadas, 0 `notification_claims` (aún sin avisos), `cost_report.py` funcional, sin errores en logs, ciclos con «0 nuevos». Pendiente: validar `radar_evaluations`, `ai_budget_reservations`, `notification_claims` e informes de costes tras el despliegue | Sin pérdidas por radar, reinicio o concurrencia |
-| **4A.2** | implementada, sin desplegar | ~~Bandeja de salida persistente~~ (Discord y ntfy, entregas ambiguas), ~~sincronización CeX por la última correcta~~, ~~salud funcional~~, ~~huellas por partes~~. Pendiente: aprobación del despliegue y aceptación | Ningún aviso perdido; duplicados solo acotados y visibles |
+| **4A.2** | desplegada 10/12 | ~~Bandeja de salida persistente~~ (Discord y ntfy, entregas ambiguas), ~~sincronización CeX por la última completa~~, ~~salud funcional~~, ~~huellas por partes~~. Pendiente: aceptación (primera alerta por la bandeja, primera sincronización CeX registrada) | Ningún aviso perdido; duplicados solo acotados y visibles |
 | **4B** | siguiente | Clasificador determinista por tipo de radar (F1.1, consola, juego, componente); corregir las *flash* irrelevantes (accesorios antes de la Puerta 1); caché versionada (decisiones por `criteria_version`, sin reutilizar valoraciones obsoletas); identificación del producto reutilizable entre radares; modo experimental sin IA (F1.4 `ai_mode: "off"`); revisar modelos de respaldo obsoletos; motivo del rechazo en filtros; medir la reducción de llamadas y las oportunidades que se perderían | Menos llamadas sin perder alertas |
 | — | pendiente | **Sniper Vision Evals** (antes de Bundle Intelligence; diseño abajo) | Modelo y resolución elegidos con datos |
 | — | pendiente | **Bundle Intelligence** (F2 motor de lotes en sombra y luego alertas; F3 tablas de liquidez) | Lotes rentables medidos |
@@ -185,7 +187,7 @@ Comparar modelos y configuraciones de imagen con verdad humana antes de construi
 ## Pendientes añadidos en la iteración 2
 
 - ~~Deduplicación independiente por radar~~, ~~recuperación de evaluaciones aplazadas~~ y ~~reserva atómica del presupuesto~~: 4A.1 (desplegada).
-- ~~Entrega persistente de alertas con reintentos ante fallos de Discord o ntfy~~: 4A.2 (sin desplegar).
+- ~~Entrega persistente de alertas con reintentos ante fallos de Discord o ntfy~~: 4A.2 (desplegada).
 - Versionado de las cachés de IA por modelo, reglas y criterio de valoración (hoy un cambio de prompt o de reglas reutiliza veredictos antiguos): 4B. 4A.1 ya guarda `criteria_version`, `pipeline_version` y la identificación aparte de la decisión en cada evaluación por radar.
 - Validación del clasificador determinista por tipo de radar (consola, juego, componente) con las tablas de F0.2.
 - Separar disponibilidad de mercado (el anuncio sigue a la venta) de recuperación del capital propio (lo compré y lo vendí).
