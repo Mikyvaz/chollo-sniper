@@ -102,7 +102,7 @@ def first_token(text_n: str, tokens, negatable: bool = True, prefix: bool = Fals
 
 # ---------------------------------------------------------------------------
 # T1.2: clasificador determinista consola / juego suelto / accesorio suelto.
-# Mira SOLO el título. Reglas del prototipo v2 (docs/audits/2026-11-11-sondas/console_classifier_eval.py),
+# Mira SOLO el título. Reglas del prototipo v2 (sonda de la auditoría del 11/11/2026, en el historial de git),
 # validadas contra datos reales: atrapan el 57 % de los juegos/accesorios que hoy rechaza la IA y no
 # pierden ninguna de las consolas reales alertadas. `unknown` sigue yendo a la IA.
 # ---------------------------------------------------------------------------
