@@ -38,6 +38,8 @@ HTTP_SESSION.mount("http://", _adapter)
 from text_rules import norm as _norm_text, has_token as _has_token, first_token as _first_token, classify_console_listing, redact_secrets as _redact_secrets
 from text_rules import ACCESSORY_TITLE_PREFIXES, GAME_TITLE_PREFIXES, is_game_radar, excluded_title_prefixes
 from text_rules import PC_COMPONENT_WORDS, is_pc_component_radar
+from text_rules import (anonymize_listing_text as _anonymize_text, learning_features as _learning_features,
+                        reason_class as _reason_class, LEARNING_FEATURES_VERSION)
 from fraud_signals import (
     evaluate_fraud_risk, log_fraud_event, detect_phone_number,
     calculate_dhash, check_and_record_image_hash,
@@ -201,37 +203,253 @@ def get_db(db_path=None, timeout=30.0):
     return get_db_connection(db_path=db_path, timeout=timeout)
 
 
+# ==================== CONSERVACIÓN ANTES DE LAS PURGAS (F0.2) ====================
+# Las purgas de run_db_maintenance borran a los 7, 30 y 60 días datos que hacen falta para evaluar y
+# entrenar más adelante. Antes de purgar se conserva, en tablas sin purga y solo aditivas:
+#   - ai_cost_daily: coste de IA agregado por día (UTC), plataforma, radar, modelo y tipo de llamada. Cada
+#     fila de ai_cost_log se suma una sola vez (columna rolled_up) y solo se purgan las ya sumadas:
+#     repetir el mantenimiento no duplica importes y una fila que llegue tarde no se pierde.
+#   - vision_verdicts: veredicto de visión resumido + título anonimizado + características versionadas.
+#   - prescreen_decisions: decisión de la Puerta 1 + título anonimizado + características (se escribe al
+#     decidir, porque ai_prescreen_cache no guarda el texto).
+# No se guardan fotos, vendedores ni la respuesta completa de la IA.
+
+LEARNING_TABLES_SQL = (
+    """CREATE TABLE IF NOT EXISTS ai_cost_daily (
+        day TEXT NOT NULL,
+        platform TEXT NOT NULL DEFAULT '',
+        radar_id TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        call_type TEXT NOT NULL DEFAULT '',
+        calls INTEGER NOT NULL DEFAULT 0,
+        tokens_in INTEGER NOT NULL DEFAULT 0,
+        tokens_out INTEGER NOT NULL DEFAULT 0,
+        tokens_img INTEGER NOT NULL DEFAULT 0,
+        usd REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, platform, radar_id, model, call_type)
+    )""",
+    """CREATE TABLE IF NOT EXISTS vision_verdicts (
+        item_key TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL,
+        stage TEXT,
+        platform TEXT,
+        radar_id TEXT,
+        is_valid INTEGER,
+        reject_class TEXT,
+        reject_reason TEXT,
+        identified_model TEXT,
+        visual_confidence TEXT,
+        has_defect INTEGER,
+        includes_box INTEGER,
+        fraud_risk INTEGER,
+        deal_type TEXT,
+        deal_tier TEXT,
+        deal_score REAL,
+        cex_cash_net REAL,
+        p2p_net_profit REAL,
+        bundled_queries_json TEXT,
+        bundled_matches_json TEXT,
+        bundled_skipped_json TEXT,
+        title_anon TEXT,
+        price REAL,
+        features_json TEXT,
+        features_version INTEGER,
+        PRIMARY KEY (item_key, created_at)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_vision_verdicts_radar ON vision_verdicts(radar_id, created_at)",
+    """CREATE TABLE IF NOT EXISTS prescreen_decisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cache_key TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        platform TEXT,
+        radar_id TEXT,
+        model TEXT,
+        decision TEXT,
+        confidence TEXT,
+        reason_class TEXT,
+        reject_reason TEXT,
+        title_anon TEXT,
+        price REAL,
+        features_json TEXT,
+        features_version INTEGER
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_prescreen_decisions_radar ON prescreen_decisions(radar_id, created_at)",
+)
+
+
+def ensure_learning_tables(conn):
+    """Migración aditiva: crea las tablas de F0.2 y la columna ai_cost_log.rolled_up si faltan (idempotente)."""
+    c = conn.cursor()
+    for sql in LEARNING_TABLES_SQL:
+        c.execute(sql)
+    cols = {r[1] for r in c.execute("PRAGMA table_info(ai_cost_log)")}
+    if cols and "rolled_up" not in cols:
+        c.execute("ALTER TABLE ai_cost_log ADD COLUMN rolled_up INTEGER DEFAULT 0")
+    if cols:
+        c.execute("CREATE INDEX IF NOT EXISTS idx_ai_cost_log_rolled ON ai_cost_log(rolled_up, created_at)")
+    conn.commit()
+
+
+def _rollup_ai_cost_daily(c):
+    """Suma a ai_cost_daily las filas de ai_cost_log aún no sumadas y las marca. Devuelve cuántas filas sumó."""
+    cols = {r[1] for r in c.execute("PRAGMA table_info(ai_cost_log)")}
+    img = "SUM(COALESCE(tokens_img, 0))" if "tokens_img" in cols else "0"
+    n = c.execute("SELECT COUNT(*) FROM ai_cost_log WHERE COALESCE(rolled_up, 0) = 0").fetchone()[0]
+    if not n:
+        return 0
+    c.execute(
+        f"""INSERT INTO ai_cost_daily
+               (day, platform, radar_id, model, call_type, calls, tokens_in, tokens_out, tokens_img, usd)
+            SELECT date(created_at), COALESCE(platform, ''), COALESCE(radar_id, ''), COALESCE(model, ''),
+                   COALESCE(call_type, ''), COUNT(*), SUM(COALESCE(tokens_in, 0)), SUM(COALESCE(tokens_out, 0)),
+                   {img}, SUM(COALESCE(usd, 0))
+            FROM ai_cost_log WHERE COALESCE(rolled_up, 0) = 0
+            GROUP BY 1, 2, 3, 4, 5
+            ON CONFLICT(day, platform, radar_id, model, call_type) DO UPDATE SET
+                calls = calls + excluded.calls, tokens_in = tokens_in + excluded.tokens_in,
+                tokens_out = tokens_out + excluded.tokens_out, tokens_img = tokens_img + excluded.tokens_img,
+                usd = usd + excluded.usd"""
+    )
+    c.execute("UPDATE ai_cost_log SET rolled_up = 1 WHERE COALESCE(rolled_up, 0) = 0")
+    return n
+
+
+def _vision_verdict_row(item_key, radar_id, verdict, title, price, created_at):
+    """Fila resumida de vision_verdicts a partir del veredicto (dict o JSON). None si no hay veredicto."""
+    if isinstance(verdict, str):
+        try:
+            verdict = json.loads(verdict) if verdict.strip() else None
+        except Exception:
+            verdict = None
+    if not isinstance(verdict, dict) or not verdict:
+        return None
+
+    def _num(key):
+        try:
+            v = verdict.get(key)
+            return None if v in (None, "") else float(v)
+        except (TypeError, ValueError):
+            return None
+
+    def _flag(key):
+        v = verdict.get(key)
+        return None if v is None else int(bool(v))
+
+    matches = [{k: m.get(k) for k in ("box_name", "category", "cash", "voucher", "qty") if k in m}
+               for m in (verdict.get("bundled_matches") or []) if isinstance(m, dict)]
+    skipped = [{"query": str(x.get("query", ""))[:80], "reason": x.get("reason")}
+               for x in (verdict.get("bundled_skipped") or []) if isinstance(x, dict)]
+    queries = [str(q)[:80] for q in (verdict.get("bundled_games_queries") or [])][:BUNDLE_MAX_EXTRAS]
+    reason = str(verdict.get("reject_reason") or "")
+    stage = "alert" if ("deal_type" in verdict or "cex_cash_net" in verdict) else "vision"
+    return (
+        str(item_key), str(created_at), stage, str(item_key).split(":", 1)[0], str(radar_id or ""),
+        _flag("is_valid_deal"), _reason_class(reason), _anonymize_text(reason, 160),
+        str(verdict.get("identified_model") or "")[:80], str(verdict.get("visual_confidence") or "") or None,
+        _flag("has_defect_or_missing_parts"), _flag("includes_original_box"),
+        int(_num("fraud_risk_score")) if _num("fraud_risk_score") is not None else None,
+        verdict.get("deal_type"), str(verdict.get("deal_tier") or "") or None, _num("deal_score"),
+        _num("cex_cash_net"), _num("p2p_net_profit"),
+        json.dumps(queries, ensure_ascii=False) if queries else None,
+        json.dumps(matches, ensure_ascii=False) if matches else None,
+        json.dumps(skipped, ensure_ascii=False) if skipped else None,
+        _anonymize_text(title), float(price) if price not in (None, "") else None,
+        json.dumps(_learning_features(title, price, radar_id), ensure_ascii=False, separators=(",", ":")),
+        LEARNING_FEATURES_VERSION,
+    )
+
+
+_VISION_VERDICT_INSERT = (
+    "INSERT OR IGNORE INTO vision_verdicts (item_key, created_at, stage, platform, radar_id, is_valid, reject_class,"
+    " reject_reason, identified_model, visual_confidence, has_defect, includes_box, fraud_risk, deal_type, deal_tier,"
+    " deal_score, cex_cash_net, p2p_net_profit, bundled_queries_json, bundled_matches_json, bundled_skipped_json,"
+    " title_anon, price, features_json, features_version)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+
+
+def record_vision_verdict(c, item_key, radar_id, verdict, title, price, created_at):
+    """Conserva un veredicto de visión (idempotente por item_key + created_at). No hace commit."""
+    row = _vision_verdict_row(item_key, radar_id, verdict, title, price, created_at)
+    if row is None:
+        return False
+    c.execute(_VISION_VERDICT_INSERT, row)
+    return c.rowcount > 0
+
+
+def _preserve_vision_verdicts(c):
+    """Copia a vision_verdicts los veredictos de item_embeddings que aún no estén (respaldo del guardado en vivo)."""
+    rows = c.execute(
+        """SELECT e.item_key, e.radar_id, e.verdict_json, e.title, e.price, e.created_at
+           FROM item_embeddings e
+           LEFT JOIN vision_verdicts v ON v.item_key = e.item_key AND v.created_at = e.created_at
+           WHERE v.item_key IS NULL AND COALESCE(e.verdict_json, '') != ''"""
+    ).fetchall()
+    copied = 0
+    for item_key, radar_id, vj, title, price, created_at in rows:
+        if record_vision_verdict(c, item_key, radar_id, vj, title, price, created_at):
+            copied += 1
+    return copied
+
+
+def preserve_learning_data(conn):
+    """Agrega y copia lo que las purgas borrarían. No hace commit: va en la transacción de quien llama."""
+    c = conn.cursor()
+    return {"ai_cost_rows": _rollup_ai_cost_daily(c), "vision_verdicts": _preserve_vision_verdicts(c)}
+
+
+def _purge_expired(c):
+    """Purgas por antigüedad. De ai_cost_log solo las filas ya sumadas a ai_cost_daily."""
+    statements = (
+        ("DELETE FROM market_seen_items WHERE seen_at < datetime('now', '-45 days')", ()),
+        ("DELETE FROM seen_items WHERE seen_at < datetime('now', '-45 days')", ()),
+        ("DELETE FROM vinted_seen_items WHERE seen_at < datetime('now', '-45 days')", ()),
+        ("DELETE FROM cex_cache WHERE updated_at < datetime('now', '-3 days')", ()),
+        ("DELETE FROM cex_query_hits WHERE fetched_at < datetime('now', '-2 days')", ()),
+        ("DELETE FROM ai_eval_cache WHERE evaluated_at < datetime('now', '-7 days')", ()),
+        ("DELETE FROM ai_prescreen_cache WHERE evaluated_at < datetime('now', '-7 days')", ()),
+        ("DELETE FROM ai_prompt_cache WHERE created_at < datetime('now', '-7 days')", ()),
+        ("DELETE FROM ai_cost_log WHERE created_at < datetime('now', '-60 days') AND rolled_up = 1", ()),
+        ("DELETE FROM seen_image_hashes WHERE seen_at < datetime('now', '-30 days')", ()),
+        ("DELETE FROM item_embeddings WHERE created_at < datetime('now', '-30 days')", ()),
+        ("DELETE FROM fraud_log WHERE created_at < datetime('now', '-60 days')", ()),
+        ("DELETE FROM seller_profile_cache WHERE fetched_at < datetime('now', '-7 days')", ()),
+        ("DELETE FROM price_history WHERE recorded_at < datetime('now', '-90 days')", ()),
+    )
+    deleted = {}
+    for sql, params in statements:
+        table = sql.split()[2]
+        try:
+            c.execute(sql, params)
+            deleted[table] = c.rowcount
+        except sqlite3.OperationalError as e:
+            if "no such table" not in str(e):
+                raise
+    return deleted
+
+
 def run_db_maintenance(conn=None):
-    """Ejecuta purga de registros antiguos sin bloquear el flujo principal de consultas."""
+    """Conserva lo útil y purga lo caducado en UNA transacción: si algo falla, no se agrega ni se borra nada."""
     close_after = False
     if conn is None:
         conn = get_db()
         close_after = True
-    c = conn.cursor()
     try:
-        c.execute("DELETE FROM market_seen_items WHERE seen_at < datetime('now', '-45 days')")
-        c.execute("DELETE FROM seen_items WHERE seen_at < datetime('now', '-45 days')")
-        c.execute("DELETE FROM vinted_seen_items WHERE seen_at < datetime('now', '-45 days')")
-        c.execute("DELETE FROM cex_cache WHERE updated_at < datetime('now', '-3 days')")
-        c.execute("DELETE FROM cex_query_hits WHERE fetched_at < datetime('now', '-2 days')")
-        c.execute("DELETE FROM ai_eval_cache WHERE evaluated_at < datetime('now', '-7 days')")
-        c.execute("DELETE FROM ai_prescreen_cache WHERE evaluated_at < datetime('now', '-7 days')")
-        c.execute("DELETE FROM ai_prompt_cache WHERE created_at < datetime('now', '-7 days')")
-        c.execute("DELETE FROM ai_cost_log WHERE created_at < datetime('now', '-60 days')")
-        c.execute("DELETE FROM seen_image_hashes WHERE seen_at < datetime('now', '-30 days')")
-        c.execute("DELETE FROM item_embeddings WHERE created_at < datetime('now', '-30 days')")
-        c.execute("DELETE FROM fraud_log WHERE created_at < datetime('now', '-60 days')")
-        try:
-            c.execute("DELETE FROM seller_profile_cache WHERE fetched_at < datetime('now', '-7 days')")
-        except Exception:
-            pass
-        try:
-            c.execute("DELETE FROM price_history WHERE recorded_at < datetime('now', '-90 days')")
-        except Exception:
-            pass
+        ensure_learning_tables(conn)
+        if conn.in_transaction:
+            conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        preserved = preserve_learning_data(conn)
+        deleted = _purge_expired(conn.cursor())
         conn.commit()
+        return {"preserved": preserved, "deleted": deleted}
     except Exception as e:
-        print(f"[WARN] Mantenimiento de BD: {e}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        print(f"[WARN] Mantenimiento de BD (sin cambios, se reintentará): {e}")
+        return None
     finally:
         if close_after:
             conn.close()
@@ -558,6 +776,10 @@ def init_db(conn=None):
         print(f"[WARN] Mantenimiento de BD: {e}")
 
     conn.commit()
+    try:
+        ensure_learning_tables(conn)
+    except Exception as e:
+        print(f"[WARN] Tablas de histórico de aprendizaje: {e}")
 
     # Pre-calentar espejo CeX en segundo plano con control de lockfile para evitar tormenta x4
     try:
@@ -1570,10 +1792,13 @@ def save_item_embedding(conn, item_key, radar_id, vector_or_text=None, model="mo
             verdict_json = json.dumps(verdict_json, ensure_ascii=False)
 
         c = conn.cursor()
+        # Misma marca de tiempo (UTC, formato de CURRENT_TIMESTAMP) en item_embeddings y vision_verdicts:
+        # el barrido del mantenimiento reconoce así el veredicto ya conservado (F0.2).
+        created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         c.execute(
             """INSERT OR REPLACE INTO item_embeddings
                (item_key, radar_id, embedding, model, verdict_json, title, price, seller_id, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 str(item_key),
                 str(radar_id or ""),
@@ -1582,9 +1807,14 @@ def save_item_embedding(conn, item_key, radar_id, vector_or_text=None, model="mo
                 str(verdict_json or ""),
                 str(title or "")[:200],
                 float(price or 0.0),
-                str(seller_id or "")
+                str(seller_id or ""),
+                created_at,
             )
         )
+        try:
+            record_vision_verdict(c, item_key, radar_id, verdict_json, title, price, created_at)
+        except Exception as e:  # el histórico nunca debe impedir guardar el embedding
+            print(f"[WARN] vision_verdicts ({item_key}): {e}")
         conn.commit()
         return True
     except Exception as e:
@@ -4065,6 +4295,19 @@ def prescreen_item_text(platform, title, description, price, landed_cost, target
                    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
                 (cache_key, decision, reject_reason, confidence)
             )
+            try:  # F0.2: la caché se purga a los 7 días y no guarda el texto; esto se conserva
+                c.execute(
+                    """INSERT INTO prescreen_decisions (cache_key, platform, radar_id, model, decision, confidence,
+                           reason_class, reject_reason, title_anon, price, features_json, features_version)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (cache_key, str(platform or "").upper(), radar_id, AI_PRESCREEN_MODEL, decision, confidence,
+                     _reason_class(reject_reason) if decision != "proceed" else "",
+                     _anonymize_text(reject_reason, 160), _anonymize_text(title), float(price or 0.0),
+                     json.dumps(_learning_features(title, price, radar_id, description), ensure_ascii=False, separators=(",", ":")),
+                     LEARNING_FEATURES_VERSION)
+                )
+            except Exception as e:
+                print(f"[WARN] prescreen_decisions: {e}")
             conn.commit()
         except Exception:
             pass

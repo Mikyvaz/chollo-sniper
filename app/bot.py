@@ -34,7 +34,7 @@ from curl_cffi import requests as cffi_requests
 from logger import setup_logger, log_metric
 from core_engine import (
     DB_PATH, CONFIG_PATH, KITS_DIR,
-    init_db, get_db, load_config, load_raw_config, save_config as engine_save_config, fetch_cex_live,
+    init_db, get_db, ensure_learning_tables, preserve_learning_data, load_config, load_raw_config, save_config as engine_save_config, fetch_cex_live,
     download_item_images, enhance_and_clean_image,
     build_kit_folder_name, save_resale_kit,
     normalize_and_build_links, generate_multilingual_haggle_msg,
@@ -2843,8 +2843,13 @@ async def slash_stats_fraude(interaction: discord.Interaction):
 
 
 def _run_purgar_vistas(horas: int):
+    """Fuerza el reescaneo borrando vistos y cachés recientes. Antes conserva el histórico de aprendizaje
+    (vision_verdicts, ai_cost_daily), que este comando nunca borra (F0.2)."""
     conn = get_db()
     try:
+        ensure_learning_tables(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        preserve_learning_data(conn)
         c = conn.cursor()
         c.execute("DELETE FROM market_seen_items WHERE seen_at >= datetime('now', ?)", (f"-{horas} hours",))
         deleted_market = c.rowcount
@@ -2859,6 +2864,9 @@ def _run_purgar_vistas(horas: int):
         c.execute("DELETE FROM item_embeddings WHERE created_at >= datetime('now', ?)", (f"-{horas} hours",))
         deleted_embeddings = c.rowcount
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return {

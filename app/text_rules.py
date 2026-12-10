@@ -193,3 +193,72 @@ def excluded_title_prefixes(target) -> tuple:
     if is_pc_component_radar(target):
         return tuple(p for p in ACCESSORY_TITLE_PREFIXES if p not in PC_COMPONENT_TITLE_PREFIXES)
     return ACCESSORY_TITLE_PREFIXES
+
+
+# ---------------------------------------------------------------------------
+# F0.2: texto mínimo y anonimizado para el histórico de aprendizaje (vision_verdicts, prescreen_decisions).
+# Se guarda el título (no la descripción) sin datos de contacto: correos, URL, teléfonos, @usuarios ni
+# números largos. Las características derivadas llevan versión (LEARNING_FEATURES_VERSION).
+# ---------------------------------------------------------------------------
+LEARNING_FEATURES_VERSION = 1
+
+_ANON_RULES = (
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
+    (re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE), "<url>"),
+    (re.compile(r"(?<!\w)@\w{2,}"), "<usuario>"),
+    (re.compile(r"(?<![\w.,])(?:\+?\d[\s.\-]?){7,}\d(?![\w.,])"), "<numero>"),
+)
+
+_DESC_FLAGS = (
+    ("defect", re.compile(r"\b(roto|rota|averiad[oa]|no funciona|no enciende|despiece|para piezas|defecto|grieta|rayad[oa])")),
+    ("box", re.compile(r"\b(con caja|caja original|en su caja|completa|completo)\b")),
+    ("no_box", re.compile(r"\b(sin caja)\b")),
+    ("charger", re.compile(r"\b(con cargador|cargador incluido|cargador original)\b")),
+    ("no_charger", re.compile(r"\b(sin cargador)\b")),
+    ("bundle", re.compile(r"(\+|\b(lote|pack|juegos|con juego|mandos)\b)")),
+)
+
+
+def anonymize_listing_text(text, max_len=140):
+    """Título sin datos de contacto ni identificadores, recortado a max_len."""
+    t = html.unescape(str(text or "")).replace("\n", " ").strip()
+    for rx, repl in _ANON_RULES:
+        t = rx.sub(repl, t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t[:max_len]
+
+
+def learning_features(title, price=None, radar_id="", description=None):
+    """Características deterministas y reproducibles de un anuncio (versión LEARNING_FEATURES_VERSION)."""
+    t = norm(title or "")
+    feats = {
+        "v": LEARNING_FEATURES_VERSION,
+        "title_class": classify_console_listing(title or "", radar_id or ""),
+        "n_title_words": len(t.split()),
+        "title_has_bundle": bool(_CC_BUNDLE.search(t)),
+        "price": round(float(price), 2) if price not in (None, "") else None,
+    }
+    if description is not None:
+        d = norm(description or "")
+        feats["desc_len"] = len(d)
+        feats["desc_flags"] = sorted(name for name, rx in _DESC_FLAGS if rx.search(d))
+    return feats
+
+
+_REASON_CLASSES = (
+    ("loose_game_or_accessory", re.compile(r"juego|accesori|mando|funda|cartucho|game|umd|solo la caja|caja vacia")),
+    ("defect_or_parts", re.compile(r"\brot[oa]s?\b|defect|pieza|averi|no funciona|no enciende|repar|despiece|grieta")),
+    ("price_or_scam", re.compile(r"precio|estafa|scam|sospech|fraude|falso|replica")),
+    ("other_model", re.compile(r"modelo|otra consola|otro producto|no es|vita|ps4|ps3|3ds|lite|oled|switch 2")),
+)
+
+
+def reason_class(reason):
+    """Clase aproximada (versionada con LEARNING_FEATURES_VERSION) de un motivo de rechazo de la IA."""
+    r = norm(reason or "")
+    if not r:
+        return ""
+    for name, rx in _REASON_CLASSES:
+        if rx.search(r):
+            return name
+    return "other"
