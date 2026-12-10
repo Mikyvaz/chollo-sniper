@@ -927,6 +927,8 @@ def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_ou
         if reservation_id:
             # 4A.1: la fila del intento y la liquidación de su reserva van en la MISMA transacción
             _limit_ai_db_wait(conn, deadline)
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")  # leer y liquidar la reserva sin que otro proceso la caduque entre medias
             usd, row_reservation = _acct.settle_reservation(c, reservation_id, usd)
             if usd is None:  # ya liquidada (reintento de anotación): no se carga otra vez
                 conn.commit()
@@ -1006,8 +1008,9 @@ def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_ou
                 conn.rollback()
             except Exception:
                 pass
-        # Un intento sin consumo (unbilled) que no se pudo anotar no pausa la IA; uno facturable, sí.
-        if price_obj is None or float(price_obj.usd or 0) > 0:
+        # Un intento sin consumo (unbilled) que no se pudo anotar no pausa la IA; uno facturable, sí, salvo que
+        # tenga reserva (4A.1): la reserva pendiente ya cuenta y caduca cargando su cota, no se pierde el gasto.
+        if not reservation_id and (price_obj is None or float(price_obj.usd or 0) > 0):
             with _today_cost_lock:
                 failed_key = _cost_cache_key(conn)
                 _ai_accounting_failed.add(conn if isinstance(failed_key, int) else failed_key)

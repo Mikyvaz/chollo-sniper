@@ -813,9 +813,11 @@ def settle_reservation(c, reservation_id, usd, now_utc_text=None):
     status, charged = row
     when = now_utc_text or _utc_text(datetime.now(timezone.utc))
     if status == "pending":
-        c.execute("UPDATE ai_budget_reservations SET status = 'settled', usd_charged = ?, settled_at = ? "
-                  "WHERE reservation_id = ?", (float(usd or 0.0), when, reservation_id))
-        return usd, reservation_id
+        cur = c.execute("UPDATE ai_budget_reservations SET status = 'settled', usd_charged = ?, settled_at = ? "
+                        "WHERE reservation_id = ? AND status = 'pending'", (float(usd or 0.0), when, reservation_id))
+        if cur.rowcount == 1:
+            return usd, reservation_id
+        return settle_reservation(c, reservation_id, usd, now_utc_text)  # la caducó otro proceso: ruta tardía
     if status == "expired":  # ya se cargó la cota como fila 'abandoned': solo la diferencia, nunca dos veces
         extra = max(0.0, float(usd or 0.0) - float(charged or 0.0))
         c.execute("UPDATE ai_budget_reservations SET status = 'settled_late', usd_charged = ?, settled_at = ? "

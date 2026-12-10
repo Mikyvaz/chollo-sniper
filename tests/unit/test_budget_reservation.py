@@ -148,8 +148,8 @@ class AbandonedReservationTest(ReservationBase):
         self.log("boom")
         self.assertEqual(self.conn.execute("SELECT status FROM ai_budget_reservations").fetchone()[0], "pending")
         self.assertAlmostEqual(self.month(now), 0.03, places=12)  # sigue contando por su cota
-        ce._ai_accounting_failed.clear()
-        ce._ai_accounting_failed.update(failed_before)
+        # Con reserva no hace falta pausar todo el proceso: el gasto no se ha perdido
+        self.assertEqual(ce._ai_accounting_failed, failed_before)
 
     def test_failure_after_logging_does_not_double_count(self):
         now = datetime.now(MADRID)
