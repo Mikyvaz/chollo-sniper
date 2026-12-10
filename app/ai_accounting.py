@@ -282,13 +282,25 @@ def unbilled_price(reason):
     return CallPrice(COST_UNBILLED, 0.0, None, None, None, None, reason)
 
 
+# 4A.1: solo los rechazos que el proveedor devuelve SIN invocar el modelo. 400: la guía de facturación de Gemini
+# dice que una petición fallida con 400 no se cobra; 401/403: credencial o permiso rechazados antes de procesar;
+# 404: modelo inexistente; 429: cuota o límite de ritmo (la petición no se procesa). Cualquier otro 4xx (408, 409,
+# 413, 499 cancelada…) pudo procesarse en parte: consumo desconocido con cota, como los 5xx y los timeouts.
+UNBILLED_HTTP_STATUSES = frozenset({400, 401, 403, 404, 429})
+
+
 def classify_http_failure(status_code):
-    """4xx (incluido 429): sin consumo. 5xx u otro: consumo desconocido."""
+    """Rechazo documentado sin consumo (UNBILLED_HTTP_STATUSES): sin consumo. Cualquier otro: desconocido."""
     try:
         code = int(status_code)
     except (TypeError, ValueError):
         return COST_UNKNOWN
-    return COST_UNBILLED if 400 <= code < 500 else COST_UNKNOWN
+    return COST_UNBILLED if code in UNBILLED_HTTP_STATUSES else COST_UNKNOWN
+
+
+def usage_missing(usage):
+    """Respuesta 200 sin uso (Gemini sin usageMetadata, OpenRouter sin usage): no prueba que el coste sea 0."""
+    return usage is None or (usage.input_tokens <= 0 and usage.output_tokens <= 0 and usage.reasoning_tokens <= 0)
 
 
 # ==================== ESQUEMA (migración aditiva) ====================
@@ -297,7 +309,7 @@ AI_COST_LOG_COLUMNS = (
     ("item_key", "TEXT"), ("provider", "TEXT"), ("model_resolved", "TEXT"), ("request_id", "TEXT"),
     ("attempt", "INTEGER"), ("outcome", "TEXT"), ("http_status", "INTEGER"), ("latency_ms", "INTEGER"),
     ("tokens_cached", "INTEGER"), ("cost_status", "TEXT"), ("usd_estimated", "REAL"), ("usd_provider", "REAL"),
-    ("tariff_id", "TEXT"),
+    ("tariff_id", "TEXT"), ("reservation_id", "TEXT"),
 )
 # Sumas de ai_cost_daily solo de filas con contabilidad F0.3 (NULL en filas agregadas antes de la migración:
 # esas son todas «legacy»). calls/tokens_in/tokens_out/usd siguen siendo el total del grupo.
@@ -319,6 +331,32 @@ AI_TARIFFS_SQL = """CREATE TABLE IF NOT EXISTS ai_tariffs (
     note TEXT,
     first_used_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 )"""
+# 4A.1: una fila por intento potencialmente facturable, reservada ANTES de la llamada de red.
+#   pending      -> cuenta en el presupuesto por usd_reserved (cota) hasta liquidarse
+#   settled      -> liquidada con la fila de ai_cost_log del intento (misma transacción); cuenta esa fila
+#   expired      -> abandonada (caída, reinicio, fallo al anotar): se cargó usd_reserved como fila 'unknown'
+#   settled_late -> llegó el coste real después de expirar: solo se anotó la diferencia (si la había)
+# created_at usa el formato y el reloj UTC de ai_cost_log: una reserva pendiente cuenta en el día y el mes de
+# Madrid en que se hizo; la fila liquidada, en los de su anotación.
+RESERVATIONS_SQL = """CREATE TABLE IF NOT EXISTS ai_budget_reservations (
+    reservation_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    usd_reserved REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    usd_charged REAL,
+    settled_at TEXT,
+    provider TEXT,
+    model TEXT,
+    call_type TEXT,
+    platform TEXT,
+    radar_id TEXT,
+    item_key TEXT,
+    request_id TEXT,
+    attempt INTEGER,
+    owner TEXT
+)"""
+RESERVATION_TTL_S = 300.0  # muy por encima del plazo del gateway (≤ 20 s + esperas de SQLite)
 
 
 def ensure_accounting_schema(c):
@@ -338,6 +376,12 @@ def ensure_accounting_schema(c):
     cols = {r[1] for r in c.execute("PRAGMA table_info(ai_cost_log)")}
     if "item_key" in cols:
         c.execute("CREATE INDEX IF NOT EXISTS idx_ai_cost_item ON ai_cost_log(item_key)")
+    # 4A.1: reservas de presupuesto. Una fila de coste por reserva como máximo (índice único parcial).
+    c.execute(RESERVATIONS_SQL)
+    c.execute("CREATE INDEX IF NOT EXISTS idx_ai_reservations_pending ON ai_budget_reservations(status, created_at)")
+    if "reservation_id" in cols:
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_cost_reservation ON ai_cost_log(reservation_id) "
+                  "WHERE reservation_id IS NOT NULL")
 
 
 def record_tariff(c, tariff):
@@ -620,12 +664,55 @@ def local_day_bounds_utc(local_now):
                                              for d in (start, end))
 
 
-def budget_spend(conn, bounds):
-    """Importe cargado al presupuesto (SUM(usd) de ai_cost_log) en [inicio, fin). Lo usan el cortafuegos y los
-    informes; la retención de ai_cost_log (60 días) cubre siempre el mes en curso."""
+def logged_spend(conn, bounds):
+    """SUM(usd) de ai_cost_log en [inicio, fin): lo registrado, sin corregir el histórico legacy."""
     row = conn.execute("SELECT COALESCE(SUM(usd), 0.0) FROM ai_cost_log WHERE created_at >= ? AND created_at < ?",
                        tuple(bounds)).fetchone()
     return float(row[0]) if row and row[0] is not None else 0.0
+
+
+def _has_column(conn, table, column):
+    return column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def committed_spend(conn, bounds):
+    """Gasto comprometido para el presupuesto en [inicio, fin) (4A.1). Filas F0.3: su usd (ya conservador). Filas
+    legacy (cost_status NULL, tarifa antigua por subcadena, unas 4 veces por debajo): el máximo entre lo registrado y
+    el recálculo con la tarifa verificada de su día, o con la cota máxima de la tabla si el modelo no tiene tarifa.
+    Así el histórico infravalorado no amplía el presupuesto restante. No modifica ninguna fila."""
+    if not _has_column(conn, "ai_cost_log", "cost_status"):
+        return logged_spend(conn, bounds)
+    row = conn.execute("SELECT COALESCE(SUM(usd), 0.0) FROM ai_cost_log WHERE cost_status IS NOT NULL "
+                       "AND created_at >= ? AND created_at < ?", tuple(bounds)).fetchone()
+    total = float(row[0] or 0.0)
+    for model, day, t_in, t_out, usd in conn.execute(
+            "SELECT model, substr(created_at, 1, 10), SUM(tokens_in), SUM(tokens_out), SUM(usd) FROM ai_cost_log "
+            "WHERE cost_status IS NULL AND created_at >= ? AND created_at < ? GROUP BY 1, 2", tuple(bounds)):
+        tariff, _priced, _reason = resolve_tariff(provider_of(model), model, None, day)
+        # tokens_out legacy ya incluye el razonamiento (como en recalculated_usd)
+        est, _parts = estimate_cost(tariff or ceiling_tariff(day),
+                                    Usage(input_tokens=max(0, int(t_in or 0)), output_tokens=max(0, int(t_out or 0))))
+        total += max(float(usd or 0.0), est)
+    return total
+
+
+def pending_reserved(conn, bounds):
+    """Reservas aún sin liquidar hechas en [inicio, fin) (las caducadas también: se cargarán al menos por su cota)."""
+    try:
+        row = conn.execute("SELECT COALESCE(SUM(usd_reserved), 0.0) FROM ai_budget_reservations WHERE status = "
+                           "'pending' AND created_at >= ? AND created_at < ?", tuple(bounds)).fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):
+            return 0.0
+        raise
+    return float(row[0] or 0.0)
+
+
+def budget_spend(conn, bounds):
+    """Importe que cuenta contra el presupuesto en [inicio, fin): comprometido (committed_spend) + reservas
+    pendientes. Es la única cifra del cortafuegos, de la reserva, de /estado, /costes y cost_report.py; la
+    retención de ai_cost_log (60 días) cubre siempre el mes en curso."""
+    return committed_spend(conn, bounds) + pending_reserved(conn, bounds)
 
 
 def readonly_budget_snapshot(conn, local_now, daily_limit, monthly_limit):
@@ -633,7 +720,120 @@ def readonly_budget_snapshot(conn, local_now, daily_limit, monthly_limit):
     day, day_bounds = local_day_bounds_utc(local_now)
     month_bounds = local_month_bounds_utc(local_now)
     return {"today": budget_spend(conn, day_bounds), "month": budget_spend(conn, month_bounds),
+            "month_logged": logged_spend(conn, month_bounds), "reserved_pending": pending_reserved(conn, month_bounds),
             "daily_limit": daily_limit, "monthly_limit": monthly_limit, "day": day, "month_bounds_utc": month_bounds}
+
+
+# ==================== RESERVA ATÓMICA DEL PRESUPUESTO (4A.1) ====================
+# Antes de cada intento potencialmente facturable, una transacción BEGIN IMMEDIATE (un único escritor en toda la
+# BD, entre procesos) suma gasto comprometido + reservas pendientes y, si cabe la cota del intento, inserta la
+# reserva. La llamada de red va después, fuera de la transacción. La fila de ai_cost_log del intento liquida la
+# reserva en SU MISMA transacción (settle_reservation), de modo que el importe nunca cuenta dos veces ni se pierde.
+
+def _utc_text(dt):
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def sweep_expired_reservations(conn, now_epoch, now_utc_text=None):
+    """Reservas pendientes caducadas (caída, reinicio o fallo al anotar el coste): se cargan como una fila
+    'unknown' de ai_cost_log por su cota, con la fecha de la reserva. Nunca se liberan a 0. Debe ir dentro de una
+    transacción de escritura del llamador. Devuelve cuántas resolvió."""
+    try:
+        rows = conn.execute(
+            "SELECT reservation_id, created_at, usd_reserved, provider, model, call_type, platform, radar_id, item_key,"
+            " request_id, attempt FROM ai_budget_reservations WHERE status = 'pending' AND expires_at <= ?",
+            (float(now_epoch),)).fetchall()
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):
+            return 0
+        raise
+    settled_at = now_utc_text or _utc_text(datetime.now(timezone.utc))
+    for rid, created, usd, provider, model, call_type, platform, radar_id, item_key, request_id, attempt in rows:
+        conn.execute(
+            "INSERT OR IGNORE INTO ai_cost_log (platform, radar_id, model, call_type, tokens_in, tokens_out, usd,"
+            " created_at, item_key, provider, request_id, attempt, outcome, cost_status, reservation_id)"
+            " VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 'abandoned', ?, ?)",
+            (platform or "", radar_id or "", model or "", call_type or "unknown", float(usd), created, item_key,
+             provider, request_id, attempt, COST_UNKNOWN, rid))
+        conn.execute("UPDATE ai_budget_reservations SET status = 'expired', usd_charged = usd_reserved, settled_at = ?"
+                     " WHERE reservation_id = ? AND status = 'pending'", (settled_at, rid))
+    return len(rows)
+
+
+def reserve_budget(conn, reservation_id, usd, daily_limit, monthly_limit, local_now, *, now_epoch=None,
+                   ttl_s=RESERVATION_TTL_S, meta=None):
+    """Reserva usd para un intento. Devuelve (True, '') o (False, motivo). La conexión no debe tener una
+    transacción abierta: se abre BEGIN IMMEDIATE (espera según su busy_timeout) y se cierra aquí."""
+    meta = dict(meta or {})
+    usd = max(0.0, float(usd or 0.0))
+    now_epoch = float(local_now.timestamp() if now_epoch is None else now_epoch)
+    created = _utc_text(local_now)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        sweep_expired_reservations(conn, now_epoch, created)
+        _day, day_bounds = local_day_bounds_utc(local_now)
+        month_bounds = local_month_bounds_utc(local_now)
+        month_spent = budget_spend(conn, month_bounds)
+        if not math.isfinite(monthly_limit) or month_spent + usd > monthly_limit:
+            conn.rollback()
+            return False, f"Presupuesto IA mensual alcanzado ({month_spent:.6f}$ + {usd:.6f}$ / {monthly_limit:.2f}$)."
+        day_spent = budget_spend(conn, day_bounds)
+        if not math.isfinite(daily_limit) or day_spent + usd > daily_limit:
+            conn.rollback()
+            return False, f"Presupuesto IA diario alcanzado ({day_spent:.6f}$ + {usd:.6f}$ / {daily_limit:.2f}$)."
+        conn.execute(
+            "INSERT INTO ai_budget_reservations (reservation_id, created_at, expires_at, usd_reserved, status, provider,"
+            " model, call_type, platform, radar_id, item_key, request_id, attempt, owner)"
+            " VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (reservation_id, created, now_epoch + float(ttl_s), usd, meta.get("provider"), meta.get("model"),
+             meta.get("call_type"), meta.get("platform"), meta.get("radar_id"), meta.get("item_key"),
+             meta.get("request_id"), meta.get("attempt"), meta.get("owner")))
+        conn.commit()
+        return True, ""
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+def settle_reservation(c, reservation_id, usd, now_utc_text=None):
+    """Liquida la reserva dentro de la transacción que anota el intento en ai_cost_log.
+    Devuelve (usd a anotar, reservation_id de la fila) o (None, None) si ya estaba liquidada (no anotar otra vez).
+    Sin reserva (llamadas sin cortafuegos o BD sin migrar): (usd, None)."""
+    if not reservation_id:
+        return usd, None
+    try:
+        row = c.execute("SELECT status, usd_charged FROM ai_budget_reservations WHERE reservation_id = ?",
+                        (reservation_id,)).fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):
+            return usd, None
+        raise
+    if row is None:
+        return usd, None
+    status, charged = row
+    when = now_utc_text or _utc_text(datetime.now(timezone.utc))
+    if status == "pending":
+        c.execute("UPDATE ai_budget_reservations SET status = 'settled', usd_charged = ?, settled_at = ? "
+                  "WHERE reservation_id = ?", (float(usd or 0.0), when, reservation_id))
+        return usd, reservation_id
+    if status == "expired":  # ya se cargó la cota como fila 'abandoned': solo la diferencia, nunca dos veces
+        extra = max(0.0, float(usd or 0.0) - float(charged or 0.0))
+        c.execute("UPDATE ai_budget_reservations SET status = 'settled_late', usd_charged = ?, settled_at = ? "
+                  "WHERE reservation_id = ?", (float(charged or 0.0) + extra, when, reservation_id))
+        return extra, f"{reservation_id}:late"
+    return None, None
+
+
+def purge_old_reservations(c, days=60):
+    """Mantenimiento: borra reservas ya resueltas con más de `days` días (las pendientes nunca)."""
+    try:
+        c.execute("DELETE FROM ai_budget_reservations WHERE status != 'pending' AND created_at < ?",
+                  (_utc_text(datetime.now(timezone.utc) - timedelta(days=int(days))),))
+        return c.rowcount
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):
+            return 0
+        raise
 
 
 def local_month_bounds_utc(local_now):
@@ -696,6 +896,9 @@ def render_cost_report(rep, max_rows=8):
             L.append(f"• Hoy: {_usd(b['today'])} de {_usd(b.get('daily_limit'))}")
         if b.get("month") is not None:
             L.append(f"• Mes: {_usd(b['month'])} de {_usd(b.get('monthly_limit'))}")
+        if b.get("month_logged") is not None:
+            L.append(f"  – registrado {_usd(b['month_logged'])}; el presupuesto carga el histórico legacy con la tarifa "
+                     f"verificada (o la cota) y suma {_usd(b.get('reserved_pending'))} en reservas pendientes")
         if b.get("month_recalc") is not None:
             extra = (f" ({_usd(b['month_no_tariff'])} sin tarifa verificada, a su importe original)"
                      if b.get("month_no_tariff") else "")

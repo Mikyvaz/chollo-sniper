@@ -20,6 +20,7 @@ import shutil
 import hashlib
 import sqlite3
 import uuid
+import socket
 import urllib.parse
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor
@@ -455,8 +456,17 @@ def run_db_maintenance(conn=None):
         if conn.in_transaction:
             conn.commit()
         conn.execute("BEGIN IMMEDIATE")
+        # 4A.1: reservas abandonadas -> fila 'unknown' por su cota (antes de agregar, para que entren en el día)
+        swept = _acct.sweep_expired_reservations(conn, time.time())
         preserved = preserve_learning_data(conn)
         deleted = _purge_expired(conn.cursor())
+        deleted["ai_budget_reservations"] = _acct.purge_old_reservations(conn.cursor())
+        try:
+            import evaluation_state as _evs
+            deleted.update(_evs.run_maintenance(conn))
+        except ImportError:
+            pass
+        preserved["reservations_swept"] = swept
         conn.commit()
         return {"preserved": preserved, "deleted": deleted}
     except Exception as e:
@@ -888,7 +898,7 @@ def _limit_ai_db_wait(conn, deadline):
 def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_out, thoughts_tokens=0, finish_reason=None,
                 tokens_img=0, tokens_text=0, deadline=None, *, usage=None, provider=None, model_resolved=None,
                 provider_cost=None, price=None, item_key=None, request_id=None, attempt=None, outcome=None,
-                http_status=None, latency_ms=None):
+                http_status=None, latency_ms=None, reservation_id=None):
     """Registra una llamada (o un intento fallido) en ai_cost_log. F0.3: tarifa exacta conservada (tariff_id),
     estado del coste, importe estimado y el del proveedor por separado, y atribución por anuncio e intento.
     Devuelve el CallPrice aplicado (None si no hay conexión)."""
@@ -913,9 +923,29 @@ def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_ou
             print(f"[AI_COST] AVISO: sin tarifa verificada para {_redact(model)} ({price_obj.reason}); "
                   f"se carga al presupuesto la cota máxima y la fila queda como no verificada.")
         c = conn.cursor()
+        row_reservation = None
+        if reservation_id:
+            # 4A.1: la fila del intento y la liquidación de su reserva van en la MISMA transacción
+            _limit_ai_db_wait(conn, deadline)
+            usd, row_reservation = _acct.settle_reservation(c, reservation_id, usd)
+            if usd is None:  # ya liquidada (reintento de anotación): no se carga otra vez
+                conn.commit()
+                return price_obj
         tokens_in_v, total_out = usage.input_tokens, usage.billed_output_tokens
         base = (platform, radar_id or "", model or "", call_type or "unknown", tokens_in_v, total_out, usd)
         statements = (
+            ("""INSERT INTO ai_cost_log (platform, radar_id, model, call_type, tokens_in, tokens_out, usd,
+                                        finish_reason, tokens_thoughts, tokens_img, tokens_text, created_at,
+                                        item_key, provider, model_resolved, request_id, attempt, outcome, http_status,
+                                        latency_ms, tokens_cached, cost_status, usd_estimated, usd_provider, tariff_id,
+                                        reservation_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             base + (finish_reason, usage.reasoning_tokens, usage.image_tokens, usage.text_tokens,
+                     item_key or None, provider, (str(model_resolved)[:80] if model_resolved else None),
+                     request_id, attempt, outcome, http_status, latency_ms, usage.cached_tokens,
+                     price_obj.cost_status, price_obj.usd_estimated, price_obj.usd_provider,
+                     price_obj.tariff.tariff_id if price_obj.tariff else None, row_reservation)),
+            # BD con F0.3 pero sin la columna de reservas (4A.1)
             ("""INSERT INTO ai_cost_log (platform, radar_id, model, call_type, tokens_in, tokens_out, usd,
                                         finish_reason, tokens_thoughts, tokens_img, tokens_text, created_at,
                                         item_key, provider, model_resolved, request_id, attempt, outcome, http_status,
@@ -970,6 +1000,12 @@ def log_ai_cost(conn, platform, radar_id, model, call_type, tokens_in, tokens_ou
         except Exception:
             pass
     except Exception as e:
+        if reservation_id:
+            # Sin anotar no puede quedar liquidada: la reserva sigue pendiente y caduca cargando su cota.
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         # Un intento sin consumo (unbilled) que no se pudo anotar no pausa la IA; uno facturable, sí.
         if price_obj is None or float(price_obj.usd or 0) > 0:
             with _today_cost_lock:
@@ -1065,9 +1101,12 @@ def ai_budget_snapshot(conn):
     """Cifras del cortafuegos para los informes (/costes, /estado, tools/cost_report.py): mismas funciones y
     ventanas (día y mes de Madrid) que _assert_ai_budget_available."""
     local_now = _ai_budget_now().astimezone(ZoneInfo("Europe/Madrid"))
+    month_bounds = _acct.local_month_bounds_utc(local_now)
     return {"today": get_today_ai_cost(conn), "month": get_month_ai_cost(conn, refresh=True),
+            "month_logged": _acct.logged_spend(conn, month_bounds),
+            "reserved_pending": _acct.pending_reserved(conn, month_bounds),
             "daily_limit": AI_DAILY_BUDGET_USD, "monthly_limit": AI_MONTHLY_BUDGET_USD,
-            "day": _ai_budget_day()[0], "month_bounds_utc": _acct.local_month_bounds_utc(local_now)}
+            "day": _ai_budget_day()[0], "month_bounds_utc": month_bounds}
 
 
 def _assert_ai_budget_available(conn, deadline=None):
@@ -1080,6 +1119,38 @@ def _assert_ai_budget_available(conn, deadline=None):
     _limit_ai_db_wait(conn, deadline)
     if get_today_ai_cost(conn) >= AI_DAILY_BUDGET_USD:
         raise BudgetExceededError("Presupuesto IA diario alcanzado.")
+
+
+_RESERVATION_OWNER = f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _reserve_ai_attempt(conn, deadline, reservation_id, usd_bound, meta):
+    """4A.1: reserva atómica (entre procesos) del presupuesto de UN intento antes de la llamada de red.
+    Con BD en fichero usa una conexión propia y corta: la del escáner puede tener una transacción implícita abierta
+    que no se debe confirmar ni deshacer desde aquí. En memoria (tests) usa la recibida. Lanza BudgetExceededError."""
+    if conn is None:
+        raise BudgetExceededError("IA pausada: no hay conexión para contabilizar el gasto.")
+    db_key = _cost_cache_key(conn)
+    with _today_cost_lock:
+        if (conn if isinstance(db_key, int) else db_key) in _ai_accounting_failed:
+            raise BudgetExceededError("IA pausada: una llamada facturada no pudo contabilizarse.")
+    remaining = max(0.0, (deadline - time.monotonic()) if deadline is not None else 30.0)
+    own = isinstance(db_key, str)
+    rconn = get_db_connection(db_key, timeout=min(30.0, remaining)) if own else conn
+    try:
+        if not own and rconn.in_transaction:
+            rconn.commit()
+        _limit_ai_db_wait(rconn, deadline)
+        ok, reason = _acct.reserve_budget(rconn, reservation_id, usd_bound, AI_DAILY_BUDGET_USD,
+                                          AI_MONTHLY_BUDGET_USD, _ai_budget_now(),
+                                          meta=dict(meta, owner=_RESERVATION_OWNER))
+    except sqlite3.OperationalError as exc:
+        raise BudgetExceededError(f"IA pausada: no se pudo reservar presupuesto ({_redact(exc)}).")
+    finally:
+        if own:
+            rconn.close()
+    if not ok:
+        raise BudgetExceededError(reason)
 
 
 AI_MAX_CONCURRENCY = int(os.getenv("AI_MAX_CONCURRENCY", "3"))
@@ -1374,8 +1445,30 @@ def ai_gateway_call(
             attempt_no = [0]
             n_images = len(images_b64 or [])
 
+            current_reservation = [None]
+
+            def _attempt_bound(model, provider):
+                """Cota de consumo de un intento (prompt, fotos y salida máxima): lo que se reserva antes de la
+                llamada y lo que se carga si el intento no devuelve uso."""
+                out_cap = (max_tokens if (provider == "openrouter" or "lite" in model.lower())
+                           else GEMINI_NON_LITE_MAX_OUTPUT_TOKENS)
+                return _acct.unknown_usage_bound(provider, model, len(prompt), n_images, out_cap)
+
+            def _reserve(model, provider):
+                """4A.1: reserva atómica antes de cada intento facturable (BudgetExceededError si no cabe)."""
+                current_reservation[0] = None
+                if not enforce_budget:
+                    return
+                rid = f"{request_id}:{attempt_no[0] + 1}"
+                _reserve_ai_attempt(active_conn, deadline, rid, _attempt_bound(model, provider).usd,
+                                    {"provider": provider, "model": model, "call_type": call_type,
+                                     "platform": platform, "radar_id": radar_id, "item_key": item_key,
+                                     "request_id": request_id, "attempt": attempt_no[0] + 1})
+                current_reservation[0] = rid
+
             def _account(model, provider, outcome, http_status=None, started=None, **kw):
-                """Anota un intento. Sin uso conocido: 4xx sin consumo, 5xx/excepción con cota de consumo."""
+                """Anota un intento y liquida su reserva. Sin uso conocido: rechazo documentado sin consumo, o
+                cota de consumo (5xx, otros 4xx, excepción y respuestas 200 sin uso ni coste del proveedor)."""
                 attempt_no[0] += 1
                 latency = int((time.monotonic() - started) * 1000) if started is not None else None
                 if "price" not in kw and "usage" not in kw:
@@ -1383,17 +1476,19 @@ def ai_gateway_call(
                     if kind == _acct.COST_UNBILLED:
                         kw["price"] = _acct.unbilled_price(f"HTTP {http_status}")
                     else:
-                        out_cap = (max_tokens if (provider == "openrouter" or "lite" in model.lower())
-                                   else GEMINI_NON_LITE_MAX_OUTPUT_TOKENS)
-                        kw["price"] = _acct.unknown_usage_bound(provider, model, len(prompt), n_images, out_cap)
+                        kw["price"] = _attempt_bound(model, provider)
+                elif ("price" not in kw and kw.get("provider_cost") is None
+                      and _acct.usage_missing(kw.get("usage"))):
+                    kw["price"] = _attempt_bound(model, provider)
                 usage = kw.get("usage")
+                rid, current_reservation[0] = current_reservation[0], None
                 log_ai_cost(active_conn, platform, radar_id, model, call_type,
                             usage.input_tokens if usage else 0, usage.output_tokens if usage else 0,
                             usage.reasoning_tokens if usage else 0, finish_reason=kw.pop("finish_reason", None),
                             tokens_img=usage.image_tokens if usage else 0,
                             tokens_text=usage.text_tokens if usage else 0, deadline=deadline, provider=provider,
                             item_key=item_key, request_id=request_id, attempt=attempt_no[0], outcome=outcome,
-                            http_status=http_status, latency_ms=latency, **kw)
+                            http_status=http_status, latency_ms=latency, reservation_id=rid, **kw)
 
             # 6. Intento con Google Gemini Direct API
             if GEMINI_API_KEY:
@@ -1427,11 +1522,7 @@ def ai_gateway_call(
                     attempt_timeout = remaining_timeout()
                     if attempt_timeout is None:
                         break
-                    if enforce_budget:
-                        _assert_ai_budget_available(active_conn, deadline=deadline)
-                    attempt_timeout = remaining_timeout()
-                    if attempt_timeout is None:
-                        break
+                    _reserve(model, "gemini")
                     started = time.monotonic()
                     accounted = False
                     try:
@@ -1516,11 +1607,7 @@ def ai_gateway_call(
                     attempt_timeout = remaining_timeout()
                     if attempt_timeout is None:
                         break
-                    if enforce_budget:
-                        _assert_ai_budget_available(active_conn, deadline=deadline)
-                    attempt_timeout = remaining_timeout()
-                    if attempt_timeout is None:
-                        break
+                    _reserve(fallback_model, "openrouter")
                     started = time.monotonic()
                     accounted = False
                     try:

@@ -228,7 +228,9 @@ class BudgetCoherenceTest(HistoryBase):
         budget = acct.readonly_budget_snapshot(self.conn, local, 1, 3)
         rep = acct.build_cost_report(self.conn, days=30, budget=budget, now=datetime(2026, 12, 20, 11, 0,
                                      tzinfo=ZoneInfo("UTC")))
-        self.assertAlmostEqual(rep["budget"]["month"], 0.00014, places=12)
+        # 4A.1: el presupuesto carga el legacy infravalorado con la tarifa verificada; lo registrado va aparte
+        self.assertAlmostEqual(rep["budget"]["month_logged"], 0.00014, places=12)
+        self.assertAlmostEqual(rep["budget"]["month"], (1000 * 0.30 + 100 * 2.50) / 1e6, places=12)
         self.assertAlmostEqual(rep["budget"]["month_recalc"], (1000 * 0.30 + 100 * 2.50) / 1e6, places=12)
         text = acct.render_cost_report(rep)
         self.assertIn("Mes recalculado con tarifas verificadas", text)
