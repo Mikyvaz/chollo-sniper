@@ -254,7 +254,7 @@ LEARNING_TABLES_SQL = (
         price REAL,
         features_json TEXT,
         features_version INTEGER,
-        PRIMARY KEY (item_key, created_at)
+        PRIMARY KEY (item_key, created_at, stage)
     )""",
     "CREATE INDEX IF NOT EXISTS idx_vision_verdicts_radar ON vision_verdicts(radar_id, created_at)",
     """CREATE TABLE IF NOT EXISTS prescreen_decisions (
@@ -369,7 +369,7 @@ _VISION_VERDICT_INSERT = (
 
 
 def record_vision_verdict(c, item_key, radar_id, verdict, title, price, created_at):
-    """Conserva un veredicto de visión (idempotente por item_key + created_at). No hace commit."""
+    """Conserva un veredicto de visión (idempotente por item_key + created_at + stage). No hace commit."""
     row = _vision_verdict_row(item_key, radar_id, verdict, title, price, created_at)
     if row is None:
         return False

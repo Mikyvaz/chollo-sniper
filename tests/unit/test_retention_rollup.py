@@ -181,6 +181,19 @@ class VisionVerdictsTest(RetentionBase):
         stages = sorted(r[0] for r in self.q("SELECT stage FROM vision_verdicts WHERE item_key='WALLAPOP:5'"))
         self.assertEqual(stages, ["alert", "vision"])
 
+    def test_vision_and_alert_in_the_same_second(self):
+        with mock.patch("core_engine.datetime") as dt:
+            dt.now.return_value.strftime.return_value = "2099-01-01 00:00:00"
+            ce.save_item_embedding(self.conn, "VINTED:6", "switch_oled", precomputed_vec=VEC,
+                                   verdict_json=json.dumps({"is_valid_deal": True}), title="Switch OLED", price=150)
+            ce.save_item_embedding(self.conn, "VINTED:6", "switch_oled", precomputed_vec=VEC,
+                                   verdict_json=json.dumps({"is_valid_deal": True, "cex_cash_net": 30.0}),
+                                   title="Switch OLED", price=150)
+        stages = sorted(r[0] for r in self.q("SELECT stage FROM vision_verdicts WHERE item_key='VINTED:6'"))
+        self.assertEqual(stages, ["alert", "vision"])
+        ce.run_db_maintenance(self.conn)
+        self.assertEqual(self.q("SELECT COUNT(*) FROM vision_verdicts WHERE item_key='VINTED:6'")[0][0], 2)
+
     def test_old_verdicts_copied_before_purge(self):
         self.conn.execute(
             "INSERT INTO item_embeddings (item_key, radar_id, embedding, model, verdict_json, title, price, seller_id, created_at)"
