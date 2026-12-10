@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 from zoneinfo import ZoneInfo
 
@@ -18,6 +18,11 @@ import ai_accounting as acct
 import core_engine as ce
 
 MADRID = ZoneInfo("Europe/Madrid")
+
+
+def ago(days=0, hours=0):
+    """Fecha UTC relativa a hoy: las pruebas que pasan por el mantenimiento no deben caducar con la purga a 60 días."""
+    return (datetime.now(timezone.utc) - timedelta(days=days, hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 class HistoryBase(unittest.TestCase):
@@ -64,38 +69,38 @@ class HistoryBase(unittest.TestCase):
 
 class HistoryNoDuplicatesTest(HistoryBase):
     def test_history_equals_everything_logged_before_and_after_rollup(self):
-        self.legacy(0.001, "2026-11-20 10:00:00")
-        self.v2("2026-12-09 10:00:00")
+        self.legacy(0.001, ago(20))
+        self.v2(ago(1))
         expected = self.all_usd()
         self.assertAlmostEqual(self.hist_total()["usd"], expected, places=12)  # todo pendiente
         self.maintain()
         self.assertAlmostEqual(self.hist_total()["usd"], expected, places=12)  # todo agregado
-        self.v2("2026-12-10 09:00:00")  # escrita después del mantenimiento: pendiente
+        self.v2(ago(0, hours=1))  # escrita después del mantenimiento: pendiente
         expected = self.all_usd()
         h = acct.history_rows(self.conn)
         self.assertEqual({r["source"] for r in h}, {"daily", "pending"})
         self.assertAlmostEqual(self.hist_total()["usd"], expected, places=12)
 
     def test_repeated_rollups_and_purge_keep_history(self):
-        self.legacy(0.002, "2026-08-01 10:00:00")  # > 60 días: se purgará tras agregarse
-        self.v2("2026-12-09 10:00:00")
+        self.legacy(0.002, ago(130))  # > 60 días: se purgará tras agregarse
+        self.v2(ago(1))
         expected = self.all_usd()
         for _ in range(3):
             self.maintain()
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM ai_cost_log WHERE created_at < '2026-09-01'")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM ai_cost_log WHERE created_at < ?", (ago(61),))
                          .fetchone()[0], 0)
         self.assertAlmostEqual(self.hist_total()["usd"], expected, places=12)
         self.assertEqual(self.hist_total()["calls"], 2)
 
     def test_rows_written_during_maintenance_are_counted_once(self):
-        self.v2("2026-12-09 10:00:00")
+        self.v2(ago(1))
         original = acct.rollup_insert_sql
 
         def insert_then_write(cols):
             # Otra fila llega en mitad de la agregación (tras fijar el tope de id): queda pendiente
             self.conn.execute("INSERT INTO ai_cost_log (platform, model, call_type, tokens_in, tokens_out, usd,"
                               " created_at, cost_status) VALUES ('W', 'gemini-3.5-flash-lite', 'x', 1, 1, 0.5,"
-                              " '2026-12-09 11:00:00', 'estimated')")
+                              " ?, 'estimated')", (ago(1),))
             return original(cols)
         with mock.patch.object(acct, "rollup_insert_sql", side_effect=insert_then_write):
             self.maintain()
@@ -106,10 +111,10 @@ class HistoryNoDuplicatesTest(HistoryBase):
         self.assertAlmostEqual(self.hist_total()["usd"], self.all_usd(), places=12)
 
     def test_failed_attempts_are_not_calls_but_bounds_are_money(self):
-        self.v2("2026-12-09 10:00:00", price=acct.unbilled_price("HTTP 429"))
-        bound = acct.unknown_usage_bound("gemini", "gemini-3.5-flash-lite", 900, 1, 450, at="2026-12-09")
-        self.v2("2026-12-09 10:00:01", price=bound)
-        self.v2("2026-12-09 10:00:02")
+        self.v2(ago(1), price=acct.unbilled_price("HTTP 429"))
+        bound = acct.unknown_usage_bound("gemini", "gemini-3.5-flash-lite", 900, 1, 450)
+        self.v2(ago(1, hours=-0.001), price=bound)
+        self.v2(ago(1, hours=-0.002))
         self.maintain()
         (row,) = [r for r in acct.history_rows(self.conn) if r["model"] == "gemini-3.5-flash-lite"]
         self.assertEqual((row["calls"], row["calls_failed"], row["calls_unknown"], row["calls_v2"]), (1, 1, 1, 1))
@@ -120,8 +125,8 @@ class HistoryNoDuplicatesTest(HistoryBase):
 class RecalculationTest(HistoryBase):
     def test_legacy_rows_recalculated_separately_without_touching_usd(self):
         # Legacy con la tarifa antigua por subcadena (0,10 / 0,40): 1000 * 0,10 + 100 * 0,40 por millón
-        self.legacy(0.00014, "2026-12-01 10:00:00", tin=1000, tout=100)
-        self.v2("2026-12-01 11:00:00", tin=1000, tout=100)
+        self.legacy(0.00014, ago(5), tin=1000, tout=100)
+        self.v2(ago(5, hours=-1), tin=1000, tout=100)
         self.maintain()
         stored = self.conn.execute("SELECT SUM(usd) FROM ai_cost_daily").fetchone()[0]
         t = self.hist_total()
@@ -210,8 +215,8 @@ class BudgetCoherenceTest(HistoryBase):
         self.assertEqual(days, {"2026-12-31"})  # histórico en días UTC, documentado en el informe
 
     def test_budget_window_survives_rollup_and_purge(self):
-        local = datetime(2026, 12, 20, 12, 0, tzinfo=MADRID)
-        self.v2("2026-12-05 10:00:00")
+        local = datetime.now(MADRID)
+        self.v2(ago(0, hours=0.5))
         before = acct.readonly_budget_snapshot(self.conn, local, 1, 3)["month"]
         self.maintain()
         self.maintain()
@@ -233,7 +238,7 @@ class BudgetCoherenceTest(HistoryBase):
 class ReportAndReconciliationTest(HistoryBase):
     def test_cli_report_readonly_json_and_no_secrets(self):
         from tools import cost_report
-        self.v2("2026-12-09 10:00:00", item="WALLAPOP:9")
+        self.v2(ago(1), item="WALLAPOP:9")
         self.maintain()
         self.conn.commit()
         mtime = os.path.getmtime(self.path)

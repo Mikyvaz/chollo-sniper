@@ -19,7 +19,7 @@ CTX = {"seller": {"name": "Pepe Vendedor", "rating": 4.8, "reviews": 31, "age_da
 
 class FeedbackBase(unittest.TestCase):
     def setUp(self):
-        self.conn = sqlite3.connect(":memory:")
+        self.conn = sqlite3.connect(":memory:", check_same_thread=False)  # el bot usa la BD desde un hilo
         with mock.patch("core_engine.threading.Thread"), redirect_stdout(io.StringIO()):
             ce.init_db(self.conn)
         for deal_id, item, radar in (("WAL_1", "1", "switch_oled"), ("WAL_2", "2", "switch_oled"),
@@ -154,6 +154,32 @@ class FeedbackStatsTest(FeedbackBase):
                 self.assertIn(r, ce.FEEDBACK_REASON_LABELS, code)
             self.assertLessEqual(len(qa["reason_choices"]), 25)
         self.assertLessEqual(len(ce.FEEDBACK_REASONS), 25)  # menú clásico de Discord
+
+
+class BotFeedbackFlowTest(FeedbackBase):
+    def test_bot_saves_quick_action_through_db_call_and_renders_stats(self):
+        import asyncio
+        import bot
+        conn = self.conn
+
+        class _NoClose:
+            def __getattr__(self, name):
+                return getattr(conn, name)
+
+            def close(self):
+                pass
+        with mock.patch.object(bot, "get_db", return_value=_NoClose()):
+            asyncio.run(bot.db_call(ce.save_alert_feedback, "WAL_1", None, ["wrong_model"], "",
+                                    quick_action="wrong_valuation"))
+            asyncio.run(bot.db_call(ce.save_alert_feedback, "WAL_2", "good", [], "nota"))  # flujo clásico
+        rows = conn.execute("SELECT deal_id, verdict, quick_action, label_source FROM alert_feedback ORDER BY id").fetchall()
+        self.assertEqual(rows, [("WAL_1", "bad", "wrong_valuation", "quick"), ("WAL_2", "good", None, "verdict_only")])
+        done = bot._feedback_done_text({"title": "Switch"}, "bad", ["wrong_model"], "", "wrong_valuation")
+        self.assertIn("Valoración incorrecta", done)
+        self.assertIn("no sé", done)
+        lines = "\n".join(bot._feedback_axes_lines(ce.get_feedback_summary(conn)))
+        self.assertIn("Identificación/valoración correcta: **0%**", lines)
+        self.assertIn("Cobertura por radar", lines)
 
 
 if __name__ == "__main__":
