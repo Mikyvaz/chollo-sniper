@@ -12,7 +12,8 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 - **Producción:** etiqueta `v2026.12.10-iteracion4a1` (`15f2ea9`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` = producción. **Topes de IA sin cambiar** en producción (mensual 3 USD en `docker-compose.yml`; diario en `.env`). Propuesta del propietario **pendiente de aprobación expresa**: 0,25 USD/día y 5 USD/mes, aviso al 80 %, sin tocar el límite externo de Gemini.
+- **Desarrollo:** `main` va un paso por delante de producción: etiqueta **`v2026.12.10-iteracion4a1-presupuesto`** (`a4fd427`), dry-run con 612 tests OK, **pendiente de desplegar** (aprobación final del propietario). Contiene solo el tope mensual de 5 USD en `docker-compose.yml` (los cuatro servicios) y un ajuste de test; la etiqueta `v2026.12.10-iteracion4a1` no se ha tocado.
+- **Presupuestos aprobados por el propietario (10/12/2026):** 0,25 USD/día (lo cambia él en `AI_DAILY_BUDGET_USD` de `.env`; **no se ha leído ni verificado**, mientras no lo cambie rige el valor actual, 0,10 USD por defecto si falta), 5 USD/mes (en compose, pendiente de desplegar; en producción sigue 3 USD) y límite externo de Gemini sin cambios. Objetivo futuro: 1–2 EUR/mes. Verificación pendiente tras el despliegue: que el contenedor vea 0,25 y 5 (`tools/cost_report.py` dentro del contenedor) y que `.env` y el entorno coincidan en los cuatro servicios.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
@@ -26,7 +27,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 - **Feedback F0.4:** 32 calificaciones, todas anteriores (ninguna con `label_source`): sin uso todavía.
 - **Coste:** 8 intentos con el código nuevo (7 de Puerta 1 y 1 de visión), todos `estimated`, `model_resolved` exacto, `item_key` 8/8, 0 no verificados. **OpenRouter:** ninguna llamada. `ai_cost_daily` aún sin columnas `*_v2` rellenas (la agregación corre cada 6 h).
 - **Tablas nuevas:** `vision_verdicts` +1, `prescreen_decisions` +7 y `ai_tariffs` 1 desde el despliegue.
-- **CeX:** espejo de 647 fichas sincronizado por última vez a las 06:00 UTC; la siguiente, ≈ 22:33 UTC (cada reinicio la retrasa 6 h).
+- **CeX:** espejo de 647 fichas sincronizado por última vez a las 06:00 UTC; la siguiente, ≈ 22:33 UTC (cada reinicio la retrasa 6 h). *Actualización 10/12 18:20 UTC:* el arranque de 4A.1 la ejecutó (591 fichas a las 18:14 UTC); la siguiente toca hacia las 06:14 UTC del 11/12, y un reinicio ahora no la retrasa más (el espejo se considera al día durante 12 h desde la última). Un reinicio **durante** una sincronización la cortaría: desplegar con el espejo ya al día.
 - **Escáneres:** ciclos completos sin errores ni bloqueos en Wallapop y Vinted; 35-75 MiB por servicio; disco al 86 %.
 - **Presupuesto diario efectivo:** no se ha podido leer (`.env` y el entorno del contenedor están bloqueados por permisos, a propósito). Si `AI_DAILY_BUDGET_USD` no está en `.env`, rige 0,10 USD. **Lo tiene que confirmar el propietario.** Gasto de hoy 0,0199 USD registrado.
 
@@ -127,14 +128,17 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 |---|---|---|---|
 | 1–2 | desplegada 10/12 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2. Validación pendiente: primera alerta a Discord con el código nuevo | Datos para evaluar |
 | 3 | desplegada 10/12 | ~~F0.3~~ y ~~F0.4~~. Validación pendiente: OpenRouter, `/costes`, CeX, 30 calificaciones con ejes por radar prioritario y conciliar con un extracto por clave y día | Coste real y etiquetas fiables |
-| **4A.1** | desplegada 10/12 | ~~Deduplicación por radar~~, ~~aplazados persistentes~~, ~~reserva atómica del presupuesto~~, estructuras para versionar. Pendiente: validar en producción y decidir topes (propuesta 0,25 USD/día y 5 USD/mes) | Sin pérdidas por radar, reinicio o concurrencia |
+| **4A.1** | desplegada 10/12 | ~~Deduplicación por radar~~, ~~aplazados persistentes~~, ~~reserva atómica del presupuesto~~, estructuras para versionar. Topes aprobados (0,25 USD/día, 5 USD/mes); `…-presupuesto` pendiente de desplegar. Pendiente: validar `radar_evaluations`, `ai_budget_reservations`, `notification_claims` e informes de costes tras el despliegue | Sin pérdidas por radar, reinicio o concurrencia |
 | **4A.2** | pendiente | *Transactional outbox* para Discord y ntfy en la BD: el aviso se encola en la misma transacción que la decisión, reintentos persistentes con backoff, idempotencia por anuncio y tratamiento de entregas ambiguas (timeout tras enviar: comprobar antes de repetir) | Ningún aviso perdido ni duplicado |
 | **4B** | pendiente | Clasificador determinista por tipo de radar (F1.1, consola, juego, componente) en sombra; caché versionada (identificación del producto reutilizable entre radares, decisiones por `criteria_version`, sin reutilizar valoraciones obsoletas); modo observación sin IA (F1.4 `ai_mode: "off"`) | Menos llamadas sin perder alertas |
-| — | pendiente | Sincronización CeX basada en la **última ejecución correcta** (guardada en la BD), resistente a reinicios: hoy cada reinicio la retrasa 6 h | Espejo CeX siempre al día |
+| — | pendiente | Sincronización CeX basada en la **última ejecución correcta** (guardada en la BD), resistente a reinicios (parte de 4A.2): hoy un reinicio durante la sincronización la corta y el hilo se relanza cada 6 h | Espejo CeX siempre al día |
 | — | pendiente | **Sniper Vision Evals** (antes de Bundle Intelligence; diseño abajo) | Modelo y resolución elegidos con datos |
-| — | pendiente | **F4** dashboard privado de solo lectura (alertas, costes, veredictos y estados de evaluación sin abrir la BD) | Revisión sin la BD |
 | — | pendiente | **Bundle Intelligence** (F2 motor de lotes en sombra y luego alertas; F3 tablas de liquidez) | Lotes rentables medidos |
-| — | pendiente | **Radares 2.0** y **SniperBrain** (F6 radares nuevos y decisiones con los datos de calificación); **F5** partir `core_engine.py` | Según las métricas |
+| — | pendiente | **Radares 2.0** (F6 radares nuevos con los datos de calificación); **F5** partir `core_engine.py` | Según las métricas |
+| — | pendiente | **Diseño conjunto de la web privada** (F4: alertas, costes, veredictos y estados de evaluación de solo lectura): fase de diseño **independiente** del propietario con ChatGPT. **No se diseña ni se implementa aquí** | Diseño aprobado por el propietario |
+| — | pendiente | **Implementación de la web**, solo tras aprobar el diseño | Revisión sin abrir la BD |
+| — | pendiente | **SniperBrain** (decisiones con los datos de calificación) | Según las métricas |
+| — | pendiente | **Inteligencia de mercado y asistente** | Según las métricas |
 
 ## Sniper Vision Evals (prioritaria, antes de F2 completo)
 
