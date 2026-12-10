@@ -88,7 +88,18 @@ NOTIFICATION_CLAIMS_SQL = """CREATE TABLE IF NOT EXISTS notification_claims (
     PRIMARY KEY (platform, item_id)
 )"""
 
-FINAL_STATUSES = ("rejected", "evaluated", "expired")
+# 4B: 'observed' = radar en modo observación (ai_mode: "off"): pasó los filtros deterministas y se anotó sin IA ni
+# aviso. Es definitiva para su revisión como 'rejected', pero NO es una oportunidad evaluada.
+FINAL_STATUSES = ("rejected", "evaluated", "expired", "observed")
+
+# 4B: motivo estructurado por etapa cuando el escáner no da uno más fino (text_rules.REJECT_REASONS)
+STAGE_REASON_CODES = {
+    "stale": "stale", "fraud": "fraud_risk", "image_fraud": "fraud_risk", "prescreen_fraud": "fraud_risk",
+    "not_shippable": "not_shippable", "already_alerted": "already_alerted", "pre_cex": "insufficient_margin",
+    "valuation": "valuation", "semantic_duplicate": "duplicate", "prescreen": "ai_prescreen", "vision": "ai_vision",
+    "unavailable": "unavailable", "unclassified": "unclassified", "classifier": "classifier",
+    "observation": "observation", "alerted": "alerted", "notified_elsewhere": "notified_elsewhere",
+}
 CLAIM_LEASE_S = 300.0                 # > peor evaluación (Puerta 1 10 s + visión 2×20 s + CeX + aviso)
 NOTIFY_WINDOW_S = 48 * 3600.0         # como is_duplicate_recent_deal
 MAX_CONTENT_REVISIONS = 3             # reevaluaciones por cambio de contenido (evita el ping-pong de ediciones)
@@ -115,12 +126,15 @@ def ensure_schema(conn):
                     if "duplicate column" not in str(e).lower():
                         raise
     c.execute(RADAR_EVALUATIONS_SQL)
-    if "recovered" not in {r[1] for r in c.execute("PRAGMA table_info(radar_evaluations)")}:
-        try:  # 4A.2: aplazado o abandonado que llegó a decidirse (salud funcional)
-            c.execute("ALTER TABLE radar_evaluations ADD COLUMN recovered INTEGER NOT NULL DEFAULT 0")
-        except sqlite3.OperationalError as e:
-            if "duplicate column" not in str(e).lower():
-                raise
+    re_cols = {r[1] for r in c.execute("PRAGMA table_info(radar_evaluations)")}
+    for name, decl in (("recovered", "INTEGER NOT NULL DEFAULT 0"),  # 4A.2: aplazado que llegó a decidirse
+                       ("reason_code", "TEXT")):                     # 4B: motivo estructurado (REJECT_REASONS)
+        if name not in re_cols:
+            try:
+                c.execute(f"ALTER TABLE radar_evaluations ADD COLUMN {name} {decl}")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e).lower():
+                    raise
     c.execute(NOTIFICATION_CLAIMS_SQL)
     c.execute("CREATE INDEX IF NOT EXISTS idx_radar_eval_status ON radar_evaluations(status, next_attempt_at)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_radar_eval_updated ON radar_evaluations(updated_at)")
@@ -457,17 +471,17 @@ def _update_owned(conn, decision, owner, sets, params, now):
 
 
 def finish(conn, decision, owner, status, *, stage, reason="", price=None, cap=None, content_sig=None,
-           criteria=None, pipeline_version=None, outcome=None, now=None):
+           criteria=None, pipeline_version=None, outcome=None, now=None, reason_code=None):
     """Decisión definitiva para esta revisión: rejected | evaluated | expired."""
     assert status in FINAL_STATUSES, status
     now = time.time() if now is None else float(now)
     content_sig = merge_signature((decision.row or {}).get("content_sig"), content_sig)
     sets = ["status = ?", "stage = ?", "reason = ?", "price = ?", "cap = ?", "content_sig = COALESCE(?, content_sig)",
             "criteria_version = ?", "pipeline_version = ?", "outcome_json = ?", "attempts = 0", "defer_reason = NULL",
-            "deferred_since = NULL", "next_attempt_at = NULL", "decided_at = ?", "recovered = ?"]
+            "deferred_since = NULL", "next_attempt_at = NULL", "decided_at = ?", "recovered = ?", "reason_code = ?"]
     params = [status, stage, str(reason or "")[:200], price, cap, content_sig, criteria, pipeline_version,
               json.dumps(outcome, ensure_ascii=False, separators=(",", ":"), default=str) if outcome else None, now,
-              1 if decision.was_deferred else 0]
+              1 if decision.was_deferred else 0, reason_code or STAGE_REASON_CODES.get(stage, stage)]
     return _update_owned(conn, decision, owner, sets, params, now)
 
 
@@ -483,8 +497,9 @@ def defer(conn, decision, owner, reason, *, price=None, content_sig=None, now=No
     since = row.get("deferred_since") if row.get("deferred_since") else now
     if (max_attempts is not None and attempts >= max_attempts) or now - since >= ttl:
         sets = ["status = 'expired'", "stage = 'deferred'", "reason = ?", "price = COALESCE(?, price)",
-                "attempts = ?", "decided_at = ?", "next_attempt_at = NULL"]
-        ok = _update_owned(conn, decision, owner, sets, [f"{reason}: agotado", price, attempts, now], now)
+                "attempts = ?", "decided_at = ?", "next_attempt_at = NULL", "reason_code = ?"]
+        ok = _update_owned(conn, decision, owner, sets, [f"{reason}: agotado", price, attempts, now,
+                                                         f"expired_{reason}"], now)
         return "expired" if ok else None
     wait = min(max_wait, first_wait * (2 ** max(0, attempts - 1)))
     sets = ["status = 'deferred'", "defer_reason = ?", "attempts = ?", "deferred_since = ?", "next_attempt_at = ?",
@@ -515,18 +530,25 @@ class ItemEvaluation:
         caps = radar_caps(self.target)
         return _num(self.target.get("max_price")) or (max(caps) if caps else None)
 
-    def _finish(self, status, stage, reason, conn=None):
+    def _finish(self, status, stage, reason, conn=None, code=None):
         if not self.open:
             return False
         self.open = False
         return finish(conn if conn is not None else self.conn, self.decision, self.owner, status, stage=stage, reason=reason, price=self.price,
                       cap=self._cap(), content_sig=self.content_sig, criteria=criteria_version(self.target),
-                      pipeline_version=self.pipeline_version, outcome=self.outcome or None, now=self.now)
+                      pipeline_version=self.pipeline_version, outcome=self.outcome or None, now=self.now,
+                      reason_code=code)
 
-    def reject(self, stage, reason="", item_verdict=None):
+    def reject(self, stage, reason="", item_verdict=None, code=None):
+        """code: motivo estructurado (text_rules.REJECT_REASONS); por defecto, el de la etapa."""
         if item_verdict:
             set_item_verdict(self.conn, self.decision.platform, self.decision.item_id, item_verdict, self.price)
-        return self._finish("rejected", stage, reason)
+        return self._finish("rejected", stage, reason, code=code)
+
+    def observe_only(self, reason="", code="observation"):
+        """4B (ai_mode: "off"): el anuncio pasó los filtros deterministas del radar y se anota como observación,
+        sin IA ni aviso. Queda decidido para esta revisión (no se repite), pero no es una oportunidad evaluada."""
+        return self._finish("observed", "observation", reason, code=code)
 
     def approve(self, stage="alerted", reason="", conn=None):
         """conn: la transacción de la oportunidad (4A.2, notification_outbox.atomic) para que la decisión se
@@ -621,9 +643,9 @@ def run_maintenance(c, now=None):
         expired = 0
         for reason, (_w, _m, _a, ttl) in DEFER_POLICY.items():
             cur = c.execute("UPDATE radar_evaluations SET status = 'expired', stage = 'deferred', reason = ?, "
-                            "decided_at = ?, next_attempt_at = NULL, row_version = row_version + 1, updated_at = ? "
-                            "WHERE status = 'deferred' AND defer_reason = ? AND deferred_since <= ?",
-                            (f"{reason}: caducado", now, now, reason, now - ttl))
+                            "reason_code = ?, decided_at = ?, next_attempt_at = NULL, row_version = row_version + 1, "
+                            "updated_at = ? WHERE status = 'deferred' AND defer_reason = ? AND deferred_since <= ?",
+                            (f"{reason}: caducado", f"expired_{reason}", now, now, reason, now - ttl))
             expired += cur.rowcount
         out["radar_evaluations_expired"] = expired
         cur = c.execute("DELETE FROM radar_evaluations WHERE updated_at < ?", (now - RETENTION_S,))

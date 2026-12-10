@@ -131,6 +131,67 @@ def classify_console_listing(title: str, radar_id: str = "") -> str:
     return "console" if (strong or weak) else "unknown"
 
 
+# ---------------------------------------------------------------------------
+# 4B: motivos de rechazo estructurados y estables (radar_evaluations.reason_code). Solo etiquetan decisiones que ya
+# toman las reglas existentes: nunca añaden ni quitan un rechazo. El código es estable y consultable; el detalle
+# (token, prefijo, tope) va en radar_evaluations.reason.
+# ---------------------------------------------------------------------------
+REJECT_REASONS = {
+    "price_out_of_range": "Precio fuera de rango",
+    "category_mismatch": "Categoría o modelo incompatible",
+    "missing_model": "Sin el modelo buscado en el texto",
+    "submodel_cap": "Por encima del tope del submodelo",
+    "accessory": "Accesorio",
+    "loose_game": "Juego suelto",
+    "empty_box": "Embalaje vacío",
+    "defective": "Averiado, para piezas o bloqueado",
+    "wanted_ad": "Anuncio de demanda (compro, busco, cambio)",
+    "insufficient_description": "Descripción insuficiente",
+    "stale": "Antigüedad",
+    "fraud_risk": "Fraude o riesgo",
+    "digital_or_pirate": "Digital, cuenta o pirata",
+    "ambiguous_identification": "Identificación ambigua",
+    "blacklist": "Lista negra (otros)",
+    "radar_disabled": "Radar desactivado",
+    "already_alerted": "Ya avisado",
+    "not_shippable": "Sin envío",
+    "duplicate": "Duplicado semántico",
+    "insufficient_margin": "Margen insuficiente (CeX previo)",
+    "valuation": "Valoración insuficiente",
+    "ai_prescreen": "Puerta 1 (IA, texto)",
+    "ai_vision": "Visión (IA)",
+    "unavailable": "Anuncio no disponible",
+    "unclassified": "Salida sin clasificar",
+}
+
+# Categoría de cada token de lista negra (global o del radar). Solo lectura: el token sigue rechazando igual.
+_BLACKLIST_CATEGORIES = (
+    ("wanted_ad", ("busco", "compro", "cambio por", "cambio", "alquilo", "alquiler", "cherche", "achete", "achète",
+                   "cerco", "scambio", "looking for", "wtb", "permuto")),
+    ("empty_box", ("caja vacia", "caja vacía", "solo caja", "solo la caja", "boite vide", "boîte vide", "seule boite",
+                   "seule boîte", "scatola vuota", "solo scatola", "empty box", "box only", "caja sola", "sin consola")),
+    ("defective", ("para piezas", "no enciende", "averiado", "averiada", "bloqueado", "bloqueada", "mdm", "bypass",
+                   "sin funcionar", "no funciona", "sin probar", "para reparar", "servicio tecnico",
+                   "servicio técnico", "reparacion", "reparación", "pour pieces", "pour pièces", "ne s'allume pas",
+                   "en panne", "bloqué", "bloquée", "per parti", "per pezzi", "non si accende", "guasto", "guasta",
+                   "bloccato", "for parts", "not working", "faulty", "for repair", "icloud", "roto", "rota", "drift",
+                   "pantalla rota", "despiece")),
+    ("fraud_risk", ("virement", "bancaire", "bancaires", "bonifico", "whatsapp", "scrivetemi", "prima di acquistare",
+                    "avant d'acheter", "avant d’acheter", "ne pas acheter", "non procedere", "non proced",
+                    "aucune remise", "paypal", "bizum", "bancaria", "transferencia", "wasap")),
+    ("accessory", ("solo funda", "solo carcasa", "cristal templado", "coque seule", "housse seule", "verre trempé",
+                   "verre trempe", "solo custodia", "vetro temperato", "case only", "funda", "carcasa", "protector",
+                   "mando", "cargador", "dock", "skin", "soporte")),
+    ("digital_or_pirate", ("cartucho r4", "mig switch", "cuenta digital", "cuenta con juegos", "codigo digital",
+                           "código digital", "r4", "flashcard", "pirata", "chip")),
+)
+_BLACKLIST_INDEX = {norm(tok).strip(): cat for cat, toks in _BLACKLIST_CATEGORIES for tok in toks}
+
+def blacklist_reason(token) -> str:
+    """Código de motivo de un token de lista negra (`blacklist` si no tiene categoría conocida)."""
+    return _BLACKLIST_INDEX.get(norm(str(token or "")).strip(), "blacklist")
+
+
 _SECRET_RE = re.compile(r"(key=|Bearer\s+|Bot\s+|/webhooks/\d+/)[A-Za-z0-9._\-]+")
 
 
@@ -159,6 +220,58 @@ ACCESSORY_TITLE_PREFIXES = (
 GAME_TITLE_PREFIXES = (
     "juego ", "juegos ", "videojuego ", "lote de juegos", "pack de juegos",
     "jeu ", "jeux ", "lot de jeux", "gioco ", "giochi ", "lotto giochi", "game for ",
+)
+
+
+_PARTS_PREFIXES = ("placa base ", "placa madre ", "motherboard ", "pantalla ", "display ", "repuesto ", "recambio ",
+                   "despiece ", "piezas ")
+_EMPTY_BOX_PREFIXES = ("caja ", "caja vacia", "caja vacía", "boite ", "boîte ", "scatola ", "caixa ", "box for ")
+
+
+def prefix_reason(title_l) -> str:
+    """Código de motivo del prefijo de título que descarta el anuncio (ver excluded_title_prefixes)."""
+    t = str(title_l or "").lower()
+    if t.startswith(GAME_TITLE_PREFIXES):
+        return "loose_game"
+    if t.startswith(_EMPTY_BOX_PREFIXES):
+        return "empty_box"
+    if t.startswith(_PARTS_PREFIXES):
+        return "defective"
+    return "accessory"
+
+
+# Radares de consolas y catálogo de títulos de juegos (antes en core_engine; definición única desde 4B).
+CONSOLE_RADAR_IDS = {
+    "new_3ds_family", "switch_oled", "switch_std_lite",
+    "ps_vita", "retro_handhelds", "steam_deck_handhelds", "ps5_consoles_gta6",
+    "switch2_consoles", "psp_consoles",
+}
+
+VIDEO_GAME_TITLES_AND_TOKENS = (
+    "zelda", "ocarina", "majora", "tri force", "triforce", "between worlds", "breath of the wild",
+    "tears of the kingdom", "skyward sword", "hyrule warriors", "professeur layton", "professor layton",
+    "profesor layton", "pokemon", "pokémon", "mario kart", "super mario", "paper mario", "mario party",
+    "mario & luigi", "mario et luigi", "luigi's mansion", "luigis mansion", "luigi mansion",
+    "animal crossing", "tomodachi", "nintendogs", "kirby", "yo-kai", "yokai", "fire emblem",
+    "dragon quest", "bravely", "metroid", "smash bros", "splatoon", "xenoblade", "bayonetta",
+    "octopath", "persona ", "uncharted", "god of war", "killzone", "littlebigplanet", "tearaway",
+    "gravity rush", "mortal kombat", "resident evil", "silent hill", "castlevania", "final fantasy",
+    "kingdom hearts", "inazuma", "monster hunter", "donkey kong", "pikmin", "wario", "rayman",
+    "minecraft", "assassin's creed", "assassins creed", "call of duty", "need for speed",
+    "lego ", "sonic ", "sims ", "cooking mama", "rhythm paradise", "kid icarus", "starfox",
+    "star fox", "detective pikachu", "miitopia", "ever oasis", "fantasy life", "story of seasons",
+    "harvest moon", "rune factory", "shin megami", "etrian odyssey", "ace attorney", "phoenix wright",
+    "danganronpa", "persona 4", "metal gear", "sly cooper", "jak and daxter", "ratchet", "borderlands",
+    "fifa ", "fifa2", "fc 24", "fc 25", "pes ", "just dance", "ring fit", "switch sports",
+    "arceus", "escarlata", "purpura", "violet", "scarlet", "espada", "escudo", "sword", "shield",
+    "let's go", "lets go", "ultrasol", "ultraluna", "ultra sun", "ultra moon", "omega ruby",
+    "alpha sapphire", "rubi omega", "zafiro alfa", "overcooked", "witcher", "wonderful 101",
+    "puzzle bobble", "hogwarts legacy", "dark souls", "skyrim", "diablo", "cuphead", "hollow knight",
+    "stardew valley", "it takes two", "subnautica", "terraria", "dragon ball", "naruto", "one piece",
+    "grand theft auto", "red dead", "nba 2k", "blister", "remastered", "trilogy",
+    "para nintendo switch", "pour nintendo switch", "per nintendo switch", "for nintendo switch",
+    "para nintendo 3ds", "pour nintendo 3ds", "per nintendo 3ds",
+    "jeu ", "jeux ", "gioco ", "giochi ", "videojuego", "casque ", "mochila ", "konix"
 )
 
 

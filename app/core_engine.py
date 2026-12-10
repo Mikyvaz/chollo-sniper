@@ -40,6 +40,8 @@ HTTP_SESSION.mount("http://", _adapter)
 from text_rules import norm as _norm_text, has_token as _has_token, first_token as _first_token, classify_console_listing, redact_secrets as _redact_secrets
 from text_rules import ACCESSORY_TITLE_PREFIXES, GAME_TITLE_PREFIXES, is_game_radar, excluded_title_prefixes
 from text_rules import PC_COMPONENT_WORDS, is_pc_component_radar
+from text_rules import blacklist_reason as _blacklist_reason, prefix_reason as _prefix_reason
+from text_rules import CONSOLE_RADAR_IDS, VIDEO_GAME_TITLES_AND_TOKENS  # noqa: F401  (reexportados)
 from text_rules import (anonymize_listing_text as _anonymize_text, learning_features as _learning_features,
                         reason_class as _reason_class, LEARNING_FEATURES_VERSION)
 from fraud_signals import (
@@ -2958,11 +2960,6 @@ CONSOLE_STANDALONE_ACCESSORIES = (
 
 PRE_AI_DEFECT_TOKENS = DEFECT_TOKENS
 
-CONSOLE_RADAR_IDS = {
-    "new_3ds_family", "switch_oled", "switch_std_lite",
-    "ps_vita", "retro_handhelds", "steam_deck_handhelds", "ps5_consoles_gta6",
-    "switch2_consoles", "psp_consoles",
-}
 
 CONSOLE_HARDWARE_WORDS = (
     "consola", "console", "nintendo switch", "switch oled", "switch lite", "switch v1", "switch v2", "switch 2019", "consola switch",
@@ -2973,32 +2970,7 @@ CONSOLE_HARDWARE_WORDS = (
     "con cargador", "avec chargeur", "con caricatore", "con dock", "avec station"
 )
 
-VIDEO_GAME_TITLES_AND_TOKENS = (
-    "zelda", "ocarina", "majora", "tri force", "triforce", "between worlds", "breath of the wild",
-    "tears of the kingdom", "skyward sword", "hyrule warriors", "professeur layton", "professor layton",
-    "profesor layton", "pokemon", "pokémon", "mario kart", "super mario", "paper mario", "mario party",
-    "mario & luigi", "mario et luigi", "luigi's mansion", "luigis mansion", "luigi mansion",
-    "animal crossing", "tomodachi", "nintendogs", "kirby", "yo-kai", "yokai", "fire emblem",
-    "dragon quest", "bravely", "metroid", "smash bros", "splatoon", "xenoblade", "bayonetta",
-    "octopath", "persona ", "uncharted", "god of war", "killzone", "littlebigplanet", "tearaway",
-    "gravity rush", "mortal kombat", "resident evil", "silent hill", "castlevania", "final fantasy",
-    "kingdom hearts", "inazuma", "monster hunter", "donkey kong", "pikmin", "wario", "rayman",
-    "minecraft", "assassin's creed", "assassins creed", "call of duty", "need for speed",
-    "lego ", "sonic ", "sims ", "cooking mama", "rhythm paradise", "kid icarus", "starfox",
-    "star fox", "detective pikachu", "miitopia", "ever oasis", "fantasy life", "story of seasons",
-    "harvest moon", "rune factory", "shin megami", "etrian odyssey", "ace attorney", "phoenix wright",
-    "danganronpa", "persona 4", "metal gear", "sly cooper", "jak and daxter", "ratchet", "borderlands",
-    "fifa ", "fifa2", "fc 24", "fc 25", "pes ", "just dance", "ring fit", "switch sports",
-    "arceus", "escarlata", "purpura", "violet", "scarlet", "espada", "escudo", "sword", "shield",
-    "let's go", "lets go", "ultrasol", "ultraluna", "ultra sun", "ultra moon", "omega ruby",
-    "alpha sapphire", "rubi omega", "zafiro alfa", "overcooked", "witcher", "wonderful 101",
-    "puzzle bobble", "hogwarts legacy", "dark souls", "skyrim", "diablo", "cuphead", "hollow knight",
-    "stardew valley", "it takes two", "subnautica", "terraria", "dragon ball", "naruto", "one piece",
-    "grand theft auto", "red dead", "nba 2k", "blister", "remastered", "trilogy",
-    "para nintendo switch", "pour nintendo switch", "per nintendo switch", "for nintendo switch",
-    "para nintendo 3ds", "pour nintendo 3ds", "per nintendo 3ds",
-    "jeu ", "jeux ", "gioco ", "giochi ", "videojuego", "casque ", "mochila ", "konix"
-)
+# VIDEO_GAME_TITLES_AND_TOKENS y CONSOLE_RADAR_IDS: definición única en text_rules.py (4B)
 
 GAME_OR_ACC_STRONG_MARKERS = (
     "para nintendo switch", "pour nintendo switch", "per nintendo switch", "for nintendo switch",
@@ -3009,6 +2981,10 @@ GAME_OR_ACC_STRONG_MARKERS = (
 )
 
 
+_ACC_STRONG_MARKERS = {"casque", "mochila", "konix", "funda nintendo", "housse nintendo", "custodia nintendo",
+                       "sacoche nintendo"}
+
+
 def _token_in_text(token, text, negatable=False, prefix=False):
     """Coincidencia con límites de palabra (text_rules). `text` puede venir ya normalizado (norm) o no.
     prefix=True: identificación de modelo ("ipad 9" en "ipad 9th gen"), como en passes_filters."""
@@ -3017,9 +2993,17 @@ def _token_in_text(token, text, negatable=False, prefix=False):
     return _has_token(_norm_text(text), token, negatable=negatable, prefix=prefix)
 
 
-def passes_filters(title, description, price, target, global_blacklist, extra_text="", seller=None):
-    if not target.get("enabled", True):
+def passes_filters(title, description, price, target, global_blacklist, extra_text="", seller=None, why=None):
+    """True si el anuncio pasa los filtros deterministas del radar. 4B: con `why` (dict) se rellena el motivo del
+    descarte: {"code": código estable de text_rules.REJECT_REASONS, "detail": token o regla}. Solo etiqueta: el
+    resultado booleano es el de siempre."""
+    def _no(code, detail=""):
+        if isinstance(why, dict):
+            why["code"], why["detail"] = code, str(detail or "")[:120]
         return False
+
+    if not target.get("enabled", True):
+        return _no("radar_disabled")
 
     effective_max = float(target.get("max_price") or target.get("direct_buy_max_price", 9999))
     if not target.get("offer_sniping", True) and target.get("direct_buy_max_price"):
@@ -3035,13 +3019,13 @@ def passes_filters(title, description, price, target, global_blacklist, extra_te
         offer_mult = 1.0
 
     if price < target["min_price"] or price > effective_max:
-        return False
+        return _no("price_out_of_range", "min" if price < target["min_price"] else "max")
 
     clean_title = html.unescape(title or "").strip()
     clean_desc = html.unescape(description or "").strip()
     title_l = clean_title.lower()
     if title_l.startswith(excluded_title_prefixes(target)):
-        return False
+        return _no(_prefix_reason(title_l), "prefijo")
 
     text = f"{clean_title} {clean_desc} {extra_text}".lower()
     text_n = _norm_text(text)  # una sola vez; los matchers con límites de palabra trabajan sobre él
@@ -3050,34 +3034,38 @@ def passes_filters(title, description, price, target, global_blacklist, extra_te
     # Descarte de componentes internos, placas base y despiece (P7-1)
     is_pc_component = is_pc_component_radar(target)
     spare_tokens = SPARE_PARTS_FOR_PC_COMPONENTS if is_pc_component else SPARE_PARTS_AND_COMPONENTS
-    if _first_token(text_n, spare_tokens, negatable=False):
-        return False
+    spare_hit = _first_token(text_n, spare_tokens, negatable=False)
+    if spare_hit:
+        return _no("defective", spare_hit)
 
     # Descarte de mandos o docks sueltos en radares de consolas (P7-1)
     if radar_id in CONSOLE_RADAR_IDS:
         if any(re.search(pat, title_l) for pat in CONSOLE_STANDALONE_ACCESSORIES):
             if not any(cw in title_l for cw in ("consola", "console", "pack consola", "consola con", "consola +")):
-                return False
+                return _no("accessory", "accesorio suelto")
 
     # Motor determinista de detección de fraude en capas (Capa 1: reglas de contacto/pago, Capa 2: vendedor)
     f_res = evaluate_fraud_risk(clean_title, f"{clean_desc} {extra_text}", price, radar_id=radar_id, seller=seller,
                                 product_kind=target.get("product_kind", ""))
     if f_res["is_fraud"]:
-        return False
+        return _no("fraud_risk", ",".join(str(h.get("code", "")) for h in (f_res.get("hits") or []))[:120])
 
     if radar_id in CONSOLE_RADAR_IDS:
-        if any(gm in text for gm in GAME_OR_ACC_STRONG_MARKERS):
+        strong = next((gm for gm in GAME_OR_ACC_STRONG_MARKERS if gm in text), None)
+        if strong:
             if not any(cw in title_l for cw in ("consola", "console")):
-                return False
+                return _no("accessory" if strong.strip() in _ACC_STRONG_MARKERS else "loose_game", strong.strip())
 
         if radar_id == "new_3ds_family" and any(k in title_l for k in ("dsi", "ds lite", "dslite", "nintendo ds ")):
             if not any(k in title_l for k in ("new 3ds", "3ds xl", "2ds xl", "new 2ds")):
-                return False
+                return _no("category_mismatch", "ds/dsi")
 
         # T1.2: juego suelto / accesorio suelto / Switch 2 según el TÍTULO (sustituye a la lista de
         # «hardware», que dejaba pasar cualquier juego que llevara la plataforma en el título).
-        if classify_console_listing(clean_title, radar_id) in ("game_only", "accessory_only", "out_of_scope"):
-            return False
+        cls_title = classify_console_listing(clean_title, radar_id)
+        if cls_title in ("game_only", "accessory_only", "out_of_scope"):
+            return _no({"game_only": "loose_game", "accessory_only": "accessory"}.get(cls_title, "category_mismatch"),
+                       cls_title)
 
     if radar_id == "apple_high_liquidity":
         if "mac mini" in text:
@@ -3088,20 +3076,21 @@ def passes_filters(title, description, price, target, global_blacklist, extra_te
                 "i3", "i5", "i7", "2009", "2010", "2011", "2012", "2014", "2018", "a1347", "a1993"
             )
             if any(imt in text for imt in intel_mac_tokens):
-                return False
+                return _no("category_mismatch", "mac intel")
             apple_silicon_tokens = ("m1", "m2", "m3", "m4", "a2348", "a2686", "apple silicon")
             if not any(_has_token(text_n, ast, negatable=False) for ast in apple_silicon_tokens):
-                return False
+                return _no("category_mismatch", "mac sin apple silicon")
 
-    if _first_token(text_n, list(global_blacklist) + list(target.get("blacklist", [])), negatable=True):
-        return False
+    bl_hit = _first_token(text_n, list(global_blacklist) + list(target.get("blacklist", [])), negatable=True)
+    if bl_hit:
+        return _no(_blacklist_reason(bl_hit), bl_hit)
 
     must_any = target.get("must_contain_any", [])
     # must_contain_in_title: el modelo debe ir en el título (una descripción con «también vendo una 3060»
     # o «ddr4» no convierte una Xbox o un Chromebook en candidato).
     must_text = _norm_text(clean_title) if target.get("must_contain_in_title") else text_n
     if must_any and not _first_token(must_text, must_any, negatable=False, prefix=True):
-        return False
+        return _no("missing_model", "must_contain_any")
 
     # Topes por submodelo (permitiendo hasta +30% para candidatos a Oferta/Regateo, salvo topes de bloqueo <= 5€)
     require_model = bool(target.get("require_submodel_match"))
@@ -3115,12 +3104,12 @@ def passes_filters(title, description, price, target, global_blacklist, extra_te
             if any(_has_token(text_n, mt, negatable=False, prefix=True) for mt in match_tokens):
                 if not (unless_tokens and any(_has_token(text_n, ut, negatable=False, prefix=True) for ut in unless_tokens)):
                     if price > allowed_sub_max:
-                        return False
+                        return _no("submodel_cap", f"{cap_rule.get('name') or '/'.join(match_tokens[:2])} > {allowed_sub_max:g}")
                     model_matched = True
 
     # require_submodel_match: sin ningún modelo de los topes en el texto no hay a qué precio compararlo
     if require_model and not model_matched:
-        return False
+        return _no("missing_model", "require_submodel_match")
 
     return True
 
