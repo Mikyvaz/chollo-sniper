@@ -21,16 +21,17 @@ Dockerfile, docker-compose.yml, requirements.txt
 |---|---|---|
 | `wallapop-sniper` | `app/sniper.py` | Escáner de Wallapop. También lanza el mantenimiento de la BD y la sincronización del espejo CeX cada 6 h. |
 | `vinted-sniper` | `app/vinted_sniper.py` | Escáner de Vinted (cookies de sesión, envío por país, ficha del vendedor). |
-| `relister-bot` | `app/bot.py` | Bot de Discord: comandos (`/radares`, `/cartera`, `/estado`, `/calificar`, `/resultados`…), resumen diario a las 21:00 y botones de las alertas. |
+| `relister-bot` | `app/bot.py` | Bot de Discord: comandos (`/radares`, `/cartera`, `/estado`, `/costes`, `/calificar`, `/resultados`…), resumen diario a las 21:00 y botones de las alertas. |
 | `outcome-tracker` | `app/outcome_tracker.py` | Vuelve a consultar cada alerta a los 15 min, 1 h, 3 h, 6 h, 24 h y 72 h y comprueba la muestra antifraude a las 24 h. |
 
-Todos montan `data/` (BD, logs, configuración en vivo) y su código en solo lectura. El *healthcheck* comprueba el latido `/tmp/heartbeat` (< 5 min).
+Todos montan `data/` (BD, logs, configuración en vivo) y cada `.py` de `app/` en solo lectura (un módulo nuevo necesita su línea en los cuatro servicios; `test_deploy_modules` lo comprueba). El *healthcheck* comprueba el latido `/tmp/heartbeat` (< 5 min).
 
 ## Módulos (`app/`)
 
 | Módulo | Rol |
 |---|---|
 | `core_engine.py` | Núcleo: BD (`init_db`, `get_db`, `run_db_maintenance`), `load_config`, CeX (`fetch_cex_live`, espejo `cex_catalog_mirror`), umbrales (`resolve_min_profit`), filtros (`passes_filters`), Puerta 1 (`prescreen_item_text`), Puerta 2 (`analyze_and_generate_kit`), valoración y niveles (`evaluate_deal_math_and_score`, `classify_deal_tier`), extras de lote (`evaluate_bundle_cex_bonus`), deduplicación semántica y alertas (Discord, ntfy, `decide_alert_push`). |
+| `ai_accounting.py` | Contabilidad de IA (F0.3), sin dependencias: tarifas oficiales por id exacto con vigencia y fuente, normalización del uso de Gemini y OpenRouter, precio por llamada (estimado, confirmado, no verificado, desconocido o sin consumo), esquema aditivo, agregación diaria, histórico sin duplicidades, informe (`/costes`, `cost_report.py`) y conciliación con extractos. |
 | `sniper.py` / `vinted_sniper.py` | Captura y embudo por plataforma. |
 | `text_rules.py` | Normalización y clasificador determinista consola / juego suelto / accesorio (`classify_console_listing`). |
 | `fraud_signals.py` | Antifraude de coste cero: perfil del vendedor (`enrich_seller_profile`), reputación, coherencia de precio, teléfonos camuflados y huellas de imagen. |
@@ -49,7 +50,7 @@ Todos montan `data/` (BD, logs, configuración en vivo) y su código en solo lec
 4. **Vendedor y antifraude:** `enrich_seller_profile` (Wallapop 0-100 → 0-5), `seller_reputation`, cuentas nuevas sin ventas, caja vacía y fotos reutilizadas (`seen_image_hashes`). `should_block` o riesgo ≥ 4 descarta sin gastar IA; el 10 % se guarda en `fraud_samples` para medir falsos positivos.
 5. **Alerta *flash*** (`notifications.flash_mode`, `off` por defecto): antes de la IA, si `price <= direct_buy_max_price` y el vendedor es fiable.
 6. **Pre-CeX:** `pre_gate_cex_offer_margin` contra el espejo local con el umbral de `resolve_min_profit`.
-7. **Puerta 1 (texto):** `prescreen_item_text` con `gemini-3.5-flash-lite` (respaldo OpenRouter), en caché `ai_prescreen_cache`.
+7. **Puerta 1 (texto):** `prescreen_item_text` con `gemini-3.5-flash-lite` (respaldo OpenRouter), en caché `ai_prescreen_cache`. Toda llamada de pago pasa por `ai_gateway_call` (un test recorre el AST), que anota cada intento en `ai_cost_log` con el anuncio (`item_key`).
 8. **Deduplicación semántica:** embeddings locales de 64 dimensiones (hashing, coste 0) por vendedor y entre plataformas.
 9. **Puerta 2 (visión):** hasta 3 fotos a `ai.image_max_dim` (384 px, JPEG Q76); estado, originalidad, extras y modelo. `select_multimodal_model` solo usa `gemini-3.5-flash` en lotes complejos de ≥ 150 €.
 10. **Valoración:** CeX (efectivo/vale/venta) + extras de lote + valor P2P → nota y **nivel** (1 arbitraje CeX, 2 chollo P2P con colchón CeX, 3 reventa P2P). Los radares `alert_rule: "price_cap"` (componentes, HDD) aprueban por tope de submodelo.
@@ -69,8 +70,9 @@ Todos montan `data/` (BD, logs, configuración en vivo) y su código en solo lec
 | `seen_items`, `vinted_seen_items` | Heredadas, duplicadas en `market_seen_items` (sin escrituras desde el 03/11) | 45 d |
 | `cex_catalog_mirror`, `cex_query_hits`, `cex_cache` | Espejo del catálogo CeX y cachés de consulta | —, 2 d, 3 d |
 | `ai_prescreen_cache`, `ai_eval_cache`, `ai_prompt_cache` | Cachés de IA | 7 d |
-| `ai_cost_log` | Tokens y coste por llamada (`rolled_up` = ya sumada a `ai_cost_daily`) | 60 d, solo si `rolled_up` |
-| `ai_cost_daily` | Coste agregado por día UTC, plataforma, radar, modelo y tipo de llamada | — |
+| `ai_cost_log` | Un intento por fila: tokens (entrada con imagen y caché incluidas; salida con razonamiento), `usd` cargado al presupuesto, `usd_estimated`, `usd_provider`, `cost_status` (NULL = legacy), `tariff_id`, `item_key`, `request_id`, intento, resultado y latencia (`rolled_up` = ya sumada a `ai_cost_daily`) | 60 d, solo si `rolled_up` |
+| `ai_cost_daily` | Coste agregado por día UTC, plataforma, radar, modelo y tipo de llamada; columnas `*_v2` con la parte F0.3 (NULL en lo agregado antes) | — |
+| `ai_tariffs` | Tarifas usadas (precios, vigencia, fuente, fecha de verificación), inmutables | — |
 | `vision_verdicts` | Veredicto de visión resumido (fase `vision` o `alert`), título anonimizado y características versionadas | — |
 | `prescreen_decisions` | Decisiones reales de la Puerta 1 (no el *fail-open*), título anonimizado y características | — |
 | `item_embeddings`, `seen_image_hashes` | Deduplicación semántica y huellas de imagen | 30 d |
@@ -78,7 +80,7 @@ Todos montan `data/` (BD, logs, configuración en vivo) y su código en solo lec
 | `seller_profile_cache`, `seller_reputation` | Perfil y reputación del vendedor | 7 d, — |
 | `price_history` | Precios validados por IA | 90 d |
 | `deals` | Alertas y cartera (`ALERTED`, `BOUGHT`, `SOLD`, `DISCARDED`); `alert_context_json` guarda el perfil del vendedor y la decisión de aviso | — |
-| `alert_feedback` | Calificaciones manuales (`/calificar`) | — |
+| `alert_feedback` | Calificaciones manuales (`/calificar`), una fila por revisión. F0.4: ejes `identification_ok`, `opportunity_real`, `on_time` (`yes`/`no`/`unknown`; NULL = no preguntado), `quick_action`, `label_source` (NULL = anterior a F0.4), `item_key` y `features_json` anonimizado | — |
 | `alert_outcomes`, `alert_outcome_checks` | Seguimiento: disponible/reservado/vendido/eliminado, visitas, retraso publicación→alerta | — |
 
 Las tablas de cachés y registros se purgan en `run_db_maintenance` (cada 6 h, desde los escáneres), que antes conserva en las tablas sin purga lo útil para evaluar y entrenar, todo en una transacción (si falla, no cambia nada). `/purgar_vistas` también conserva antes de borrar. No se guardan fotos, vendedores ni la respuesta completa de la IA; los títulos van sin correos, URL, teléfonos ni @usuarios. Las alertas antiguas de eBay, Milanuncios, Cash Converters y TodoColección siguen en `deals`; esas tiendas se retiraron en diciembre de 2026.
@@ -91,6 +93,7 @@ Las tablas de cachés y registros se purgan en `run_db_maintenance` (cada 6 h, d
 | `run_isolated.sh` | Python en un contenedor sin red con copia de la BD y sin secretos. |
 | `backup_db.py`, `pull_backups.ps1` | Copias diarias/semanales y descarga al portátil. |
 | `config_diff.py` | Diferencias y sincronización entre `config.json` y `data/config.json`. |
-| `cost_report.py`, `top_deals_report.py`, `cadence_report.py`, `latency_report.py`, `metrics_report.py` | Informes de solo lectura (coste IA, precisión por nota, cadencias, latencias, embudo). |
+| `cost_report.py` | Coste de IA (solo lectura): presupuesto con las mismas cifras que el cortafuegos, ventana reciente, histórico, recálculo con tarifas verificadas y conciliación (`--add-statement`, `--usd-per-eur`). |
+| `top_deals_report.py`, `cadence_report.py`, `latency_report.py`, `metrics_report.py` | Informes de solo lectura (precisión por nota, cadencias, latencias, embudo). |
 | `replay_filters.py` | Repite la Puerta 0 sobre alertas reales (aislado). |
 | `ab_image_resolution.py` | A/B de resolución de imagen (simulado por defecto; `--live` requiere aprobación). |

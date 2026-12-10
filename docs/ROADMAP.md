@@ -6,9 +6,42 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 - **Producción:** etiqueta `v2026.12.10-iteracion2` (`d9a93f7`, desplegada el 10/12/2026 a las 13:35), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado. Incluye el saneamiento y la iteración 2.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
+- **Desarrollo:** iteración 3 (F0.3 contabilidad de IA, F0.4 feedback en tres ejes) en la rama `claude/sniper-v2-ia-accounting-20790b`, **sin desplegar**. El despliegue está bloqueado por una decisión del propietario sobre los topes de IA (ver «Iteración 3»).
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
+
+### 10/12/2026 · Iteración 3: contabilidad de IA verificable y feedback útil (sin desplegar)
+
+**Bloqueo de despliegue (decisión del propietario).** El código antiguo cobraba `gemini-3.5-flash-lite` a 0,10 / 0,40 USD por millón (tarifa de 2.5 Flash-Lite por subcadena «lite»); la tarifa oficial es **0,30 / 2,50**. El gasto real es unas 4 veces el registrado: últimos 7 días 0,26 USD registrados → **1,06 USD** recalculados (≈ 0,15 USD/día); diciembre hasta el 10/12, 0,35 → **1,42 USD**. Con la contabilidad corregida y los topes actuales (mensual 3 USD en `docker-compose.yml`; el diario sale de `.env` y no se ha leído, por defecto 0,10 USD) la IA se pausaría hacia el 27-28/12 por el tope mensual y, si el diario es 0,10 USD, cada tarde por el diario. Opciones: subir los topes (p. ej. 6 USD/mes y 0,25 USD/día) o aceptar las pausas. Diciembre mezcla filas legacy (tarifa antigua) y nuevas: el presupuesto del mes subestima lo ya gastado. Dato que falta: el valor de `AI_DAILY_BUDGET_USD` en `.env`.
+
+- **Comprobaciones en producción tras `v2026.12.10-iteracion2`** (solo lectura, 10/12 ≈ 13:50 UTC, 1 h 15 min tras el despliegue): `vision_verdicts`, `prescreen_decisions` y `ai_cost_log` escriben (`ai_cost_daily` = log al céntimo: 2,3998 + 4 filas pendientes); `quick_check` correcto; sin errores SQLite en los registros; ambos escáneres leen los 11 radares; CPU y memoria bajas (35-65 MiB por servicio). **Pendientes:** ninguna alerta a Discord desde el despliegue (la última, 11:18 UTC); ningún punto de control del seguimiento con el código nuevo (el próximo vence hacia las 14:18 UTC); espejo CeX sin sincronizar desde las 06:00 UTC (el arranque no sincroniza si hubo una en las últimas 12 h; la próxima, con el temporizador de 6 h, hacia las 18:35 UTC). Cada reinicio retrasa 6 h el mantenimiento y la sincronización.
+- **F0.3 contabilidad (`app/ai_accounting.py`, módulo nuevo sin dependencias):**
+  - Tarifas por proveedor e id **exacto** con vigencia, fuente y fecha de verificación (tabla `TARIFFS`); la usada en cada llamada se conserva en `ai_tariffs` (inmutable) y en `ai_cost_log.tariff_id`.
+  - Sin tarifa por subcadena. Alias (`*-latest`) y modelos retirados enrutados sin precio documentado (`gemini-3.5-flash` → 3.6 Flash) se tarifican por el modelo que devuelve la respuesta (`modelVersion` de Gemini, `model` de OpenRouter); si no, la fila queda **no verificada** y se carga al presupuesto la **cota máxima** de la tabla, con aviso.
+  - Unidades de facturación: entrada = `promptTokenCount` (incluye imagen y caché; la caché a su precio) + prompt de herramientas; salida = candidatos + razonamiento (Gemini) o `completion_tokens` (OpenRouter, que ya incluye el razonamiento). `usage.cost` de OpenRouter se guarda como coste **confirmado**.
+  - Cada intento del gateway queda en `ai_cost_log` con `request_id`, número de intento, resultado (`ok`, `max_tokens`, `unparsable`, `http_429`, `timeout`…), latencia y `item_key` (Puerta 1, visión y reintento visual en Wallapop y Vinted). Errores 4xx: sin consumo (0 USD). 5xx, timeouts y respuestas ilegibles: consumo **desconocido** con cota (prompt, fotos y salida máxima) cargada al presupuesto.
+  - `usd` sigue siendo lo que se carga al presupuesto; aparte, `usd_estimated` (tarifa) y `usd_provider` (proveedor). Las filas anteriores no se modifican (`cost_status` NULL = legacy).
+  - `ai_cost_daily` suma aparte las filas nuevas (`calls_v2`, `usd_v2`, `usd_v2_unknown`…; NULL en lo agregado antes de la migración), de modo que el histórico legacy y el nuevo se separan siempre.
+- **Informe:** `tools/cost_report.py` (solo lectura, `mode=ro`), `/costes` (nuevo) y la línea de `/estado` usan el mismo informe y las mismas funciones que el cortafuegos (día y mes de Madrid). Histórico = `ai_cost_daily` + filas aún sin agregar en una sola consulta (sin duplicidades aunque el mantenimiento corra a la vez), en días UTC. Desglose por proveedor, modelo, tipo de análisis, radar, plataforma, estado del coste y anuncio; el recálculo con tarifas verificadas se muestra aparte. `/estado` usaba el día UTC; ahora el de Madrid, como el presupuesto.
+- **Conciliación:** `cost_report.py --add-statement` guarda extractos del proveedor en `data/ai_billing.json` (bruto, créditos, neto, moneda, periodo y alcance) y el informe los compara con la estimación del mismo periodo, con el tipo de cambio como parámetro explícito (`--usd-per-eur`). Nunca alimenta el presupuesto. La captura del 10/12 (11,86 € brutos en 90 días, créditos 11,86 €, mensual 1,24 €) queda **pendiente**: es de toda la cuenta y los datos de Sniper empiezan el 03/11. Solo como comparación: Sniper estima 1,42 USD en diciembre, del mismo orden que el contador mensual de toda la cuenta (1,24 €).
+- **F0.4 feedback:** tres ejes en `alert_feedback` (`identification_ok`, `opportunity_real`, `on_time`: `yes`/`no`/`unknown`, NULL = no preguntado), `quick_action`, `revision`, `item_key`, `label_source` (NULL = anterior a F0.4) y `features_json` (anonimizado: sin URL ni nombre o id del vendedor; versión del pipeline del momento de la alerta y modelos de IA del anuncio). En el panel 📝 Calificar, cuatro botones rápidos: 🎯 Buen chollo, 🐢 Buen chollo pero tarde, 🏷️ Valoración incorrecta y 🚩 Sospechoso (los dos últimos piden el motivo en un clic, con nota opcional). El veredicto clásico y los botones de las alertas antiguas siguen igual. El feedback antiguo no se convierte en etiquetas. `/calificaciones` añade cobertura por radar, acierto de identificación, oportunidad real, «a tiempo» y retraso publicación→alerta.
+- `PIPELINE_VERSION` = `2026.12.10-iter3`. `docker-compose.yml` monta `app/ai_accounting.py` en los cuatro servicios.
+- **Pruebas:** 515 → 566, todas OK (`test_ai_pricing`, `test_ai_cost_attribution`, `test_cost_history`, `test_feedback_axes`, `test_ai_gateway_only`). Migración probada en una copia de la BD de producción: aditiva, idempotente, 0,07 s, histórico idéntico (2,40073 USD) y las 32 calificaciones intactas.
+- **Vuelta atrás:** `tools/deploy.sh v2026.12.10-iteracion2 --skip-tests`. Las columnas y tablas nuevas se quedan (el código anterior las ignora); las filas escritas con el código nuevo conservan `usd` con la tarifa corregida.
+
+**Tarifas verificadas el 10/12/2026** (USD por millón, nivel Standard; [precios de Gemini](https://ai.google.dev/gemini-api/docs/pricing), [retiradas](https://ai.google.dev/gemini-api/docs/deprecations), [catálogo de OpenRouter](https://openrouter.ai/api/v1/models)):
+
+| Modelo | Entrada | Salida (incl. razonamiento) | Caché | Notas |
+|---|---|---|---|---|
+| `gemini-3.5-flash-lite` | 0,30 | 2,50 | 0,03 | Antes registrado a 0,10 / 0,40 |
+| `gemini-3.6-flash`, `gemini-3.8-flash` | 0,75 → 1,50 | 3,75 → 7,50 | 0,075 → 0,15 | Cambio el 01/01/2027 |
+| `gemini-3.5-flash` | — | — | — | Retirado el 08/10/2026; se enruta a 3.6 Flash sin precio documentado: no verificado salvo `modelVersion` |
+| `gemini-flash-lite-latest` | — | — | — | Alias: solo con `modelVersion` |
+| `gemini-2.5-flash-lite` | 0,10 | 0,40 | — | |
+| OpenRouter `google/gemini-2.5-flash-lite` | 0,10 | 0,40 | 0,01 | |
+| OpenRouter `openai/gpt-4o-mini` | 0,15 | 0,60 | 0,075 | |
+| OpenRouter `google/gemini-2.5-flash` | — | — | — | **No figura en el catálogo**: sigue en la cadena de respaldo de la visión y probablemente falla; no se ha cambiado (decisión de modelos) |
 
 ### 10/12/2026 · Despliegue de `v2026.12.10-iteracion2`
 
@@ -52,10 +85,24 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 
 | Iteración | Tareas | Resultado esperado |
 |---|---|---|
-| 1–2 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2 hechos y desplegados el 10/12. Queda: confirmar alerta Discord, seguimiento y espejo CeX con el código nuevo; **F0.3** coste de IA atribuible y conciliable con la factura; **F0.4** feedback en dos ejes | Datos para evaluar |
-| 3 | **F1.1** clasificador determinista en sombra y después aplicado; **F1.4** modo `ai_mode: "off"` | Menos llamadas a la Puerta 1 |
-| 4–6 | **F2** motor de lotes (en sombra, luego alertas); **F3** tablas de liquidez; **F4** dashboard privado de solo lectura | Lotes rentables medidos |
+| 1–2 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2 desplegados el 10/12. Queda confirmar alerta Discord, seguimiento y espejo CeX con el código nuevo | Datos para evaluar |
+| 3 | ~~F0.3~~ y ~~F0.4~~ hechos en desarrollo. Antes de desplegar: decisión de topes de IA. Después: conciliar con un extracto por clave y día; 30 calificaciones con ejes por radar prioritario | Coste real y etiquetas fiables |
+| 4 | Deduplicación por radar, reserva atómica del presupuesto, recuperación de evaluaciones aplazadas, versionado de cachés y entrega persistente (juntas) | Sin pérdidas ni duplicados |
+| 5 | **Sniper Vision Evals** (antes de Bundle Intelligence); **F1.1** clasificador determinista en sombra; **F1.4** `ai_mode: "off"` | Modelo y resolución elegidos con datos |
+| 6–8 | **F2** motor de lotes (en sombra, luego alertas); **F3** tablas de liquidez; **F4** dashboard privado de solo lectura | Lotes rentables medidos |
 | 7+ | **F5** partir `core_engine.py` (7.000 líneas) en módulos; **F6** radares nuevos | Según las métricas |
+
+## Sniper Vision Evals (prioritaria, antes de F2 completo)
+
+Comparar modelos y configuraciones de imagen con verdad humana antes de construir Bundle Intelligence. Diseño (sin ejecutar, sin descargar fotos y sin cambiar el modelo de producción):
+
+- **Reutiliza** `tools/ab_image_resolution.py` (simulado por defecto, `--live` con presupuesto y `log_ai_cost`) convertido en `tools/vision_eval.py`, el prompt de visión de `analyze_and_generate_kit` y `ai_gateway_call` con `call_type="eval"`, `platform="EVAL"` e `item_key`: coste, intentos, latencia y estado salen de `ai_cost_log` sin código nuevo. Sin servicios Docker nuevos.
+- **Ruta de evaluación separada:** el gateway salta los modelos con «3.8» y `select_multimodal_model` reescribe 3.8 a 3.5. Hace falta un parámetro solo para evals (lista de modelos explícita) que no toque el enrutado de producción.
+- **Muestra:** 40-60 anuncios de `vision_verdicts` + alertas con calificación de ejes (lotes, variantes y casos dudosos). Verdad humana en un JSONL (modelo y variante exactos, inventario con cantidades, autenticidad si es verificable, valor de referencia CeX/P2P). Fotos: máximo 3 por anuncio, descarga única con aprobación, en `data/evals/` fuera de git y borradas al terminar.
+- **Candidatos** (según disponibilidad; tarifas a verificar y añadir a `TARIFFS` antes de ejecutar): Gemini 3.5 Flash-Lite (producción), Gemini 3.8 Flash (0,75 / 3,75 hasta el 31/12, 1,50 / 7,50 después), Qwen3.7 Flash y Qwen3.8 Flash por OpenRouter (aceptan imagen; catálogo del 10/12: 0,03 / 0,13 y 0,113 / 0,382).
+- **Configuraciones:** 384, 512 y 768 px; foto completa frente a recorte central o del objeto; 1 frente a 3 fotos.
+- **Métricas por modelo y configuración:** acierto de variante; inventario del lote (precisión y exhaustividad por artículo, error de cantidades, artículos inventados, omisiones); autenticidad cuando sea verificable; error económico en € y si cambia la decisión de alerta; JSON inválido y `MAX_TOKENS`; latencia p50/p95; coste por anuncio.
+- **Presupuesto** propio aprobado por el propietario; las llamadas de evaluación cuentan en el tope mensual.
 
 ## Pendientes añadidos en la iteración 2 (no implementados)
 
@@ -72,9 +119,12 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 
 ## Pendientes y limitaciones conocidas
 
-- Coste de IA sin conciliar. Cuenta de Gemini (captura del 10/12/2026, 12/09–10/12/2026, todas las claves API y modelos): consumo bruto 11,86 €, créditos y descuentos 11,86 €, importe neto 0 €; contador mensual 1,24 € sobre un límite de 10 €. Sustituye a la estimación anterior de 7-8 €/mes. No permite atribuir todo el consumo a Sniper (incluye otras claves) ni compararlo con `ai_cost_log`, que registra 2,39 USD entre el 03/11 y el 10/12 y no cubre septiembre ni octubre. Para conciliar hace falta el desglose por clave y por día de la consola de Gemini (F0.3). `ai_cost_daily` conserva el histórico a partir del despliegue de F0.2.
+- Coste de IA sin conciliar (mecanismo listo, F0.3). Cuenta de Gemini (captura del 10/12/2026, 12/09–10/12/2026, todas las claves API y modelos): consumo bruto 11,86 €, créditos y descuentos 11,86 €, importe neto 0 €; contador mensual 1,24 € sobre un límite de 10 €. El histórico de Sniper (03/11–10/12) es 2,40 USD registrados y **7,23 USD recalculados** con tarifas verificadas (0,43 USD de modelos sin tarifa verificada, a su importe original). Para conciliar: extracto por clave y día (o una clave dedicada a Sniper) y el tipo de cambio; se registra con `cost_report.py --add-statement`.
+- `ai_cost_log` (60 días) es la única fuente del coste por anuncio; `ai_cost_daily` no guarda `item_key`.
+- La versión de código no se guarda por llamada: las calificaciones guardan `pipeline_version` (constante que hay que subir en cada despliegue) y los modelos usados.
 - `market_seen_items` es común a todos los radares: un anuncio descartado por un radar queda visto para los demás de la misma búsqueda.
 - Tablas heredadas `seen_items` y `vinted_seen_items` (duplicadas en `market_seen_items`) y `cex_cache` vacía: candidatas a borrarse en una migración posterior, con copia previa.
 - En producción, `data/` tiene unos 100 MB de copias sueltas sin comprimir y una exportación CSV de 100 MB con datos sensibles, fuera de la rotación de copias.
 - El *healthcheck* de Docker solo mide el latido, no si el escáner lee anuncios.
 - `ai_text` en `send_discord_alert` se construye y no se usa.
+- Las tarifas viven en código (`ai_accounting.TARIFFS`), no en `config.json` como decía el plan: un cambio de precio exige commit y despliegue, y queda versionado. Revisarlas antes del 01/01/2027 (cambio de 3.6 y 3.8 Flash) y en cada cambio de modelo.
