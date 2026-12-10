@@ -69,7 +69,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 
 ## Pendientes y limitaciones conocidas
 
-- Coste real de IA sin conciliar: se registran unos 1,2 USD/30 días frente a los 7-8 €/mes declarados (falta la factura).
+- Coste de IA sin conciliar. Cuenta de Gemini (captura del 10/12/2026, 12/09–10/12/2026, todas las claves API y modelos): consumo bruto 11,86 €, créditos y descuentos 11,86 €, importe neto 0 €; contador mensual 1,24 € sobre un límite de 10 €. Sustituye a la estimación anterior de 7-8 €/mes. No permite atribuir todo el consumo a Sniper (incluye otras claves) ni compararlo con `ai_cost_log`, que registra 2,39 USD entre el 03/11 y el 10/12 y no cubre septiembre ni octubre. Para conciliar hace falta el desglose por clave y por día de la consola de Gemini (F0.3). `ai_cost_daily` conserva el histórico a partir del despliegue de F0.2.
 - `market_seen_items` es común a todos los radares: un anuncio descartado por un radar queda visto para los demás de la misma búsqueda.
 - Tablas heredadas `seen_items` y `vinted_seen_items` (duplicadas en `market_seen_items`) y `cex_cache` vacía: candidatas a borrarse en una migración posterior, con copia previa.
 - En producción, `data/` tiene unos 100 MB de copias sueltas sin comprimir y una exportación CSV de 100 MB con datos sensibles, fuera de la rotación de copias.
