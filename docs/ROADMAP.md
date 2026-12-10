@@ -52,7 +52,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 
 | Iteración | Tareas | Resultado esperado |
 |---|---|---|
-| 1–2 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2 hechos (sin desplegar). Desplegados el 10/12. Queda: confirmar alerta Discord, seguimiento y espejo CeX con el código nuevo; **F0.3** coste de IA atribuible y conciliable con la factura; **F0.4** feedback en dos ejes | Datos para evaluar |
+| 1–2 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2 hechos y desplegados el 10/12. Queda: confirmar alerta Discord, seguimiento y espejo CeX con el código nuevo; **F0.3** coste de IA atribuible y conciliable con la factura; **F0.4** feedback en dos ejes | Datos para evaluar |
 | 3 | **F1.1** clasificador determinista en sombra y después aplicado; **F1.4** modo `ai_mode: "off"` | Menos llamadas a la Puerta 1 |
 | 4–6 | **F2** motor de lotes (en sombra, luego alertas); **F3** tablas de liquidez; **F4** dashboard privado de solo lectura | Lotes rentables medidos |
 | 7+ | **F5** partir `core_engine.py` (7.000 líneas) en módulos; **F6** radares nuevos | Según las métricas |
