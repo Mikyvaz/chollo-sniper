@@ -8,16 +8,18 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 |---|---|---|---|
 | Saneamiento, iteración 2 (F0.1, F0.2) | sí | sí, 10/12 (`v2026.12.10-iteracion2`) | primera alerta a Discord con el código nuevo |
 | Iteración 3 (F0.3, F0.4) | sí | sí, 10/12 17:33 (`v2026.12.10-iteracion3`) | filas de OpenRouter, primera calificación con ejes, `/costes` en Discord, sincronización CeX |
-| **4A.1** fiabilidad del motor | sí, en la rama `claude/sniper-v2-motor-fiabilidad-4ffb90` | **no** (pendiente de aprobación) | todo, tras desplegar (ver «Aceptación tras desplegar» de 4A.1) |
+| **4A.1** fiabilidad del motor | sí | sí, 10/12 (`v2026.12.10-iteracion4a1`) | primera reserva liquidada, aplazados recuperados o caducados, aviso `notified_elsewhere` (ver «Aceptación tras desplegar» de 4A.1) |
 
-- **Producción:** etiqueta `v2026.12.10-iteracion3` (`1ba1e97`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado.
+- **Producción:** etiqueta `v2026.12.10-iteracion4a1` (`15f2ea9`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` = producción; 4A.1 en su rama. **Topes de IA sin cambiar** en producción (mensual 3 USD en `docker-compose.yml`; diario en `.env`). Propuesta del propietario **pendiente de aprobación expresa**: 0,25 USD/día y 5 USD/mes, aviso al 80 %, sin tocar el límite externo de Gemini.
+- **Desarrollo:** `main` = producción. **Topes de IA sin cambiar** en producción (mensual 3 USD en `docker-compose.yml`; diario en `.env`). Propuesta del propietario **pendiente de aprobación expresa**: 0,25 USD/día y 5 USD/mes, aviso al 80 %, sin tocar el límite externo de Gemini.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
 
-### 10/12/2026 · 4A.1: fiabilidad del motor (implementada, sin desplegar)
+### 10/12/2026 · 4A.1: fiabilidad del motor (desplegada)
+
+**Despliegue:** `v2026.12.10-iteracion4a1` (`15f2ea9`) el 10/12 a las 18:14 UTC (19:14 en Madrid): 612 tests sobre la etiqueta, cuatro servicios *healthy*, configuración en vivo sin diferencias. Primeros minutos: sin errores, ciclos con «0 nuevos» (sin reevaluación masiva), migración aplicada (huellas de referencia rellenándose), 3 evaluaciones por radar y ninguna reclamación colgada; aún sin llamadas de IA, así que sin reservas que verificar.
 
 **Comprobaciones de producción** (solo lectura, 16:55 UTC, 22 min después de desplegar la iteración 3):
 - **Alertas:** ninguna desde las 11:18 UTC, es decir, ninguna con el código de las iteraciones 2 y 3. El embudo no muestra regresión: tras la iteración 2, 68 rechazos de Puerta 1, 9 de visión y 8 de valoración, todos «márgenes insuficientes» contra CeX (no por extras de lote, el cambio de F0.1). Con la proporción de los 7 días anteriores (16 alertas por 85 anuncios que llegan a valoración) se esperaban ≈ 1,5 alertas; ninguna tiene una probabilidad del 15-20 %. La flash (`send_flash_discord_alert`) sigue saliendo antes de la Puerta 1 para accesorios (cámara PSP, GPS, base, tarjeta de memoria, mando): ruido en Discord, no se ha tocado.
@@ -125,7 +127,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 |---|---|---|---|
 | 1–2 | desplegada 10/12 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2. Validación pendiente: primera alerta a Discord con el código nuevo | Datos para evaluar |
 | 3 | desplegada 10/12 | ~~F0.3~~ y ~~F0.4~~. Validación pendiente: OpenRouter, `/costes`, CeX, 30 calificaciones con ejes por radar prioritario y conciliar con un extracto por clave y día | Coste real y etiquetas fiables |
-| **4A.1** | implementada, sin desplegar | ~~Deduplicación por radar~~, ~~aplazados persistentes~~, ~~reserva atómica del presupuesto~~, estructuras para versionar. Antes de desplegar: aprobación y decisión de topes (propuesta 0,25 USD/día y 5 USD/mes) | Sin pérdidas por radar, reinicio o concurrencia |
+| **4A.1** | desplegada 10/12 | ~~Deduplicación por radar~~, ~~aplazados persistentes~~, ~~reserva atómica del presupuesto~~, estructuras para versionar. Pendiente: validar en producción y decidir topes (propuesta 0,25 USD/día y 5 USD/mes) | Sin pérdidas por radar, reinicio o concurrencia |
 | **4A.2** | pendiente | *Transactional outbox* para Discord y ntfy en la BD: el aviso se encola en la misma transacción que la decisión, reintentos persistentes con backoff, idempotencia por anuncio y tratamiento de entregas ambiguas (timeout tras enviar: comprobar antes de repetir) | Ningún aviso perdido ni duplicado |
 | **4B** | pendiente | Clasificador determinista por tipo de radar (F1.1, consola, juego, componente) en sombra; caché versionada (identificación del producto reutilizable entre radares, decisiones por `criteria_version`, sin reutilizar valoraciones obsoletas); modo observación sin IA (F1.4 `ai_mode: "off"`) | Menos llamadas sin perder alertas |
 | — | pendiente | Sincronización CeX basada en la **última ejecución correcta** (guardada en la BD), resistente a reinicios: hoy cada reinicio la retrasa 6 h | Espejo CeX siempre al día |
@@ -162,7 +164,6 @@ Comparar modelos y configuraciones de imagen con verdad humana antes de construi
 - Coste de IA sin conciliar (mecanismo listo, F0.3). Cuenta de Gemini (captura del 10/12/2026, 12/09–10/12/2026, todas las claves API y modelos): consumo bruto 11,86 €, créditos y descuentos 11,86 €, importe neto 0 €; contador mensual 1,24 € sobre un límite de 10 €. El histórico de Sniper (03/11–10/12) es 2,40 USD registrados y **7,23 USD recalculados** con tarifas verificadas (0,43 USD de modelos sin tarifa verificada, a su importe original). Para conciliar: extracto por clave y día (o una clave dedicada a Sniper) y el tipo de cambio; se registra con `cost_report.py --add-statement`.
 - `ai_cost_log` (60 días) es la única fuente del coste por anuncio; `ai_cost_daily` no guarda `item_key`.
 - La versión de código no se guarda por llamada: las calificaciones guardan `pipeline_version` (constante que hay que subir en cada despliegue) y los modelos usados.
-- En producción (hasta desplegar 4A.1), `market_seen_items` es común a todos los radares: un anuncio descartado por un radar queda visto para los demás de la misma búsqueda.
 - 4A.1: un aplazado que deja de aparecer en la búsqueda de su radar antes de caducar se pierde (recuperación pasiva, sin peticiones extra). Las identificaciones de visión no se reutilizan entre radares (prompt y caché dependen del radar): 4B.
 - La alerta *flash* sale antes de la Puerta 1 y avisa de accesorios que la IA descarta después.
 - Tablas heredadas `seen_items` y `vinted_seen_items` (duplicadas en `market_seen_items`) y `cex_cache` vacía: candidatas a borrarse en una migración posterior, con copia previa.
