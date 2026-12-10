@@ -274,6 +274,7 @@ LEARNING_TABLES_SQL = (
         features_version INTEGER
     )""",
     "CREATE INDEX IF NOT EXISTS idx_prescreen_decisions_radar ON prescreen_decisions(radar_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_prescreen_decisions_key ON prescreen_decisions(cache_key, created_at)",
 )
 
 
@@ -294,7 +295,9 @@ def _rollup_ai_cost_daily(c):
     """Suma a ai_cost_daily las filas de ai_cost_log aún no sumadas y las marca. Devuelve cuántas filas sumó."""
     cols = {r[1] for r in c.execute("PRAGMA table_info(ai_cost_log)")}
     img = "SUM(COALESCE(tokens_img, 0))" if "tokens_img" in cols else "0"
-    n = c.execute("SELECT COUNT(*) FROM ai_cost_log WHERE COALESCE(rolled_up, 0) = 0").fetchone()[0]
+    # Tope fijado al principio: una fila que otro hilo escriba por esta misma conexión entre el INSERT y el
+    # UPDATE no se marca como sumada sin haberse sumado.
+    max_id, n = c.execute("SELECT MAX(id), COUNT(*) FROM ai_cost_log WHERE COALESCE(rolled_up, 0) = 0").fetchone()
     if not n:
         return 0
     c.execute(
@@ -303,14 +306,15 @@ def _rollup_ai_cost_daily(c):
             SELECT date(created_at), COALESCE(platform, ''), COALESCE(radar_id, ''), COALESCE(model, ''),
                    COALESCE(call_type, ''), COUNT(*), SUM(COALESCE(tokens_in, 0)), SUM(COALESCE(tokens_out, 0)),
                    {img}, SUM(COALESCE(usd, 0))
-            FROM ai_cost_log WHERE COALESCE(rolled_up, 0) = 0
+            FROM ai_cost_log WHERE COALESCE(rolled_up, 0) = 0 AND id <= ?
             GROUP BY 1, 2, 3, 4, 5
             ON CONFLICT(day, platform, radar_id, model, call_type) DO UPDATE SET
                 calls = calls + excluded.calls, tokens_in = tokens_in + excluded.tokens_in,
                 tokens_out = tokens_out + excluded.tokens_out, tokens_img = tokens_img + excluded.tokens_img,
-                usd = usd + excluded.usd"""
+                usd = usd + excluded.usd""",
+        (max_id,),
     )
-    c.execute("UPDATE ai_cost_log SET rolled_up = 1 WHERE COALESCE(rolled_up, 0) = 0")
+    c.execute("UPDATE ai_cost_log SET rolled_up = 1 WHERE COALESCE(rolled_up, 0) = 0 AND id <= ?", (max_id,))
     return n
 
 
@@ -392,10 +396,32 @@ def _preserve_vision_verdicts(c):
     return copied
 
 
+def _preserve_prescreen_cache(c):
+    """Copia a prescreen_decisions las decisiones de ai_prescreen_cache que no estén (las anteriores a F0.2).
+
+    La caché solo guarda un hash del texto: estas filas no tienen título, radar ni características y se
+    reconocen por features_version NULL. Las decisiones nuevas se escriben completas al decidir."""
+    rows = c.execute(
+        """SELECT p.cache_key, p.decision, p.reject_reason, p.confidence, p.evaluated_at
+           FROM ai_prescreen_cache p
+           WHERE NOT EXISTS (SELECT 1 FROM prescreen_decisions d
+                             WHERE d.cache_key = p.cache_key AND d.created_at = p.evaluated_at)"""
+    ).fetchall()
+    for cache_key, decision, reason, confidence, evaluated_at in rows:
+        c.execute(
+            """INSERT INTO prescreen_decisions (cache_key, created_at, decision, confidence, reason_class, reject_reason)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (cache_key, evaluated_at, decision, confidence,
+             _reason_class(reason) if decision != "proceed" else "", _anonymize_text(reason, 160)),
+        )
+    return len(rows)
+
+
 def preserve_learning_data(conn):
     """Agrega y copia lo que las purgas borrarían. No hace commit: va en la transacción de quien llama."""
     c = conn.cursor()
-    return {"ai_cost_rows": _rollup_ai_cost_daily(c), "vision_verdicts": _preserve_vision_verdicts(c)}
+    return {"ai_cost_rows": _rollup_ai_cost_daily(c), "vision_verdicts": _preserve_vision_verdicts(c),
+            "prescreen_backfill": _preserve_prescreen_cache(c)}
 
 
 def _purge_expired(c):
@@ -4290,17 +4316,18 @@ def prescreen_item_text(platform, title, description, price, landed_cost, target
     if conn and res_obtained:
         try:
             c = conn.cursor()
+            evaluated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             c.execute(
                 """INSERT OR REPLACE INTO ai_prescreen_cache (cache_key, decision, reject_reason, confidence, evaluated_at)
-                   VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)""",
-                (cache_key, decision, reject_reason, confidence)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (cache_key, decision, reject_reason, confidence, evaluated_at)
             )
             try:  # F0.2: la caché se purga a los 7 días y no guarda el texto; esto se conserva
                 c.execute(
-                    """INSERT INTO prescreen_decisions (cache_key, platform, radar_id, model, decision, confidence,
-                           reason_class, reject_reason, title_anon, price, features_json, features_version)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (cache_key, str(platform or "").upper(), radar_id, AI_PRESCREEN_MODEL, decision, confidence,
+                    """INSERT INTO prescreen_decisions (cache_key, created_at, platform, radar_id, model, decision,
+                           confidence, reason_class, reject_reason, title_anon, price, features_json, features_version)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (cache_key, evaluated_at, str(platform or "").upper(), radar_id, AI_PRESCREEN_MODEL, decision, confidence,
                      _reason_class(reject_reason) if decision != "proceed" else "",
                      _anonymize_text(reject_reason, 160), _anonymize_text(title), float(price or 0.0),
                      json.dumps(_learning_features(title, price, radar_id, description), ensure_ascii=False, separators=(",", ":")),

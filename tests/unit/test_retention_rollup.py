@@ -256,6 +256,26 @@ class PrescreenDecisionsTest(RetentionBase):
         self.call(return_value={"decision": "proceed", "reject_reason": "", "confidence": "alta"})
         self.assertEqual(self.q("SELECT COUNT(*) FROM prescreen_decisions")[0][0], 1)
 
+    def test_live_decision_not_backfilled_again(self):
+        self.call(return_value={"decision": "reject", "reject_reason": "Es un juego suelto", "confidence": "alta"})
+        ce.run_db_maintenance(self.conn)
+        ce.run_db_maintenance(self.conn)
+        self.assertEqual(self.q("SELECT COUNT(*) FROM prescreen_decisions")[0][0], 1)
+
+    def test_old_cache_rows_backfilled_before_purge(self):
+        self.conn.execute("INSERT INTO ai_prescreen_cache (cache_key, decision, reject_reason, confidence, evaluated_at)"
+                          " VALUES ('k-old', 'reject', 'Mando suelto, no consola', 'alta', datetime('now', '-8 days'))")
+        self.conn.execute("INSERT INTO ai_prescreen_cache (cache_key, decision, reject_reason, confidence, evaluated_at)"
+                          " VALUES ('k-new', 'proceed', '', 'media', datetime('now', '-1 days'))")
+        self.conn.commit()
+        res = ce.run_db_maintenance(self.conn)
+        self.assertEqual(res["preserved"]["prescreen_backfill"], 2)
+        self.assertEqual(self.q("SELECT cache_key FROM ai_prescreen_cache"), [("k-new",)])
+        rows = self.q("SELECT cache_key, decision, reason_class, features_version FROM prescreen_decisions ORDER BY cache_key")
+        self.assertEqual(rows, [("k-new", "proceed", "", None), ("k-old", "reject", "loose_game_or_accessory", None)])
+        ce.run_db_maintenance(self.conn)
+        self.assertEqual(self.q("SELECT COUNT(*) FROM prescreen_decisions")[0][0], 2)
+
     def test_fail_open_is_neither_cached_nor_recorded(self):
         decision = self.call(side_effect=RuntimeError("cuota"))
         self.assertEqual(decision[0], "proceed")
