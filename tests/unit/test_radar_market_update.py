@@ -13,7 +13,7 @@ import core_engine as ce
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-# Iteración 2 (10/12/2026): radares pausados en el repositorio
+# Iteración 2 (10/12/2026): radares pausados en el repositorio y experimento de Vinted en pokemon_ds_gba
 PAUSED_IT2 = ("digicams_premium", "mirrorless_cameras", "simracing_wheels", "meta_quest_vr", "personal_gpus",
               "rtx_gpus", "pc_cpus", "pc_motherboards", "pc_ram", "pc_cases", "pc_coolers")
 PAUSED_UNTIL_F14 = ("kindle_ereaders", "minipc_homelab", "graphing_calculators")
@@ -105,7 +105,7 @@ class TestRepoConfig(unittest.TestCase):
         self.assertIn("EXISTE", s2["ai_valuation_guide"][:250])
         self.assertLessEqual(len(s2["ai_valuation_guide"]), 450)
 
-    def test_iteration2_pauses(self):
+    def test_iteration2_pauses_and_vinted_experiment(self):
         _cfg, T = targets()
         for tid in PAUSED_IT2 + PAUSED_UNTIL_F14 + ("ps5_consoles_gta6",):
             self.assertFalse(T[tid]["enabled"], tid)
@@ -113,6 +113,9 @@ class TestRepoConfig(unittest.TestCase):
         self.assertEqual(active, {"hdd_server_storage", "new_3ds_family", "switch_oled", "steam_deck_handhelds",
                                   "pokemon_ds_gba", "apple_high_liquidity", "switch_std_lite", "ps_vita",
                                   "retro_handhelds", "switch2_consoles", "psp_consoles"})
+        poke = T["pokemon_ds_gba"]
+        self.assertEqual(poke["platforms"], ["wallapop", "vinted"])
+        self.assertTrue(poke["vinted_keywords"])
 
     def test_every_enabled_radar_is_well_formed(self):
         _cfg, T = targets()

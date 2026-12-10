@@ -1110,7 +1110,8 @@
       "tier": "standard",
       "offer_sniping": false,
       "platforms": [
-        "wallapop"
+        "wallapop",
+        "vinted"
       ],
       "keywords": "pokemon nintendo ds",
       "wallapop_keywords": [
