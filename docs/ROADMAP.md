@@ -4,11 +4,22 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 ## Estado actual
 
-- **Producción:** etiqueta `v2026.11.26-componentes` (26/11/2026), todavía con cinco servicios (incluido `multi-sniper`) y el código en la raíz. Lo de abajo («Saneamiento») **no está desplegado**.
+- **Producción:** etiqueta `v2026.11.26-componentes` (26/11/2026), todavía con cinco servicios (incluido `multi-sniper`) y el código en la raíz. Ni el saneamiento ni la iteración 2 **están desplegados**.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Radares:** 26 en `config.json`; la PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
+- **Radares:** 26 en `config.json`. En el repositorio quedan 11 activos tras la iteración 2; producción sigue con su `data/config.json` (22 activos) hasta que se aplique. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
+
+### 10/12/2026 · Iteración 2: lotes y conservación de datos (sin desplegar)
+
+Detalle, mediciones y vuelta atrás en [`ITERATION_02_RESULT.md`](ITERATION_02_RESULT.md).
+
+- **F0.1** (`9d68adf`): `evaluate_bundle_cex_bonus` valora cada extra con la plataforma de la consola principal, solo en categorías de juegos o accesorios de CeX, sin consultas genéricas, sin accesorios que ya trae la caja, sin contar dos veces y con efectivo y vale por separado. Límite de extras común a prompt, parser y evaluador. En el histórico, 9 de las 12 alertas que dependían del margen de extras no se habrían enviado con los datos verificables.
+- **F0.2** (`28eef84`): `ai_cost_daily`, `vision_verdicts` y `prescreen_decisions`, sin purga; agregación idempotente y purga en una sola transacción; `/purgar_vistas` ya no borra el histórico. Migración aditiva comprobada en una copia de la BD de producción.
+- **Configuración** (`309ee80`, `69bc453`, solo en el repositorio): 11 radares en pausa; Vinted experimental en `pokemon_ds_gba` en un commit aparte.
+- Suite: 467 → 512 pruebas, todas OK.
+
+**Urgencia:** `item_embeddings` ya pierde cada día los veredictos de hace 30 días (el más antiguo es del 10/11) y `ai_cost_log` empieza a perder filas el 02/01/2027. F0.2 solo los conserva desde que se despliegue.
 
 ### 10/12/2026 · Saneamiento del repositorio (sin desplegar)
 
@@ -19,7 +30,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 - Suite: 491 → 467 pruebas, todas OK. Las que faltan probaban módulos eliminados.
 
 **Para desplegarlo** (decisión del propietario):
-1. Poner el checkout de desarrollo (`/home/miky/wallapop-sniper-dev`, hoy en `plan-fase-3`) en `main` (`git switch main`), etiquetar y lanzar desde ahí `tools/deploy.sh <etiqueta> --dry-run` y después el despliegue. El `deploy.sh` debe ser el de este saneamiento (commit 962426d o posterior): el de producción y el de `plan-fase-3` todavía esperan a `multi-sniper` y no retiran el contenedor.
+1. Con el checkout de desarrollo (`/home/miky/wallapop-sniper-dev`) en `main` al día, etiquetar y lanzar desde ahí `tools/deploy.sh <etiqueta> --dry-run` y después el despliegue. El `deploy.sh` debe ser el de este saneamiento (commit 962426d o posterior): el de producción y el de `plan-fase-3` todavía esperan a `multi-sniper` y no retiran el contenedor.
    - Si se desplegó con el `deploy.sh` antiguo: `docker rm -f multi-sniper` en producción y comprobar que en la raíz de `/opt/wallapop-sniper` no han aparecido directorios vacíos con nombre `*.py` (Docker los crea si reinicia ese contenedor con sus volúmenes antiguos, y romperían la vuelta atrás).
 2. `python3 -I tools/config_diff.py` y `--apply` para quitar de `data/config.json` el bloque `stores` y las plataformas retiradas. Mientras no se aplique, esas entradas no hacen nada.
 3. Vuelta atrás: `tools/deploy.sh v2026.11.26-componentes --skip-tests`.
@@ -38,11 +49,23 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 
 | Iteración | Tareas | Resultado esperado |
 |---|---|---|
-| 1 | **F0.1** extras de lote con su propio contexto de búsqueda (hoy el 14 % de los extras valorados son consolas mal asignadas); **F1.2** cambios de radares propuestos | Alertas de lote sin consolas fantasma; menos ruido |
-| 2 | **F0.2** conservar veredictos y costes antes de las purgas (`vision_verdicts`, `ai_cost_daily`; la primera pérdida es el 02/01/2027); **F0.3** coste de IA atribuible y conciliable con la factura; **F0.4** feedback en dos ejes | Datos para evaluar |
+| 1–2 | ~~F0.1~~, ~~F0.2~~ y pausas de F1.2 hechos (sin desplegar). Queda: desplegar y aplicar la configuración; **F0.3** coste de IA atribuible y conciliable con la factura; **F0.4** feedback en dos ejes | Datos para evaluar |
 | 3 | **F1.1** clasificador determinista en sombra y después aplicado; **F1.4** modo `ai_mode: "off"` | Menos llamadas a la Puerta 1 |
 | 4–6 | **F2** motor de lotes (en sombra, luego alertas); **F3** tablas de liquidez; **F4** dashboard privado de solo lectura | Lotes rentables medidos |
 | 7+ | **F5** partir `core_engine.py` (7.000 líneas) en módulos; **F6** radares nuevos | Según las métricas |
+
+## Pendientes añadidos en la iteración 2 (no implementados)
+
+- Verificación de la deduplicación **independiente por radar** (hoy `market_seen_items` es común a todos).
+- Entrega persistente de alertas con reintentos ante fallos de Discord o ntfy.
+- Recuperación de evaluaciones aplazadas por presupuesto, cuota o caída de la IA.
+- Reserva atómica del presupuesto de IA entre procesos.
+- Versionado de las cachés de IA por modelo, reglas y criterio de valoración (hoy un cambio de prompt o de reglas reutiliza veredictos antiguos).
+- Validación del clasificador determinista por tipo de radar (consola, juego, componente) con las tablas de F0.2.
+- Separar disponibilidad de mercado (el anuncio sigue a la venta) de recuperación del capital propio (lo compré y lo vendí).
+- Adelantar el dashboard de solo lectura (F4) para revisar alertas, costes y veredictos sin la BD.
+- **Sniper Bundle Intelligence** como función estratégica: valorar lotes completos (F2) sobre la base corregida de F0.1.
+- Conjunto de referencia humano progresivo: calificaciones y revisiones manuales que sirvan de verdad para medir clasificador y alertas.
 
 ## Pendientes y limitaciones conocidas
 

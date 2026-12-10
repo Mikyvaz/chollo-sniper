@@ -69,7 +69,10 @@ Todos montan `data/` (BD, logs, configuración en vivo) y su código en solo lec
 | `seen_items`, `vinted_seen_items` | Heredadas, duplicadas en `market_seen_items` (sin escrituras desde el 03/11) | 45 d |
 | `cex_catalog_mirror`, `cex_query_hits`, `cex_cache` | Espejo del catálogo CeX y cachés de consulta | —, 2 d, 3 d |
 | `ai_prescreen_cache`, `ai_eval_cache`, `ai_prompt_cache` | Cachés de IA | 7 d |
-| `ai_cost_log` | Tokens y coste por llamada | 60 d |
+| `ai_cost_log` | Tokens y coste por llamada (`rolled_up` = ya sumada a `ai_cost_daily`) | 60 d, solo si `rolled_up` |
+| `ai_cost_daily` | Coste agregado por día UTC, plataforma, radar, modelo y tipo de llamada | — |
+| `vision_verdicts` | Veredicto de visión resumido (fase `vision` o `alert`), título anonimizado y características versionadas | — |
+| `prescreen_decisions` | Decisiones reales de la Puerta 1 (no el *fail-open*), título anonimizado y características | — |
 | `item_embeddings`, `seen_image_hashes` | Deduplicación semántica y huellas de imagen | 30 d |
 | `fraud_log`, `fraud_samples` | Señales antifraude y muestra del 10 % | 60 d, — |
 | `seller_profile_cache`, `seller_reputation` | Perfil y reputación del vendedor | 7 d, — |
@@ -78,7 +81,7 @@ Todos montan `data/` (BD, logs, configuración en vivo) y su código en solo lec
 | `alert_feedback` | Calificaciones manuales (`/calificar`) | — |
 | `alert_outcomes`, `alert_outcome_checks` | Seguimiento: disponible/reservado/vendido/eliminado, visitas, retraso publicación→alerta | — |
 
-Las tablas de cachés y registros se purgan en `run_db_maintenance` (cada 6 h, desde los escáneres). Las alertas antiguas de eBay, Milanuncios, Cash Converters y TodoColección siguen en `deals`; esas tiendas se retiraron en diciembre de 2026.
+Las tablas de cachés y registros se purgan en `run_db_maintenance` (cada 6 h, desde los escáneres), que antes conserva en las tablas sin purga lo útil para evaluar y entrenar, todo en una transacción (si falla, no cambia nada). `/purgar_vistas` también conserva antes de borrar. No se guardan fotos, vendedores ni la respuesta completa de la IA; los títulos van sin correos, URL, teléfonos ni @usuarios. Las alertas antiguas de eBay, Milanuncios, Cash Converters y TodoColección siguen en `deals`; esas tiendas se retiraron en diciembre de 2026.
 
 ## Herramientas (`tools/`)
 
