@@ -3498,50 +3498,260 @@ def get_cex_Cached_or_live(
 get_cex_cached_or_live = get_cex_Cached_or_live
 
 
-def evaluate_bundle_cex_bonus(conn, bundled_queries: list, radar_id="pokemon_ds_3ds_gba") -> dict:
-    """
-    Consulta CeX España (con caché SQLite) para valorar videojuegos físicos o mandos extra detectados en un lote.
-    Limita la búsqueda a un máximo de 3 extras para proteger la latencia del escáner.
-    Devuelve un diccionario estructurado con:
-      - 'extra_cash': float (suma en euros de recompra en efectivo CeX)
-      - 'extra_voucher': float (suma en euros de vale de intercambio CeX)
-      - 'matched_extras': list de dicts con box_name, cash, voucher, sell y query.
-    """
-    if not bundled_queries or not isinstance(bundled_queries, list):
-        return {"extra_cash": 0.0, "extra_voucher": 0.0, "matched_extras": []}
+# ==================== EXTRAS DE LOTE (F0.1) ====================
+# Un lote «consola + juegos/accesorios» se valora como la consola (ficha principal) más los extras que
+# la IA lista en `bundled_games_queries`. Los extras tienen su propio contexto de búsqueda: NO usan las
+# reglas del radar de consola (que rechazan juegos y accesorios) ni una lista de categorías por
+# subcadena (que admitía «Switch Consolas» como extra de un juego). Solo cuentan fichas CeX de las
+# categorías exactas «<plataforma> Juegos» o «<plataforma> Accesorios».
 
-    total_extra_cash = 0.0
-    total_extra_voucher = 0.0
-    matched_extras = []
+BUNDLE_MAX_EXTRAS = 4  # mismo límite en el prompt de visión, en su parser y aquí
 
-    # Proteger latencia: evaluar un máximo de 3 extras
-    queries_to_eval = [str(q).strip() for q in bundled_queries if str(q).strip()][:3]
+# Plataforma CeX (prefijo de la categoría, en minúsculas) por radar de consola.
+RADAR_EXTRAS_PLATFORM = {
+    "new_3ds_family": "3ds",
+    "switch_oled": "switch",
+    "switch_std_lite": "switch",
+    "switch2_consoles": "switch 2",
+    "ps_vita": "ps vita",
+    "psp_consoles": "psp",
+    "ps5_consoles_gta6": "ps5",
+}
+# Juegos que la consola lee de serie además de los suyos (la 3DS lee DS; la Switch 2, Switch).
+EXTRAS_COMPATIBLE_PLATFORMS = {"3ds": ("3ds", "ds"), "switch 2": ("switch 2", "switch")}
+# Accesorios que ya incluye la ficha CeX de la consola (no son un extra que se pueda revender aparte).
+EXTRAS_INCLUDED_WITH_CONSOLE = {"switch": ("joy con", "dock"), "switch 2": ("joy con", "dock")}
 
-    for game_q in queries_to_eval:
-        try:
-            cex_res = get_cex_Cached_or_live(conn, game_q, radar_id=radar_id)
-            if cex_res and isinstance(cex_res, dict):
-                cash = float(cex_res.get("cash", 0.0) or 0.0)
-                voucher = float(cex_res.get("voucher", 0.0) or 0.0)
-                box_name = str(cex_res.get("box_name") or game_q)
-                if cash > 0 or voucher > 0:
-                    total_extra_cash += cash
-                    total_extra_voucher += voucher
-                    matched_extras.append({
-                        "query": game_q,
-                        "box_name": box_name,
-                        "cash": cash,
-                        "voucher": voucher,
-                        "sell": float(cex_res.get("sell", 0.0) or 0.0)
-                    })
-        except Exception as e:
-            print(f"[WARN] Error valorando extra CeX '{game_q}': {e}")
+# Orden importa: lo más específico primero.
+_EXTRAS_PLATFORM_PATTERNS = (
+    ("switch 2", r"\bswitch ?2\b"),
+    ("3ds", r"\b(?:new ?)?[23]ds\b"),
+    ("game boy color", r"\bgame ?boy colou?r\b|\bgbc\b"),
+    ("gba", r"\bgba\b|\bgame ?boy advance\b|\badvance sp\b"),
+    ("game boy", r"\bgame ?boy\b"),
+    ("ds", r"\bn?dsi?\b|\bds lite\b|\bnintendo ds\b"),
+    ("switch", r"\bswitch\b"),
+    ("ps vita", r"\b(?:ps ?)?vita\b"),
+    ("psp", r"\bpsp\b"),
+    ("ps5", r"\bps ?5\b|\bplaystation 5\b"),
+    ("gamecube", r"\bgame ?cube\b|\bngc\b"),
+)
+_EXTRAS_PLATFORM_WORDS = re.compile(
+    r"\b(?:new|nintendo|switch ?2|switch|[23]ds|n?dsi?|ds lite|lite|xl|ll|game ?boy|gba|gbc|advance|colou?r|"
+    r"sp|ps ?vita|vita|psp|ps ?5|playstation ?5|playstation|game ?cube|ngc|oled)\b"
+)
+_EXTRAS_GENERIC_WORDS = frozenset((
+    "juego", "juegos", "videojuego", "videojuegos", "game", "games", "cartucho", "cartuchos", "tarjeta",
+    "original", "originales", "oficial", "pal", "esp", "espana", "espanol", "español", "eur", "version", "edicion",
+    "de", "del", "la", "el", "los", "las", "y", "e", "con", "sin", "para", "en", "un", "una", "unos", "unas",
+    "completo", "completa", "caja", "manual", "precintado", "nuevo", "nueva", "usado", "usada", "fisico", "fisica",
+    "extra", "extras", "incluido", "incluida", "incluye", "varios", "otros", "otro", "lote", "pack", "and", "the",
+    "of", "for", "with", "sony", "edition",
+))
+# Accesorios genéricos: por sí solos no identifican una ficha.
+_EXTRAS_ACCESSORY_WORDS = frozenset((
+    "mando", "mandos", "controller", "control", "funda", "fundas", "estuche", "bolsa", "cargador", "cable",
+    "cables", "lapiz", "stylus", "puntero", "dock", "base", "soporte", "carcasa", "protector", "protectores",
+    "cristal", "pantalla", "grip", "tarjeta", "memoria", "micro", "sd", "auriculares", "correa", "bateria",
+    "case", "cover", "inalambrico",
+))
+# Accesorios con nombre propio: sí identifican una ficha.
+_EXTRAS_NAMED_ACCESSORIES = (
+    ("joy con", r"\bjoy ?cons?\b"),
+    ("dualsense", r"\bdual ?sense\b"),
+    ("pro controller", r"\bpro controller\b|\bmando pro\b"),
+    ("amiibo", r"\bamiibo\b"),
+)
+_EXTRAS_QTY_RE = re.compile(r"\b(\d)\s*x\b|\bx\s*(\d)\b|\b(\d)\s*(?:unidades|uds?)\b")
 
+
+def _cex_category_parts(category):
+    """('3ds', 'juegos') para '3DS Juegos'; (None, None) si no sigue el patrón «<plataforma> <tipo>»."""
+    m = re.match(r"^(.*?)\s+(consolas|juegos|accesorios)$", _normalize_cex_text(category or ""))
+    return (m.group(1), m.group(2)) if m else (None, None)
+
+
+def _extras_platform_in_text(text):
+    t = _normalize_cex_text(text or "")
+    for plat, pat in _EXTRAS_PLATFORM_PATTERNS:
+        if re.search(pat, t):
+            return plat
+    return None
+
+
+def _extras_main_platform(main_box=None, radar_id="", model_text=""):
+    """Plataforma de la consola del lote: categoría de la ficha principal, radar o texto del modelo."""
+    plat, kind = _cex_category_parts((main_box or {}).get("category", ""))
+    if plat and kind == "consolas":
+        return plat
+    if radar_id in RADAR_EXTRAS_PLATFORM:
+        return RADAR_EXTRAS_PLATFORM[radar_id]
+    return _extras_platform_in_text(f"{(main_box or {}).get('box_name', '')} {model_text}")
+
+
+def _parse_extra_query(query):
+    """Descompone la consulta de un extra: plataforma explícita, cantidad, tokens de título y accesorio."""
+    q = _normalize_cex_text(query)
+    qty = 1
+    m = _EXTRAS_QTY_RE.search(q)
+    if m:
+        qty = max(1, min(int(next(g for g in m.groups() if g)), BUNDLE_MAX_EXTRAS))
+        q = _EXTRAS_QTY_RE.sub(" ", q)
+    named = [name for name, pat in _EXTRAS_NAMED_ACCESSORIES if re.search(pat, q)]
+    for _, pat in _EXTRAS_NAMED_ACCESSORIES:
+        q = re.sub(pat, " ", q)
+    platform = _extras_platform_in_text(q)
+    rest = _EXTRAS_PLATFORM_WORDS.sub(" ", q)
+    words = [w for w in re.split(r"[^\w]+", rest) if w]
+    accessory_words = [w for w in words if w in _EXTRAS_ACCESSORY_WORDS]
+    title = [w for w in words if w not in _EXTRAS_GENERIC_WORDS and w not in _EXTRAS_ACCESSORY_WORDS]
+    # Con una sola palabra de título se exige el nombre exacto (la plataforma puede ser parte del título:
+    # «Nintendo Switch Sports»); con dos o más, todas deben aparecer en la ficha.
+    exact = not named and len([t for t in title if not t.isdigit()]) == 1 and len(title) == 1
     return {
-        "extra_cash": round(total_extra_cash, 2),
-        "extra_voucher": round(total_extra_voucher, 2),
-        "matched_extras": matched_extras
+        "norm": " ".join(sorted(set(title)) + sorted(named)), "platform": platform, "qty": qty,
+        "title_tokens": title, "named_accessories": named, "exact": exact,
+        "full_title": _extras_base_name(" ".join(named + [q])) if exact else "",
+        "is_accessory": bool(named or accessory_words), "accessory_words": accessory_words + named,
     }
+
+
+def _extras_base_name(text):
+    """Nombre comparable de una ficha o consulta: sin estado tras la coma, paréntesis ni palabras genéricas."""
+    t = _normalize_cex_text(text).split(",")[0]
+    t = re.sub(r"\(.*?\)", " ", t)
+    return " ".join(w for w in re.split(r"[^\w]+", t) if w and w not in _EXTRAS_GENERIC_WORDS)
+
+
+def _extra_query_is_generic(parsed):
+    """Sin título identificable: solo accesorios genéricos, solo números o nada («funda», «2 juegos»)."""
+    if parsed["named_accessories"]:
+        return False
+    return not any(not t.isdigit() for t in parsed["title_tokens"])
+
+
+def _extra_box_matches(parsed, box, allowed_platforms):
+    """La ficha es un juego/accesorio de una plataforma admitida y su nombre corresponde a la consulta."""
+    plat, kind = _cex_category_parts(box.get("category", ""))
+    if kind not in ("juegos", "accesorios") or plat not in allowed_platforms:
+        return False
+    if parsed["is_accessory"] and not parsed["title_tokens"] and kind != "accesorios":
+        return False
+    bname = _normalize_cex_text(box.get("box_name", ""))
+    if re.search(r"\bconsolas?\b|\bconsole\b", bname):
+        return False
+    if parsed["exact"]:
+        return _extras_base_name(bname) == parsed["full_title"]
+    for tok in parsed["title_tokens"]:
+        if not re.search(rf"\b{re.escape(tok)}\b", bname):
+            return False
+    for _, pat in _EXTRAS_NAMED_ACCESSORIES:
+        if re.search(pat, " ".join(parsed["named_accessories"])) and not re.search(pat, bname):
+            return False
+    # Generaciones y variantes: los números del título deben coincidir exactamente (Mario Kart 7 ≠ 8).
+    b_nums = set(re.findall(r"\b\d+\b", _EXTRAS_PLATFORM_WORDS.sub(" ", bname)))
+    q_nums = {t for t in parsed["title_tokens"] if t.isdigit()}
+    if b_nums != q_nums:
+        return False
+    return True
+
+
+def _extra_box_rank(parsed, box):
+    """Valoración prudente: primero las fichas cuyo nombre es exactamente el de la consulta y, entre las
+    válidas, el efectivo más bajo (con caja/sin caja, o varios títulos posibles de una misma saga)."""
+    base = _EXTRAS_PLATFORM_WORDS.sub(" ", _extras_base_name(box.get("box_name", "")))
+    exact_title = [w for w in re.split(r"[^\w]+", base) if w] == parsed["title_tokens"]
+    return (0 if exact_title else 1, float(box.get("cash", 0.0) or 0.0))
+
+
+def evaluate_bundle_cex_bonus(conn, bundled_queries, target=None, main_box=None, model_text="",
+                              radar_id="", hits_fetcher=None) -> dict:
+    """
+    Valora en CeX los extras (juegos y accesorios) que la IA detecta en un lote de consola.
+
+    - Solo fichas de «<plataforma> Juegos/Accesorios»: un juego o accesorio nunca se valora como consola.
+    - Plataformas admitidas: la que nombre la consulta o, si no nombra ninguna, la de la consola del lote
+      y las que esta lee de serie (EXTRAS_COMPATIBLE_PLATFORMS). Sin plataforma conocida no se valora nada.
+    - Se descartan consultas genéricas («2 juegos», «funda»), los accesorios que ya incluye la ficha
+      principal, las consultas repetidas y las fichas ya contadas. Una consulta cuenta varias unidades
+      solo si lo dice expresamente («2x», «x2», «2 unidades»).
+    - Efectivo y vale se suman por separado; nunca se mezclan.
+
+    Devuelve {'extra_cash', 'extra_voucher', 'matched_extras', 'skipped_extras', 'platform'}.
+    `hits_fetcher(conn, query)` sustituye la caché de Algolia (tests y replay sin red).
+    """
+    result = {"extra_cash": 0.0, "extra_voucher": 0.0, "matched_extras": [], "skipped_extras": [], "platform": None}
+    if not bundled_queries or not isinstance(bundled_queries, list):
+        return result
+    rid = (target or {}).get("id", "") if isinstance(target, dict) else (radar_id or "")
+    main_platform = _extras_main_platform(main_box, rid, model_text)
+    result["platform"] = main_platform
+    main_name = _normalize_cex_text((main_box or {}).get("box_name", ""))
+    main_name = re.sub(r"\bsin [a-z]+(?: [a-z]+)?", " ", main_name)
+    included = set(EXTRAS_INCLUDED_WITH_CONSOLE.get(main_platform, ())) if "lite" not in main_name.split() else set()
+    fetch_hits = hits_fetcher if hits_fetcher is not None else _algolia_hits_cached
+
+    seen_queries, seen_boxes = set(), set()
+    total_cash = total_voucher = 0.0
+    queries = [str(q).strip() for q in bundled_queries if str(q).strip()][:BUNDLE_MAX_EXTRAS]
+    for query in queries:
+        def skip(reason):
+            result["skipped_extras"].append({"query": query, "reason": reason})
+        parsed = _parse_extra_query(query)
+        if _extra_query_is_generic(parsed):
+            skip("generic_query")
+            continue
+        if parsed["norm"] in seen_queries:
+            skip("duplicate_query")
+            continue
+        seen_queries.add(parsed["norm"])
+        if parsed["is_accessory"] and (
+            any(a in included for a in parsed["named_accessories"])
+            or any(re.search(rf"\b{re.escape(w)}\b", main_name) for w in parsed["accessory_words"])
+        ):
+            skip("included_with_console")
+            continue
+        if parsed["platform"]:
+            allowed = {parsed["platform"]}
+        elif main_platform:
+            allowed = set(EXTRAS_COMPATIBLE_PLATFORMS.get(main_platform, (main_platform,)))
+        else:
+            skip("unknown_platform")
+            continue
+        search_q = " ".join(parsed["title_tokens"] + parsed["named_accessories"])
+        def _valid(cands):
+            return [b for b in cands if float(b.get("cash", 0) or 0) > 0 and _extra_box_matches(parsed, b, allowed)]
+        try:
+            # Como fetch_cex_live: primero el espejo local; la caché de Algolia solo si allí no hay ficha.
+            valid = _valid(_mirror_candidates(conn, search_q) if conn else [])
+            if not valid:
+                valid = _valid([dict(h) for h in (fetch_hits(conn, search_q) or [])])
+        except Exception as e:
+            print(f"[WARN] Error valorando extra CeX '{query}': {e}")
+            skip("lookup_error")
+            continue
+        if not valid:
+            skip("no_cex_match")
+            continue
+        box = min(valid, key=lambda b: _extra_box_rank(parsed, b))
+        box_key = box.get("box_id") or _normalize_cex_text(box.get("box_name", ""))
+        if box_key in seen_boxes:
+            skip("duplicate_box")
+            continue
+        seen_boxes.add(box_key)
+        qty = parsed["qty"]
+        cash = float(box.get("cash", 0.0) or 0.0)
+        voucher = float(box.get("voucher", 0.0) or 0.0)
+        total_cash += cash * qty
+        total_voucher += voucher * qty
+        result["matched_extras"].append({
+            "query": query, "box_name": str(box.get("box_name") or query), "box_id": str(box.get("box_id") or ""),
+            "category": str(box.get("category") or ""), "qty": qty, "cash": cash, "voucher": voucher,
+            "sell": float(box.get("sell", 0.0) or 0.0),
+        })
+    result["extra_cash"] = round(total_cash, 2)
+    result["extra_voucher"] = round(total_voucher, 2)
+    return result
 
 
 # ==================== DESCARGA Y PROCESADO DE IMÁGENES ====================
@@ -4409,7 +4619,7 @@ def analyze_and_generate_kit(
             f"2. DEFECTOS/ESTAFAS: Pago externo (bizum, virement, wasap), iCloud, drift, avería -> is_valid_deal=false.\n"
             f"3. 3 NIVELES: Pon is_valid_deal=true si es auténtico, funcional y completo (Nivel 1 CeX, Nivel 2 Colchón CeX o Nivel 3 P2P).\n"
             f"4. CEX: 'cex_search_query' con nombre canónico del modelo en fotos.\n"
-            f"5. EXTRAS: 'bundled_games_queries' con juegos/mandos extra (máx 4) o [].\n"
+            f"5. EXTRAS: 'bundled_games_queries' con juegos/mandos extra (máx {BUNDLE_MAX_EXTRAS}) o [].\n"
             f"SALIDA MÍNIMA: Si is_valid_deal=false, rellena solo is_valid_deal, has_defect_or_missing_parts, "
             f"visual_confidence, identified_model y reject_reason (15 palabras como máximo) y deja vacío el resto. "
             f"visual_notes: 25 palabras como máximo. value_add_tip solo si is_valid_deal=true.\n"
@@ -4418,7 +4628,7 @@ def analyze_and_generate_kit(
             f'{{"is_valid_deal": bool, "is_pro_seller": bool, "has_defect_or_missing_parts": bool, '
             f'"missing_original_charger": bool, "includes_original_box": bool, "includes_kit_lens": bool, '
             f'"visual_confidence": "alta"|"media"|"baja", "identified_model": "", "cex_search_query": "", '
-            f'"bundled_games_queries": ["juego o accesorio extra en español, máx 4, o []"], '
+            f'"bundled_games_queries": ["juego o accesorio extra en español, máx {BUNDLE_MAX_EXTRAS}, o []"], '
             f'"visual_notes": "", "reject_reason": "", "estimated_resale_price": int, '
             f'"value_add_tip": ""}}'
         )
@@ -4492,7 +4702,7 @@ def analyze_and_generate_kit(
         if not isinstance(bgq, list):
             parsed_result["bundled_games_queries"] = []
         else:
-            parsed_result["bundled_games_queries"] = [str(q).strip() for q in bgq if str(q).strip()][:4]
+            parsed_result["bundled_games_queries"] = [str(q).strip() for q in bgq if str(q).strip()][:BUNDLE_MAX_EXTRAS]
 
     if parsed_result and isinstance(parsed_result, dict) and not parsed_result.get("_api_error") and conn:
         try:

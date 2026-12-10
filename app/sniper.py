@@ -881,7 +881,12 @@ def main():
                         bundled_q = ai_data.get("bundled_games_queries", [])
                         is_console = (radar_id in CONSOLE_RADAR_IDS) or any(c_id in radar_id for c_id in CONSOLE_RADAR_IDS)
                         if is_console and bundled_q and cex_data and isinstance(cex_data, dict):
-                            bundle_bonus = evaluate_bundle_cex_bonus(conn, bundled_q)
+                            bundle_bonus = evaluate_bundle_cex_bonus(
+                                conn, bundled_q, target=target, main_box=dict(cex_data),
+                                model_text=str(ai_data.get("identified_model") or cex_query)
+                            )
+                            if bundle_bonus.get("skipped_extras"):
+                                ai_data["bundled_skipped"] = bundle_bonus["skipped_extras"]
                             extra_cash = bundle_bonus.get("extra_cash", 0.0)
                             extra_voucher = bundle_bonus.get("extra_voucher", 0.0)
                             matched_extras = bundle_bonus.get("matched_extras", [])
