@@ -26,6 +26,8 @@ from antiban import (
 )
 from logger import setup_logger, log_metric, compute_pipeline_ms
 import evaluation_state as evs
+import listing_classifier as _clf
+from text_rules import ai_mode_off
 import service_health as _svc
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL, PROXY_URL, CONFIG_PATH,
@@ -936,13 +938,24 @@ def main():
                     extra_meta_str = f"{brand} {status_cond}"
                     # FASE 1A: Pre-Filtro sobre título/marca antes de abrir la ficha
                     t["filters"] = time.perf_counter()
-                    if not passes_filters(title, "", base_price, target, global_blacklist, extra_text=extra_meta_str):
-                        ev.reject("filters")
+                    _why = {}
+                    if not passes_filters(title, "", base_price, target, global_blacklist, extra_text=extra_meta_str,
+                                          why=_why):
+                        ev.reject("filters", _why.get("detail", ""), code=_why.get("code"))
                         continue
 
                     if is_duplicate_recent_deal(conn, "VINTED", title, base_price, item_id=item_id,
                                                 seller_id=listing_seller_id(item)):
                         ev.reject("already_alerted")
+                        continue
+
+                    # 4B (F1.4): radar de observación: sin ficha, sin perfil del vendedor y sin IA (cero peticiones
+                    # extra al marketplace y cero llamadas de pago); se anota con la clasificación del título
+                    if ai_mode_off(target):
+                        gate = _clf.scanner_gate(title, "", target, config)
+                        if gate:
+                            ev.outcome["clf"] = gate["clf"]
+                        ev.observe_only("ai_mode off", code="observation")
                         continue
 
                     if vinted.is_in_cooldown():
@@ -986,9 +999,20 @@ def main():
                         continue
 
                     # FASE 1B: Pre-Filtro sobre descripción completa desescapada
-                    if not passes_filters(title, desc, base_price, target, global_blacklist, extra_text=extra_meta_str):
-                        ev.reject("filters_description")
+                    _why = {}
+                    if not passes_filters(title, desc, base_price, target, global_blacklist, extra_text=extra_meta_str,
+                                          why=_why):
+                        ev.reject("filters_description", _why.get("detail", ""), code=_why.get("code"))
                         continue
+
+                    # 4B: clasificador determinista (sombra por defecto)
+                    gate = _clf.scanner_gate(title, desc, target, config)
+                    if gate:
+                        ev.outcome["clf"] = gate["clf"]
+                        if gate["reject"]:
+                            print(f"[VINTED DESCARTADO CLASIFICADOR] {title} ({base_price:.0f}€) -> {gate['code']}")
+                            ev.reject("classifier", gate["code"], code=gate["code"])
+                            continue
 
                     item["platform"] = "VINTED"
                     target_candidates += 1
@@ -1024,7 +1048,14 @@ def main():
                     can_flash = (s_rev >= 2 and (s_rat is not None and s_rat >= 4.0))
 
                     flash_msg = None
-                    if fraud_eval["risk"] < 2 and can_flash and not was_budget_deferred and base_price <= direct_max:
+                    flash_eligible = fraud_eval["risk"] < 2 and can_flash and not was_budget_deferred and base_price <= direct_max
+                    flash_blocked = bool(flash_eligible and gate and gate["flash_filter"] and not gate["flash_ok"])
+                    if flash_eligible:
+                        ev.outcome["flash"] = {"eligible": True, "proposed_ok": gate["flash_ok"] if gate else None,
+                                               "why": gate["flash_why"] if gate else "", "filtered": flash_blocked}
+                    if flash_blocked:
+                        print(f"[VINTED FLASH SUPRIMIDA] {title} ({base_price:.0f}€) -> {gate['flash_why']}")
+                    if flash_eligible and not flash_blocked:
                         print(f"[⚡ FLASH VINTED <80ms] {title} ({base_price:.0f}€) -> Pre-validado por Puerta 0 y Antifraude. Enviando alerta instantánea...")
                         flash_msg = send_flash_discord_alert(
                             platform="VINTED",
@@ -1058,11 +1089,15 @@ def main():
 
                     # PUERTA 1: Criba ultra-ligera por texto (0 fotos, 0 thinking tokens)
                     t["p1"] = time.perf_counter()
-                    ps_decision, ps_reason, ps_conf, from_cache = prescreen_item_text(
-                        "VINTED", title, desc, base_price, landed_cost, target, conn=conn, health_monitor=health_monitor,
-                        item_key=f"VINTED:{item_id}"
-                    )
+                    if gate and gate["bypass"]:  # candidato claro con bypass_prescreen aprobado: sin Puerta 1
+                        ps_decision, ps_reason, ps_conf, from_cache = "proceed", "clf_bypass", "media", False
+                    else:
+                        ps_decision, ps_reason, ps_conf, from_cache = prescreen_item_text(
+                            "VINTED", title, desc, base_price, landed_cost, target, conn=conn, health_monitor=health_monitor,
+                            item_key=f"VINTED:{item_id}"
+                        )
                     t["p1_end"] = time.perf_counter()
+                    ev.outcome["p1"] = {"decision": ps_decision, "cache": bool(from_cache)}
 
                     if ps_decision == "reject":
                         if AI_PRESCREEN_SHADOW_MODE:
@@ -1200,7 +1235,8 @@ def main():
                         continue
 
                     ev.outcome.update(prescreen=ps_decision, identified_model=ai_data.get("identified_model"),
-                                      vision_valid=bool(ai_data.get("is_valid_deal")))
+                                      vision_valid=bool(ai_data.get("is_valid_deal")),
+                                      reuse_shadow=ai_data.get("_reuse_shadow"))
 
                     if not ai_data.get("is_valid_deal", False) or ai_data.get("is_pro_seller", False) or ai_data.get("has_defect_or_missing_parts", False):
                         reason = ai_data.get("reject_reason") or "Descartado en inspección visual IA"

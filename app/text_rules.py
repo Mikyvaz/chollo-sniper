@@ -375,3 +375,9 @@ def reason_class(reason):
         if rx.search(r):
             return name
     return "other"
+
+
+def ai_mode_off(target) -> bool:
+    """4B (F1.4): radar de observación. `ai_mode: "off"` = cero llamadas de pago en cualquier camino
+    (Puerta 1, visión, reintentos, embeddings, respaldos y avisos). Ausente o cualquier otro valor = normal."""
+    return isinstance(target, dict) and str(target.get("ai_mode") or "").strip().lower() == "off"

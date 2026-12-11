@@ -467,6 +467,9 @@ class MigrationTest(unittest.TestCase):
                                            " AND radar_id = ?", (plat, item_id, target["id"])).fetchone()
                         if row and evs.signature_changed(row[0], sig_now):
                             continue  # edición real del anuncio aún sin evaluar por este radar: no es un falso cambio
+                        radar_sig = evs._parse_sig(row[0]) if row else None
+                        if radar_sig and radar_sig[0] == "v2" and radar_sig[1] and radar_sig[1] != evs._h(evs._fold(title)):
+                            continue  # el radar ya evaluó un título editado (huella del mercado aún en formato 4A.1)
                         changed += evs.decide(conn, obs, target).reason == "content_changed"
             print(f"[4A.2] observación parcial sobre {len(touched)} anuncios firmados -> {changed} cambios de contenido")
             self.assertEqual(changed, 0)

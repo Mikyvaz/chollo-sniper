@@ -40,7 +40,7 @@ HTTP_SESSION.mount("http://", _adapter)
 from text_rules import norm as _norm_text, has_token as _has_token, first_token as _first_token, classify_console_listing, redact_secrets as _redact_secrets
 from text_rules import ACCESSORY_TITLE_PREFIXES, GAME_TITLE_PREFIXES, is_game_radar, excluded_title_prefixes
 from text_rules import PC_COMPONENT_WORDS, is_pc_component_radar
-from text_rules import blacklist_reason as _blacklist_reason, prefix_reason as _prefix_reason
+from text_rules import blacklist_reason as _blacklist_reason, prefix_reason as _prefix_reason, ai_mode_off
 from text_rules import CONSOLE_RADAR_IDS, VIDEO_GAME_TITLES_AND_TOKENS  # noqa: F401  (reexportados)
 from text_rules import (anonymize_listing_text as _anonymize_text, learning_features as _learning_features,
                         reason_class as _reason_class, LEARNING_FEATURES_VERSION)
@@ -83,7 +83,13 @@ CONFIG_PATH = os.getenv("CONFIG_PATH", "/app/config.json" if os.path.exists("/ap
 KITS_DIR = os.getenv("KITS_DIR", "/app/kits" if os.path.exists("/app") else "./kits")
 
 # Marca de versión del pipeline: se guarda en cada alerta (alert_context_json). Incrementar en cada despliegue.
-PIPELINE_VERSION = "2026.12.10-iter4a2"
+PIPELINE_VERSION = "2026.12.11-iter4b"
+# 4B: versión de los prompts de IA. Súbela al cambiar el texto del prompt de la Puerta 1 o de la visión: las entradas de
+# caché guardadas con otra versión dejan de reutilizarse (test_cache_versions vigila el texto del prompt).
+PRESCREEN_PROMPT_VERSION = "p1-2026.12.11"
+VISION_PROMPT_VERSION = "vis-v48-2026.12.11"
+PRESCREEN_GEMINI_CHAIN = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
+PRESCREEN_OPENROUTER_CHAIN = ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini")
 
 AI_DAILY_BUDGET_USD, AI_MONTHLY_BUDGET_USD = _acct.budget_limits_from_env()
 AI_PRESCREEN_SHADOW_MODE = os.getenv("AI_PRESCREEN_SHADOW_MODE", "false").strip().lower() in ("true", "1", "yes")
@@ -735,6 +741,18 @@ def init_db(conn=None):
                 c.execute(f"ALTER TABLE ai_cost_log ADD COLUMN {col_name} {col_def};")
             except sqlite3.OperationalError:
                 pass
+
+        # 4B: versión de la respuesta de IA guardada (NULL = anterior a 4B, se sigue sirviendo hasta caducar)
+        for tbl, col_name in (("ai_prescreen_cache", "cache_version"), ("ai_eval_cache", "cache_version"),
+                              ("ai_eval_cache", "ident_key"), ("ai_eval_cache", "radar_id")):
+            try:
+                c.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} TEXT;")
+            except sqlite3.OperationalError:
+                pass
+        try:
+            c.execute("CREATE INDEX IF NOT EXISTS idx_ai_eval_cache_ident ON ai_eval_cache(ident_key)")
+        except sqlite3.OperationalError:
+            pass
 
         embed_cols = [col[1] for col in c.execute("PRAGMA table_info(item_embeddings)").fetchall()]
         if "seller_id" not in embed_cols:
@@ -1767,6 +1785,58 @@ def build_robust_cache_key(radar_id, title, desc, price, img_sig=None, prefix="v
     sig = img_sig or "nosig"
     seed = f"{prefix}_{radar_id}_{norm_title}_{price_bucket}_{norm_desc}_{sig}"
     return hashlib.sha256(seed.encode("utf-8", errors="ignore")).hexdigest()
+
+
+# 4B: qué hace válida una respuesta de IA guardada, separado del anuncio (la clave) y de la economía del radar.
+# Identificación (A): versión del prompt, modelos configurados y lo que el radar le dice a la IA (nombre, tipo, guía,
+# tokens). Los topes, costes y reglas económicas (B) se aplican después y NO entran: cambiar un tope no tira la caché.
+_AI_IDENTITY_FIELDS = ("name", "product_kind", "ai_valuation_guide", "must_contain_any", "exclude_words")
+
+
+def ai_cache_version(kind, target, models=(), extra=""):
+    """Huella corta guardada con cada entrada nueva de ai_prescreen_cache / ai_eval_cache. Una entrada con otra huella
+    no se reutiliza; las anteriores a 4B (NULL) siguen sirviendo hasta caducar a los 7 días: sin invalidación masiva."""
+    t = target if isinstance(target, dict) else {}
+    blob = json.dumps([PRESCREEN_PROMPT_VERSION if kind == "prescreen" else VISION_PROMPT_VERSION,
+                       [str(m) for m in models], {k: t.get(k) for k in _AI_IDENTITY_FIELDS}, str(extra)],
+                      sort_keys=True, ensure_ascii=False, default=str)
+    return kind[:3] + ":" + hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
+
+
+def identification_key(title, desc, img_sig):
+    """Huella del anuncio SIN radar ni precio (título y descripción normalizados + fotos enviadas): permite medir
+    cuántas visiones repiten la misma evidencia tras una rebaja o en otro radar (4B, en sombra)."""
+    seed = f"ident1_{normalize_text_for_cache(title)[:120]}_{normalize_text_for_cache(desc)[:400]}_{img_sig or 'nosig'}"
+    return hashlib.sha256(seed.encode("utf-8", errors="ignore")).hexdigest()
+
+
+def _vision_reuse_shadow(conn, ident_key, radar_id, cache_version):
+    """4B, en sombra: ¿había ya una visión de la MISMA evidencia (título, descripción y fotos) cuya clave solo difiere
+    por el precio o por la referencia CeX («price_change»), o una de otro radar («cross_radar:<id>»)? No reutiliza nada:
+    solo mide si compensaría separar identificación y decisión. None si no hay o no se puede saber."""
+    if not conn or not ident_key:
+        return None
+    try:
+        rows = conn.execute("SELECT radar_id, cache_version FROM ai_eval_cache WHERE ident_key = ? "
+                            "AND evaluated_at >= datetime('now', '-7 days') LIMIT 10", (ident_key,)).fetchall()
+    except sqlite3.Error:
+        return None
+    if any(r[0] == radar_id and r[1] == cache_version for r in rows):
+        return "price_change"
+    other = sorted({r[0] for r in rows if r[0] and r[0] != radar_id})
+    return ("cross_radar:" + other[0]) if other else None
+
+
+def _cache_row(conn, sql_new, sql_old, params):
+    """Lee con las columnas de 4B; si la BD aún no las tiene (contenedor sin init_db), cae a la consulta antigua."""
+    c = conn.cursor()
+    try:
+        c.execute(sql_new, params)
+        return c.fetchone(), True
+    except sqlite3.OperationalError:
+        c.execute(sql_old, params)
+        row = c.fetchone()
+        return ((tuple(row) + (None,)) if row else None), False
 
 
 
@@ -4553,18 +4623,24 @@ def prescreen_item_text(platform, title, description, price, landed_cost, target
     Retorna: (decision, reject_reason, confidence, from_cache)
       decision: 'reject' | 'proceed' | 'unsure'
     """
+    if ai_mode_off(target):  # 4B: los escáneres ya salen antes; defensa en profundidad, sin caché ni llamada
+        return "reject", "ai_mode off (radar de observación)", "alta", False
     if not GEMINI_API_KEY and not OPENROUTER_API_KEY:
         return "proceed", "", "alta", False
 
     radar_id = target.get("id", target.get("name", "")) if isinstance(target, dict) else ""
     cache_key = build_robust_cache_key(radar_id, title, description, price, prefix="prescreen_v2")  # A12-02
+    cache_version = ai_cache_version("prescreen", target, PRESCREEN_GEMINI_CHAIN + PRESCREEN_OPENROUTER_CHAIN,
+                                     extra=_prescreen_not_product_examples(target))
+    has_version_col = True
 
     if conn:
         try:
-            c = conn.cursor()
-            c.execute("SELECT decision, reject_reason, confidence FROM ai_prescreen_cache WHERE cache_key = ?", (cache_key,))
-            row = c.fetchone()
-            if row:
+            row, has_version_col = _cache_row(
+                conn,
+                "SELECT decision, reject_reason, confidence, cache_version FROM ai_prescreen_cache WHERE cache_key = ?",
+                "SELECT decision, reject_reason, confidence FROM ai_prescreen_cache WHERE cache_key = ?", (cache_key,))
+            if row and (row[3] is None or row[3] == cache_version):
                 return row[0], row[1], row[2], True
         except Exception:
             pass
@@ -4597,8 +4673,8 @@ def prescreen_item_text(platform, title, description, price, landed_cost, target
     try:
         res = ai_gateway_call(
             prompt=prompt,
-            candidate_models=["gemini-3.5-flash-lite", "gemini-flash-lite-latest"],
-            openrouter_models=["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"],
+            candidate_models=list(PRESCREEN_GEMINI_CHAIN),
+            openrouter_models=list(PRESCREEN_OPENROUTER_CHAIN),
             max_tokens=150,
             temperature=0.1,
             conn=conn,
@@ -4632,11 +4708,18 @@ def prescreen_item_text(platform, title, description, price, landed_cost, target
         try:
             c = conn.cursor()
             evaluated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            c.execute(
-                """INSERT OR REPLACE INTO ai_prescreen_cache (cache_key, decision, reject_reason, confidence, evaluated_at)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (cache_key, decision, reject_reason, confidence, evaluated_at)
-            )
+            if has_version_col:
+                c.execute(
+                    """INSERT OR REPLACE INTO ai_prescreen_cache (cache_key, decision, reject_reason, confidence, evaluated_at,
+                           cache_version) VALUES (?, ?, ?, ?, ?, ?)""",
+                    (cache_key, decision, reject_reason, confidence, evaluated_at, cache_version)
+                )
+            else:
+                c.execute(
+                    """INSERT OR REPLACE INTO ai_prescreen_cache (cache_key, decision, reject_reason, confidence, evaluated_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (cache_key, decision, reject_reason, confidence, evaluated_at)
+                )
             try:  # F0.2: la caché se purga a los 7 días y no guarda el texto; esto se conserva
                 c.execute(
                     """INSERT INTO prescreen_decisions (cache_key, created_at, platform, radar_id, model, decision,
@@ -5104,6 +5187,8 @@ def analyze_and_generate_kit(
     conn=None, health_monitor=None, extra_meta="", raw_images=None, call_type="vision", pre_cex=None,
     item_key=None
 ):
+    if ai_mode_off(target if isinstance(target, dict) else conn):  # 4B: defensa en profundidad, sin llamada
+        return None
     if not GEMINI_API_KEY and not OPENROUTER_API_KEY:
         print("[ERROR] Falta GEMINI_API_KEY u OPENROUTER_API_KEY.")
         return None
@@ -5149,16 +5234,21 @@ def analyze_and_generate_kit(
     sent_raw = [img for img in (raw_images or [])[:max_imgs_allowed] if img]
     img_sig = _images_signature(sent_raw)
     cache_key = build_robust_cache_key(radar_id, clean_title_str, clean_desc, price, img_sig=img_sig, prefix=cache_prefix)
+    cache_version = ai_cache_version("vision", target, (preferred_gemini, preferred_openrouter),
+                                     extra=f"{target_img_dim}|{call_type}")
+    ident_key = identification_key(clean_title_str, clean_desc, img_sig)
+    has_version_col = True
 
     if conn:
         try:
-            c = conn.cursor()
-            c.execute("SELECT result_json FROM ai_eval_cache WHERE cache_key = ?", (cache_key,))
-            cached_row = c.fetchone()
-            if cached_row:
+            cached_row, has_version_col = _cache_row(
+                conn, "SELECT result_json, cache_version FROM ai_eval_cache WHERE cache_key = ?",
+                "SELECT result_json FROM ai_eval_cache WHERE cache_key = ?", (cache_key,))
+            if cached_row and (cached_row[1] is None or cached_row[1] == cache_version):
                 return json.loads(cached_row[0])
         except Exception:
             pass
+    reuse_shadow = _vision_reuse_shadow(conn, ident_key, radar_id, cache_version) if has_version_col else None
 
     if budget_status == "PAUSED":
         print(f"[BUDGET PAUSA] Presupuesto IA alcanzado ({budget_ratio*100:.0f}%). Análisis aplazado para '{clean_title_str}'")
@@ -5294,13 +5384,24 @@ def analyze_and_generate_kit(
     if parsed_result and isinstance(parsed_result, dict) and not parsed_result.get("_api_error") and conn:
         try:
             c = conn.cursor()
-            c.execute(
-                "INSERT OR REPLACE INTO ai_eval_cache (cache_key, result_json, evaluated_at) VALUES (?, ?, CURRENT_TIMESTAMP)",
-                (cache_key, json.dumps(parsed_result, ensure_ascii=False))
-            )
+            if has_version_col:
+                c.execute(
+                    "INSERT OR REPLACE INTO ai_eval_cache (cache_key, result_json, evaluated_at, cache_version, ident_key,"
+                    " radar_id) VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?, ?)",
+                    (cache_key, json.dumps(parsed_result, ensure_ascii=False), cache_version, ident_key, radar_id)
+                )
+            else:
+                c.execute(
+                    "INSERT OR REPLACE INTO ai_eval_cache (cache_key, result_json, evaluated_at) VALUES (?, ?, CURRENT_TIMESTAMP)",
+                    (cache_key, json.dumps(parsed_result, ensure_ascii=False))
+                )
             conn.commit()
         except Exception:
             pass
+
+    if parsed_result and isinstance(parsed_result, dict) and reuse_shadow and not parsed_result.get("_api_error"):
+        parsed_result["_reuse_shadow"] = reuse_shadow  # después de guardar: no entra en la caché
+        print(f"[VISIÓN REUTILIZABLE EN SOMBRA] {clean_title_str} -> {reuse_shadow}")
 
     if parsed_result and isinstance(parsed_result, dict):
         if parsed_result.get("is_valid_deal") is True and not parsed_result.get("fraud_warning"):

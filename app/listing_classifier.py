@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from text_rules import (norm, has_token, first_token, CONSOLE_RADAR_IDS, VIDEO_GAME_TITLES_AND_TOKENS,
                         is_game_radar, is_pc_component_radar)
 
-RULES_VERSION = "clf-2026.12.10.2"
+RULES_VERSION = "clf-2026.12.11.3"
 
 ACTIONS = ("reject", "advance", "lot", "ask_ai")
 
@@ -256,7 +256,7 @@ def _lot_towards_main(t, id_tokens, kind, strong):
             return bool(m or _QUANTITY.search(t) or body != t)
         if not m:
             return False
-        if body == t and _starts_with_product(t, id_tokens, kind):
+        if _starts_with_product(body, id_tokens, kind):  # «Switch + juegos», «Pack Nintendo Switch + 3 juegos»
             return True
         return _starts_with_product(body[m.end():].strip(), id_tokens, kind)
     if not (m or body != t):
@@ -477,3 +477,36 @@ def flash_verdict(cls):
     if cls.kind == "main_product":
         return True, cls.reason
     return False, "sin_producto_principal"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Punto de entrada de los escáneres (Wallapop y Vinted): una sola llamada, nunca lanza.
+# ---------------------------------------------------------------------------------------------------------------
+_gate_error_logged = False
+
+
+def scanner_gate(title, description, target, config):
+    """Clasifica y dice qué aplicar según la política. Devuelve None si la sombra está apagada o si algo falla
+    (el escáner sigue como sin clasificador). Claves:
+      clf          -> registro para outcome_json (acción, motivo, evidencia, versión de reglas)
+      reject/code  -> rechazar ya, sin Puerta 1 (solo con enforce_reject aplicable)
+      bypass       -> saltar la Puerta 1 (solo con bypass_prescreen aplicable)
+      flash_ok/why -> política propuesta de la flash; flash_filter -> si se aplica de verdad"""
+    global _gate_error_logged
+    try:
+        pol = policy(config)
+        enforce = applies(pol, target, "enforce_reject")
+        bypass = applies(pol, target, "bypass_prescreen")
+        flash_filter = applies(pol, target, "flash_filter")
+        if not (pol.get("shadow") or enforce or bypass or flash_filter):
+            return None
+        cls = classify(title, description, target)
+        ok, why = flash_verdict(cls)
+        return {"clf": cls.as_dict(), "reject": enforce and cls.action == "reject", "code": cls.reason,
+                "bypass": bypass and cls.action == "advance", "flash_ok": ok, "flash_why": why,
+                "flash_filter": flash_filter}
+    except Exception as e:  # el clasificador nunca rompe el embudo
+        if not _gate_error_logged:
+            _gate_error_logged = True
+            print(f"[CLASIFICADOR] error ({type(e).__name__}: {e}); se sigue sin clasificar")
+        return None

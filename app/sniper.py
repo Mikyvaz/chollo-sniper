@@ -23,6 +23,8 @@ from antiban import (
 from http_client import wallapop_client
 from logger import setup_logger, log_metric, compute_pipeline_ms
 import evaluation_state as evs
+import listing_classifier as _clf
+from text_rules import ai_mode_off
 import service_health as _svc
 from core_engine import (
     WEBHOOK_URL, GEMINI_API_KEY, AI_MODEL, AI_ANALYST_MODEL, PROXY_URL, LOCAL_KEYWORDS, CONFIG_PATH,
@@ -612,8 +614,9 @@ def main():
 
                     # FASE 1: Pre-Filtro Determinista (0 tokens, 0 descargas de fotos)
                     t["filters"] = time.perf_counter()
-                    if not passes_filters(title, desc, price, target, global_blacklist):
-                        ev.reject("filters")
+                    _why = {}
+                    if not passes_filters(title, desc, price, target, global_blacklist, why=_why):
+                        ev.reject("filters", _why.get("detail", ""), code=_why.get("code"))
                         continue
 
                     if is_duplicate_recent_deal(conn, "WALLAPOP", title, price, item_id=item_id,
@@ -646,6 +649,20 @@ def main():
                                 continue
                         except Exception:
                             pass
+
+                    # 4B: clasificador determinista (sombra por defecto) y radares de observación (ai_mode: off)
+                    gate = _clf.scanner_gate(title, desc, target, config)
+                    if gate:
+                        ev.outcome["clf"] = gate["clf"]
+                    if ai_mode_off(target):
+                        ev.observe_only("ai_mode off", code="observation")
+                        _emit_pipeline("observed")
+                        continue
+                    if gate and gate["reject"]:
+                        print(f"[WALLAPOP DESCARTADO CLASIFICADOR] {title} ({price:.0f}€) -> {gate['code']}")
+                        ev.reject("classifier", gate["code"], code=gate["code"])
+                        _emit_pipeline("clf_reject")
+                        continue
 
                     is_foreign, country_tag = is_foreign_listing(item, title, desc)
                     shipping_tier = target.get("shipping_tier", "standard")
@@ -696,7 +713,15 @@ def main():
                     can_flash = (seller_reviews >= 2 and (seller_rating is not None and seller_rating >= 4.0))
 
                     direct_max = float(target.get("direct_buy_max_price") or target.get("max_price", 9999))
-                    if fraud_eval["risk"] < 2 and can_flash and not was_budget_deferred and price <= direct_max and (age_days is None or age_days <= 1.0):
+                    flash_eligible = (fraud_eval["risk"] < 2 and can_flash and not was_budget_deferred and price <= direct_max
+                                      and (age_days is None or age_days <= 1.0))
+                    flash_blocked = bool(flash_eligible and gate and gate["flash_filter"] and not gate["flash_ok"])
+                    if flash_eligible:
+                        ev.outcome["flash"] = {"eligible": True, "proposed_ok": gate["flash_ok"] if gate else None,
+                                               "why": gate["flash_why"] if gate else "", "filtered": flash_blocked}
+                    if flash_blocked:
+                        print(f"[WALLAPOP FLASH SUPRIMIDA] {title} ({price:.0f}€) -> {gate['flash_why']}")
+                    if flash_eligible and not flash_blocked:
                         print(f"[⚡ FLASH WALLAPOP <80ms] {title} ({price:.0f}€) -> Pre-validado por Puerta 0 y Antifraude (Vendedor: {seller_reviews} revs / {seller_rating}⭐). Enviando alerta instantánea...")
                         flash_msg = send_flash_discord_alert(
                             platform="WALLAPOP",
@@ -730,11 +755,15 @@ def main():
 
                     # PUERTA 1: Criba ultra-ligera por texto (0 imágenes, 0 thinking tokens)
                     t["p1"] = time.perf_counter()
-                    ps_decision, ps_reason, ps_conf, from_cache = prescreen_item_text(
-                        "WALLAPOP", title, desc, price, landed_cost, target, conn=conn, health_monitor=health_monitor,
-                        item_key=f"WALLAPOP:{item_id}"
-                    )
+                    if gate and gate["bypass"]:  # candidato claro con bypass_prescreen aprobado: sin Puerta 1
+                        ps_decision, ps_reason, ps_conf, from_cache = "proceed", "clf_bypass", "media", False
+                    else:
+                        ps_decision, ps_reason, ps_conf, from_cache = prescreen_item_text(
+                            "WALLAPOP", title, desc, price, landed_cost, target, conn=conn, health_monitor=health_monitor,
+                            item_key=f"WALLAPOP:{item_id}"
+                        )
                     t["p1_end"] = time.perf_counter()
+                    ev.outcome["p1"] = {"decision": ps_decision, "cache": bool(from_cache)}
 
                     if ps_decision == "reject":
                         if AI_PRESCREEN_SHADOW_MODE:
@@ -867,7 +896,8 @@ def main():
                         continue
 
                     ev.outcome.update(prescreen=ps_decision, identified_model=ai_data.get("identified_model"),
-                                      vision_valid=bool(ai_data.get("is_valid_deal")))
+                                      vision_valid=bool(ai_data.get("is_valid_deal")),
+                                      reuse_shadow=ai_data.get("_reuse_shadow"))
 
                     # Descarte rápido antes de consultar CeX si la IA ya detectó que no es válido
                     if not ai_data.get("is_valid_deal", False) or ai_data.get("is_pro_seller", False) or ai_data.get("has_defect_or_missing_parts", False):
