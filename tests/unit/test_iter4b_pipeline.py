@@ -283,18 +283,31 @@ class TestCacheVersions(unittest.TestCase):
         dropped = self.vision(t, 80)  # rebaja: otra clave de precio; la identificación sería reutilizable
         self.assertEqual(self.calls, 2)
         self.assertEqual(dropped.get("_reuse_shadow"), "price_change")
-        other = self.vision(dict(t, id="switch_oled"), 100)  # otro radar: candidato, nunca se reutiliza solo
+        other = self.vision(dict(t, id="switch_oled"), 100)  # otro radar compatible: candidato, no se reutiliza
         self.assertTrue(str(other.get("_reuse_shadow", "")).startswith("cross_radar:"))
+        self.assertEqual(self.calls, 3)
+        game = self.vision(dict(T["pokemon_ds_gba"]), 100)  # radar incompatible (juegos): ni siquiera candidato
+        self.assertNotIn("_reuse_shadow", game)
+        self.calls -= 1
         stored = [json.loads(r[0]) for r in self.conn.execute("SELECT result_json FROM ai_eval_cache")]
         self.assertFalse(any("_reuse_shadow" in r for r in stored))  # la medida no se guarda en la caché
         self.conn.execute("UPDATE ai_eval_cache SET cache_version = 'vis:otra'")
         self.vision(t, 100)
         self.assertEqual(self.calls, 4)  # otra versión (modelo, prompt, guía): no se reutiliza
 
+    def test_version_estable_con_presupuesto_degradado(self):
+        t = T["switch_std_lite"]
+        self.vision(t, 100)
+        with mock.patch.object(ce, "check_ai_budget_status", return_value=("DEGRADED", 0.9)):
+            self.vision(t, 100)
+        self.assertEqual(self.calls, 1)  # un DEGRADED pasajero no vacía la caché de visión
+
     def test_identificacion_no_depende_del_precio_ni_del_radar(self):
         a = ce.identification_key("Switch Lite", "desc", "sig")
         self.assertEqual(a, ce.identification_key("Switch  LITE", "desc", "sig"))
         self.assertNotEqual(a, ce.identification_key("Switch Lite", "desc", "otra_foto"))
+        self.assertNotEqual(ce.identification_key("Pokemon Perla", "", "s", kind="game"),
+                            ce.identification_key("Pokemon Perla", "", "s", kind="console"))
 
     def test_guardia_de_prompts(self):
         """Si cambias el texto de un prompt de IA, sube PRESCREEN_PROMPT_VERSION / VISION_PROMPT_VERSION y actualiza

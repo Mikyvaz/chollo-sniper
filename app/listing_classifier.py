@@ -465,7 +465,7 @@ def applies(pol, target, flag):
 def flash_verdict(cls):
     """Política propuesta de la alerta flash (antes de la IA): (permitida, motivo).
 
-    Sale solo si el texto apunta al producto principal: candidato claro o lote con el producto. Un rechazo
+    Sale solo si el texto apunta al producto principal: candidato claro o (posible) lote con el producto. Un rechazo
     (accesorio, juego, embalaje...) o un título sin señal del producto se suprime con su motivo. No retrasa nada:
     no llama a la IA. La alerta final no depende de esto."""
     if cls is None:
@@ -474,7 +474,7 @@ def flash_verdict(cls):
         return False, cls.reason
     if cls.action in ("advance", "lot"):
         return True, cls.reason
-    if cls.kind == "main_product":
+    if cls.kind in ("main_product", "lot"):  # posible lote con el producto: la flash solo adelanta; decide la IA
         return True, cls.reason
     return False, "sin_producto_principal"
 

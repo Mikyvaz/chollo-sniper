@@ -41,6 +41,7 @@ from text_rules import norm as _norm_text, has_token as _has_token, first_token 
 from text_rules import ACCESSORY_TITLE_PREFIXES, GAME_TITLE_PREFIXES, is_game_radar, excluded_title_prefixes
 from text_rules import PC_COMPONENT_WORDS, is_pc_component_radar
 from text_rules import blacklist_reason as _blacklist_reason, prefix_reason as _prefix_reason, ai_mode_off
+from listing_classifier import radar_kind as _radar_kind
 from text_rules import CONSOLE_RADAR_IDS, VIDEO_GAME_TITLES_AND_TOKENS  # noqa: F401  (reexportados)
 from text_rules import (anonymize_listing_text as _anonymize_text, learning_features as _learning_features,
                         reason_class as _reason_class, LEARNING_FEATURES_VERSION)
@@ -1803,10 +1804,12 @@ def ai_cache_version(kind, target, models=(), extra=""):
     return kind[:3] + ":" + hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
 
 
-def identification_key(title, desc, img_sig):
-    """Huella del anuncio SIN radar ni precio (título y descripción normalizados + fotos enviadas): permite medir
-    cuántas visiones repiten la misma evidencia tras una rebaja o en otro radar (4B, en sombra)."""
-    seed = f"ident1_{normalize_text_for_cache(title)[:120]}_{normalize_text_for_cache(desc)[:400]}_{img_sig or 'nosig'}"
+def identification_key(title, desc, img_sig, kind=""):
+    """Huella del anuncio SIN radar ni precio (título y descripción normalizados + fotos enviadas) dentro de un tipo
+    de radar (consola, juego, componente, otro): mide cuántas visiones repiten la misma evidencia tras una rebaja o
+    en otro radar COMPATIBLE (mismo tipo: un radar de juegos nunca cuenta para uno de consolas). 4B, en sombra."""
+    seed = (f"ident1_{kind}_{normalize_text_for_cache(title)[:120]}_{normalize_text_for_cache(desc)[:400]}_"
+            f"{img_sig or 'nosig'}")
     return hashlib.sha256(seed.encode("utf-8", errors="ignore")).hexdigest()
 
 
@@ -5234,9 +5237,13 @@ def analyze_and_generate_kit(
     sent_raw = [img for img in (raw_images or [])[:max_imgs_allowed] if img]
     img_sig = _images_signature(sent_raw)
     cache_key = build_robust_cache_key(radar_id, clean_title_str, clean_desc, price, img_sig=img_sig, prefix=cache_prefix)
-    cache_version = ai_cache_version("vision", target, (preferred_gemini, preferred_openrouter),
-                                     extra=f"{target_img_dim}|{call_type}")
-    ident_key = identification_key(clean_title_str, clean_desc, img_sig)
+    # La versión sale de la configuración normal (sin el ajuste por presupuesto): un DEGRADED pasajero no debe
+    # vaciar la caché de visión justo cuando el presupuesto aprieta. Los reintentos ya se separan por img_sig.
+    norm_gemini, norm_openrouter = select_multimodal_model(price, clean_title_str, clean_desc, target=target,
+                                                           budget_status="NORMAL")
+    norm_dim = resolve_image_max_dim(is_lite="lite" in str(norm_gemini).lower(), budget_status="NORMAL")
+    cache_version = ai_cache_version("vision", target, (norm_gemini, norm_openrouter), extra=str(norm_dim))
+    ident_key = identification_key(clean_title_str, clean_desc, img_sig, kind=_radar_kind(target))
     has_version_col = True
 
     if conn:

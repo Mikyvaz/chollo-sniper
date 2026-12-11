@@ -128,9 +128,11 @@ class TestContract(unittest.TestCase):
         self.assertTrue(lc.flash_verdict(lc.classify("Consola Nintendo Switch Lite", "", T["switch_std_lite"]))[0])
         self.assertTrue(lc.flash_verdict(lc.classify("Consola Nintendo Switch + 3 juegos", "",
                                                      T["switch_std_lite"]))[0])  # lote con la consola: sale
-        # sin «consola» ni modelo no hay evidencia fuerte: la IA decide y la flash espera
-        self.assertFalse(lc.flash_verdict(lc.classify("Pack Nintendo Switch + 3 juegos", "",
-                                                      T["switch_std_lite"]))[0])
+        # posible lote con la consola (sin «consola» en el título): la IA decide, pero la flash no se suprime
+        self.assertEqual(lc.flash_verdict(lc.classify("Pack Nintendo Switch + 3 juegos", "", T["switch_std_lite"])),
+                         (True, "possible_lot"))
+        self.assertEqual(lc.flash_verdict(lc.classify("Vendo cosas de Nintendo", "", T["switch_std_lite"])),
+                         (False, "sin_producto_principal"))
         self.assertEqual(lc.flash_verdict(None), (True, "sin_clasificar"))
 
 
