@@ -1,6 +1,6 @@
 """F0.3: ninguna llamada de pago a un proveedor de IA fuera de ai_gateway_call (recorre el AST de app/ y tools/).
-La única excepción explícita es tools/ab_image_resolution.py (A/B de resolución: presupuesto y log_ai_cost propios,
-solo con --live y aprobación) y las URL de documentación de precios de ai_accounting.py."""
+Sin excepciones de herramientas (5A: tools/vision_eval.py usa el gateway en modo estricto, que sustituye al A/B
+de resolución con REST propio); solo las URL de documentación de precios de ai_accounting.py."""
 import ast
 import os
 import unittest
@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 PROVIDER_MARKERS = ("generativelanguage.googleapis.com", "openrouter.ai/api", "api.openai.com", "aiplatform.googleapis",
                     ":generateContent", ":embedContent", ":batchEmbedContents", "chat/completions")
 # ai_accounting.py solo contiene las URL de las páginas de precios (fuente de cada tarifa), no hace llamadas.
-ALLOWED = {("app/core_engine.py", "ai_gateway_call"), ("tools/ab_image_resolution.py", "*"),
+ALLOWED = {("app/core_engine.py", "ai_gateway_call"),
            ("app/ai_accounting.py", "<módulo>")}
 
 

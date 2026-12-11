@@ -28,10 +28,10 @@ activa (ver `policy`). La activación es reversible sin desplegar.
 import re
 from dataclasses import dataclass, field
 
-from text_rules import (norm, has_token, first_token, CONSOLE_RADAR_IDS, VIDEO_GAME_TITLES_AND_TOKENS,
+from text_rules import (norm, has_token, first_token, NEG_CUE, CONSOLE_RADAR_IDS, VIDEO_GAME_TITLES_AND_TOKENS,
                         is_game_radar, is_pc_component_radar)
 
-RULES_VERSION = "clf-2026.12.11.3"
+RULES_VERSION = "clf-2026.12.11.4"
 
 ACTIONS = ("reject", "advance", "lot", "ask_ai")
 
@@ -303,8 +303,84 @@ def _desc_signals(d):
     return sig
 
 
+# 5A: inclusión EXPLÍCITA del producto principal en la descripción («Incluye consola PSP 3000 y 5 juegos»,
+# «Consola incluida»). Contradice un rechazo por el título (funda, caja vacía, juego): se deriva a la IA. Solo verbos o
+# participios de inclusión: «compatible con la consola», «funda para consola PSP 3000» o «no incluye consola» no
+# cuentan, y una plataforma sola («incluye 2 juegos de Switch») tampoco en un radar de consolas.
+_INCL_BEFORE = re.compile(
+    r"\b(incluye|incluyen|incluyo|incluimos|se incluye|incluido|incluida|incluidos|incluidas|viene con|vienen con|"
+    r"se vende con|se venden con|va con|lleva|trae|junto con|junto a|inclut|inclus|incluse|comprend|comprenant|"
+    r"include|includes|including|included|comes with|inclui|incluindo|vem com|incluso|inclusa|compreso|compresa|"
+    r"comprende|insieme a|inklusive|inkl|enthalt)\b")
+_INCL_AFTER = re.compile(r"^\s*(?:[a-z0-9]+\s+){0,2}?(incluid[oa]s?|inclus[ea]?s?|incluso|inclusa|included|"
+                         r"compres[oa]|enthalten)\b")
+_INCL_BLOCK = re.compile(r"\b(para|pour|per|for|compatible|compatibile|kompatibel|fur|sin|no|ni|sans|pas|senza|non|"
+                         r"without|not|nicht|kein[e]?)\b")
+_GAME_NOUN = re.compile(r"\b(juegos?|videojuegos?|cartuchos?|cartouches?|jeux?|giochi|gioco|cartucc[ei]a?|games?|"
+                        r"cartridges?|jogos?|spiele)\b")
+# Rechazos por el título que la inclusión explícita del producto en la descripción puede contradecir. No: defectuoso,
+# pirata ni anuncio de búsqueda (la descripción no los desmiente).
+_OVERRIDABLE = frozenset({"accessory", "empty_box", "loose_game", "category_mismatch"})
+
+
+def _main_noun_matches(clause, kind, ids):
+    """Menciones del producto principal en una cláusula: en consolas solo la palabra «consola» o un código de modelo
+    (la plataforma sola la nombran también accesorios y juegos); en juegos, «juego/cartucho» o un token del radar; en el
+    resto, los tokens del radar."""
+    if kind == "console":
+        return list(_STRONG_CONSOLE.finditer(clause))
+    found = list(_GAME_NOUN.finditer(clause)) if kind == "game" else []
+    for tok in ids:
+        n = norm(tok).strip()
+        if n:
+            found += list(re.finditer(r"(?<!\w)" + re.escape(n) + r"(?!\w)", clause))
+    return sorted(found, key=lambda m: m.start())
+
+
+def main_product_included(description, kind, ids):
+    """Evidencia («incluye consola», «consola incluida») de que el anuncio INCLUYE el producto principal según la
+    descripción, o None. Por cláusulas (la puntuación corta), con verbo o participio a ≤ 3 palabras del producto, sin
+    negación ni «para/compatible» entre medias."""
+    d = norm(description or "")[:1500]
+    if not d.strip():
+        return None
+    for clause in re.split(r"[.;:!?\n]+", d):
+        clause = re.sub(r"[\-_/|–—()\[\]\"“”«»,]+", " ", clause)
+        clause = re.sub(r"\s+", " ", clause).strip()
+        if not clause:
+            continue
+        for m in _main_noun_matches(clause, kind, ids):
+            pre_words = clause[:m.start()].split()[-4:]
+            pre = " ".join(pre_words)
+            v = None
+            for v in _INCL_BEFORE.finditer(pre):
+                pass  # el verbo más cercano al producto
+            if v is not None:
+                between = pre[v.end():]
+                if not _INCL_BLOCK.search(between) and not NEG_CUE.search(" ".join(pre[:v.start()].split()[-2:])):
+                    return f"{v.group(1)} {m.group(0)}"
+            a = _INCL_AFTER.match(clause[m.end():])
+            if a and not _INCL_BLOCK.search(clause[m.end():m.end() + a.start(1)]) \
+                    and not NEG_CUE.search(" ".join(pre_words[-2:])):
+                return f"{m.group(0)} {a.group(1)}"
+    return None
+
+
 def classify(title, description="", target=None) -> Classification:
-    """Clasifica un anuncio para el radar `target` (dict de config.json). Puro y determinista."""
+    """Clasifica un anuncio para el radar `target` (dict de config.json). Puro y determinista.
+
+    5A: si el título llevaría a un rechazo (accesorio, embalaje, juego, categoría) pero la descripción dice
+    explícitamente que el producto principal va incluido, la evidencia es contradictoria y decide la IA."""
+    c = _classify_text(title, description, target)
+    if c.action == "reject" and c.reason in _OVERRIDABLE and description:
+        inc = main_product_included(description, c.radar_kind, _identity_tokens(target))
+        if inc:
+            return Classification("ask_ai", "lot", "main_product_in_description", c.radar_kind,
+                                  tuple(c.evidence[:1]) + (("description", inc),))
+    return c
+
+
+def _classify_text(title, description="", target=None) -> Classification:
     kind = radar_kind(target)
     t = _prepare(title)
     d = _prepare(description or "")[:1500]
@@ -327,6 +403,10 @@ def classify(title, description="", target=None) -> Classification:
 
     m = _EMPTY_BOX.search(t)
     if m and has_token(t, m.group(0)):
+        # 5A: «PSP con 5 juegos y caja vacía», «Nintendo Switch con caja vacía de Mario»: el título empieza por el
+        # producto y la caja vacía va detrás de un conector de lote: puede ser un extra del lote, no el embalaje solo
+        if (strong or _starts_with_product(t, ids, kind)) and _LOT_WORD.search(t[:m.start()]):
+            return out("ask_ai", "lot", "possible_lot", ("title", "producto + " + m.group(0)))
         return out("reject", "empty_box", "empty_box", ("title", m.group(0)))
     if _BOX_HEAD.search(t) and not strong and not lot_main and kind != "pc_component":
         return out("reject", "empty_box", "empty_box", ("title", _BOX_HEAD.search(t).group(1)))

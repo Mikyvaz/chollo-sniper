@@ -86,6 +86,62 @@ class TestOtherRadars(unittest.TestCase):
         self.assertNotEqual(act("personal_gpus", "Tarjeta Gráfica Asus GTX 1660 Super 6GB")[0], "reject")
 
 
+# 5A · MUESTRAS DE AJUSTE (no de validación): los cuatro falsos rechazos sintéticos de la revisión externa y los
+# controles escritos para la regla. Se usaron para modificar las reglas (clf-2026.12.11.4), así que no miden su
+# acierto: la validación es la muestra humana de 4B (generada con .3 y nunca usada para ajustar) y los periodos
+# limpios futuros.
+AJUSTE_5A_DERIVAR = (
+    ("psp_consoles", "Funda PSP", "Incluye consola PSP 3000 y 5 juegos."),
+    ("switch_std_lite", "Funda Nintendo Switch", "Incluye consola Nintendo Switch Lite y 5 juegos."),
+    ("switch_std_lite", "Nintendo Switch con caja vacía de Mario", "Consola incluida."),
+    ("psp_consoles", "PSP con 5 juegos y caja vacía", "Consola incluida."),
+)
+AJUSTE_5A_RECHAZAR = (
+    ("psp_consoles", "Funda PSP", "", "accessory"),
+    ("psp_consoles", "Funda PSP", "Funda para PSP 3000, no incluye consola.", "accessory"),
+    ("psp_consoles", "Funda PSP", "Funda para consola PSP 3000 en buen estado.", "accessory"),
+    ("switch_std_lite", "Funda Nintendo Switch", "Sin consola, solo la funda.", "accessory"),
+    ("switch_std_lite", "Funda Nintendo Switch", "Incluye 2 juegos de Switch.", "accessory"),
+    ("switch_std_lite", "Funda Nintendo Switch", "Compatible con la consola Nintendo Switch Lite.", "accessory"),
+    ("switch_std_lite", "Caja vacía Nintendo Switch", "Solo la caja, consola no incluida.", "empty_box"),
+    ("switch_std_lite", "Nintendo Switch caja vacía", "", "empty_box"),
+    ("psp_consoles", "Caja vacía PSP 3000", "Consola no incluida.", "empty_box"),
+    ("switch_std_lite", "Mario Kart 8 Deluxe Nintendo Switch", "Juego en perfecto estado, incluye caja.", "loose_game"),
+)
+
+
+class TestRevision5A(unittest.TestCase):
+    def test_inclusion_explicita_del_producto_deriva_a_la_ia(self):
+        for radar, title, desc in AJUSTE_5A_DERIVAR:
+            c = lc.classify(title, desc, T[radar])
+            self.assertEqual(c.action, "ask_ai", (title, desc))
+            self.assertEqual(c.kind, "lot", (title, desc))
+            self.assertTrue(c.evidence, (title, desc))
+
+    def test_accesorios_y_cajas_inequivocos_siguen_rechazandose(self):
+        for radar, title, desc, reason in AJUSTE_5A_RECHAZAR:
+            self.assertEqual(act(radar, title, desc), ("reject", reason), (title, desc))
+
+    def test_lo_que_la_descripcion_no_desmiente_sigue_rechazado(self):
+        # roto, pirata y búsqueda no se derivan aunque la descripción diga «consola incluida»
+        self.assertEqual(act("psp_consoles", "PSP 3004 para piezas", "Consola incluida."), ("reject", "defective"))
+        self.assertEqual(act("switch_std_lite", "Busco Nintendo Switch Lite", "Con la consola incluida."),
+                         ("reject", "wanted_ad"))
+
+    def test_solo_titulo_sin_cambios(self):
+        # sin descripción, la regla nueva del título solo afecta a «producto + conector + caja vacía»
+        self.assertEqual(act("switch_oled", "Caja vacía Nintendo Switch OLED"), ("reject", "empty_box"))
+        self.assertEqual(act("switch_std_lite", "Nintendo Switch con caja vacía")[0], "ask_ai")
+        self.assertEqual(act("switch_std_lite", "Funda Nintendo Switch Lite"), ("reject", "accessory"))
+
+    def test_politica_sigue_apagada(self):
+        pol = lc.policy(CFG)
+        self.assertFalse(pol["enforce_reject"] or pol["bypass_prescreen"])
+        g = lc.scanner_gate("Funda PSP", "Incluye consola PSP 3000 y 5 juegos.", T["psp_consoles"], CFG)
+        self.assertEqual(g["clf"]["action"], "ask_ai")
+        self.assertFalse(g["reject"] or g["bypass"])
+
+
 class TestContract(unittest.TestCase):
     def test_determinista_con_version_y_evidencia_sin_puntuacion(self):
         a = lc.classify("Funda Nintendo Switch Lite", "", T["switch_std_lite"]).as_dict()

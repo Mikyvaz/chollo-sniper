@@ -80,7 +80,8 @@ class TariffLookupTest(unittest.TestCase):
         for t in acct.TARIFFS:
             self.assertTrue(t.source.startswith("https://"), t)
             self.assertRegex(t.valid_from, r"^\d{4}-\d{2}-\d{2}$")
-            self.assertEqual(t.verified_at, acct.PRICING_VERIFIED_AT)
+            self.assertRegex(t.verified_at, r"^\d{4}-\d{2}-\d{2}$")
+            self.assertGreaterEqual(t.verified_at, acct.PRICING_VERIFIED_AT, t)  # 5A: Qwen verificadas el 11/12
         ids = [(t.provider, t.model, t.valid_from) for t in acct.TARIFFS]
         self.assertEqual(len(ids), len(set(ids)))
 

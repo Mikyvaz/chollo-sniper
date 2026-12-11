@@ -84,7 +84,7 @@ CONFIG_PATH = os.getenv("CONFIG_PATH", "/app/config.json" if os.path.exists("/ap
 KITS_DIR = os.getenv("KITS_DIR", "/app/kits" if os.path.exists("/app") else "./kits")
 
 # Marca de versión del pipeline: se guarda en cada alerta (alert_context_json). Incrementar en cada despliegue.
-PIPELINE_VERSION = "2026.12.11-iter4b"
+PIPELINE_VERSION = "2026.12.11-iter5a"
 # 4B: versión de los prompts de IA. Súbela al cambiar el texto del prompt de la Puerta 1 o de la visión: las entradas de
 # caché guardadas con otra versión dejan de reutilizarse (test_cache_versions vigila el texto del prompt).
 PRESCREEN_PROMPT_VERSION = "p1-2026.12.11"
@@ -1312,6 +1312,49 @@ def repair_and_parse_json(raw_text: str, schema_defaults: dict = None):
     return parsed
 
 
+PROMPT_CACHE_KEY_VERSION = 2
+
+
+def _sha256_text(s):
+    return hashlib.sha256((s or "").encode("utf-8")).hexdigest()
+
+
+def prompt_cache_key(call_type, prompt, images_b64=None, gemini_models=(), openrouter_models=(),
+                     schema_defaults=None, max_tokens=None, temperature=None, namespace="", context=""):
+    """5A: clave de `ai_prompt_cache` (v2). Antes: tipo + prompt + 128 caracteres de cabeza y cola de cada foto, sin
+    modelo ni proveedor: una respuesta de un modelo podía servirse a otro. Ahora entran la cadena SOLICITADA con su
+    proveedor y en orden (`gemini:<id>`, `openrouter:<id>`), la huella SHA-256 del base64 COMPLETO de cada foto (la
+    resolución, el recorte y la calidad cambian los bytes), el esquema, `max_tokens`, la temperatura, el espacio de
+    nombres (evaluaciones) y un contexto libre (p. ej. la configuración de imagen). El modelo que respondió de verdad
+    se guarda en la fila (`model`) y en `ai_cost_log` (`model_resolved`)."""
+    spec = {
+        "v": PROMPT_CACHE_KEY_VERSION, "ns": namespace or "", "ctx": context or "", "call_type": call_type or "general",
+        "prompt": _sha256_text(prompt),
+        "images": [hashlib.sha256(img.encode("ascii", errors="ignore")).hexdigest()
+                   for img in (images_b64 or []) if isinstance(img, str)],
+        "models": [f"gemini:{m}" for m in (gemini_models or [])] + [f"openrouter:{m}" for m in (openrouter_models or [])],
+        "schema": _sha256_text(json.dumps(schema_defaults, sort_keys=True, ensure_ascii=False)) if schema_defaults else None,
+        "max_tokens": int(max_tokens) if max_tokens is not None else None,
+        "temperature": round(float(temperature), 4) if temperature is not None else None,
+    }
+    return "v2:" + _sha256_text(json.dumps(spec, sort_keys=True))
+
+
+def _legacy_prompt_cache_key(call_type, prompt, images_b64):
+    """Clave anterior a 5A (sin modelo; foto por cabeza, cola y longitud). Solo se LEE, y solo si la fila la respondió
+    un modelo de la cadena pedida: así no se invalida de golpe el histórico (caduca a los 7 días)."""
+    hasher = hashlib.sha256()
+    hasher.update((call_type or "general").encode("utf-8"))
+    hasher.update(b"::")
+    hasher.update(prompt.encode("utf-8"))
+    for img in (images_b64 or []):
+        if isinstance(img, str):
+            hasher.update(img[:128].encode("ascii", errors="ignore"))
+            hasher.update(img[-128:].encode("ascii", errors="ignore"))
+            hasher.update(str(len(img)).encode("ascii"))
+    return hasher.hexdigest()
+
+
 def ai_gateway_call(
     prompt: str,
     images_b64: list = None,
@@ -1327,7 +1370,13 @@ def ai_gateway_call(
     enforce_budget: bool = True,
     schema_defaults: dict = None,
     deadline_s: float = None,
-    item_key: str = None
+    item_key: str = None,
+    cache_mode: str = "default",
+    cache_namespace: str = "",
+    cache_context: str = "",
+    strict_models: bool = False,
+    request_id: str = None,
+    meta: dict = None,
 ):
     """
     AI Gateway Centralizado con Cortafuegos de Presupuesto (CORRECION_FALLOS.md 3.1 & 2.4 & 3.2):
@@ -1342,9 +1391,35 @@ def ai_gateway_call(
     7. Schema Validation con Fallback: Asegura esquema completo con valores por defecto ante respuestas parciales.
     8. F0.3: cada intento (éxito, truncado, error HTTP, timeout) queda en ai_cost_log con request_id, número de
        intento, latencia, modelo resuelto por el proveedor, estado del coste y anuncio (item_key).
+    9. 5A, solo para evaluaciones (producción no los pasa y se comporta igual):
+       - cache_mode="off": ni lee ni escribe `ai_prompt_cache`. `cache_namespace` aísla las claves y exige que la fila
+         la respondiera el modelo pedido; `cache_context` añade la configuración (resolución, recorte…).
+       - strict_models=True: solo los modelos pasados, en ese orden, sin cadena por defecto, sin respaldos implícitos
+         y sin saltar los «3.8»; un modelo con el cortacircuitos abierto no se sustituye: queda en `meta["errors"]`.
+       - request_id: identificador propio de los intentos en ai_cost_log; `meta` (dict) recibe request_id, estado de
+         la caché, modelo y proveedor que respondieron, modelo resuelto y errores.
     """
+    meta = meta if isinstance(meta, dict) else {}
+    if cache_mode not in ("default", "off"):
+        raise ValueError(f"cache_mode desconocido: {cache_mode!r}")
     if not prompt:
         return dict(schema_defaults) if schema_defaults else None
+    # Cadena solicitada (antes se resolvía dentro del semáforo; ahora forma parte de la clave de la caché)
+    if strict_models:
+        candidate_models = list(candidate_models or [])
+        openrouter_models = list(openrouter_models or [])
+        if not (candidate_models or openrouter_models):
+            raise ValueError("strict_models exige al menos un modelo explícito")
+    elif not candidate_models:
+        candidate_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+        if openrouter_models is None:
+            openrouter_models = ["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"]
+    elif openrouter_models is None:
+        openrouter_models = []
+    requested_chain = list(candidate_models) + list(openrouter_models)
+    request_id = str(request_id) if request_id else uuid.uuid4().hex[:12]
+    meta.update(request_id=request_id, cache="off" if cache_mode == "off" else "miss", requested=requested_chain,
+                model_used=None, provider_used=None, model_resolved=None, errors=[])
 
     # Un único reloj incluye la espera de concurrencia y todos los proveedores.
     deadline = time.monotonic() + float(deadline_s if deadline_s is not None else
@@ -1370,28 +1445,28 @@ def ai_gateway_call(
             original_busy_timeout = (30000 if close_conn_after else
                                      active_conn.execute("PRAGMA busy_timeout").fetchone()[0])
             _limit_ai_db_wait(active_conn, deadline)
-        # 1. Caché Local SHA-256 (Tier 2 - Nivel Prompt Exacto)
-        hasher = hashlib.sha256()
-        hasher.update((call_type or "general").encode("utf-8"))
-        hasher.update(b"::")
-        hasher.update(prompt.encode("utf-8"))
-        if images_b64:
-            for img in images_b64:
-                if isinstance(img, str):
-                    hasher.update(img[:128].encode("ascii", errors="ignore"))
-                    hasher.update(img[-128:].encode("ascii", errors="ignore"))
-                    hasher.update(str(len(img)).encode("ascii"))
-        prompt_hash = hasher.hexdigest()
+        # 1. Caché local (Tier 2 - prompt exacto). 5A: clave v2 con la cadena de modelos y la huella completa de las
+        # fotos; las filas antiguas solo se leen si las respondió un modelo de la cadena pedida.
+        prompt_hash = prompt_cache_key(call_type, prompt, images_b64, candidate_models, openrouter_models,
+                                       schema_defaults, max_tokens, temperature, cache_namespace, cache_context)
+        lookups = [(prompt_hash, bool(cache_namespace) or strict_models)]
+        if not cache_namespace and not strict_models:
+            lookups.append((_legacy_prompt_cache_key(call_type, prompt, images_b64), True))
 
-        if active_conn:
+        if active_conn and cache_mode != "off":
             try:
                 _limit_ai_db_wait(active_conn, deadline)
                 c = active_conn.cursor()
-                c.execute("SELECT result_json FROM ai_prompt_cache WHERE prompt_hash = ?", (prompt_hash,))
-                cached_row = c.fetchone()
-                if cached_row and cached_row[0]:
+                for key, must_match_model in lookups:
+                    c.execute("SELECT result_json, model FROM ai_prompt_cache WHERE prompt_hash = ?", (key,))
+                    cached_row = c.fetchone()
+                    if not (cached_row and cached_row[0]):
+                        continue
+                    if must_match_model and cached_row[1] not in requested_chain:
+                        continue  # una respuesta de otro modelo nunca cuenta como de este
                     cached_data = repair_and_parse_json(cached_row[0], schema_defaults=schema_defaults)
                     if cached_data is not None:
+                        meta.update(cache="hit" if key == prompt_hash else "hit_legacy", model_used=cached_row[1])
                         return cached_data
             except Exception:
                 pass
@@ -1425,17 +1500,11 @@ def ai_gateway_call(
             else:
                 max_tokens = min(max_tokens, 500)
 
-            # 5. Modelos por defecto
-            if not candidate_models:
-                candidate_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
-                if openrouter_models is None:
-                    openrouter_models = ["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"]
-            elif openrouter_models is None:
-                openrouter_models = []
-
+            # 5. Modelos: la cadena ya está resuelta arriba (forma parte de la clave de la caché)
             parsed_result = None
             used_model = None
-            request_id = uuid.uuid4().hex[:12]
+            used_provider = None
+            last_resolved = [None]
             attempt_no = [0]
             n_images = len(images_b64 or [])
 
@@ -1475,6 +1544,9 @@ def ai_gateway_call(
                       and _acct.usage_missing(kw.get("usage"))):
                     kw["price"] = _attempt_bound(model, provider)
                 usage = kw.get("usage")
+                last_resolved[0] = kw.get("model_resolved")
+                if outcome != "ok":
+                    meta["errors"].append(f"{provider}:{model}:{outcome}")
                 rid, current_reservation[0] = current_reservation[0], None
                 log_ai_cost(active_conn, platform, radar_id, model, call_type,
                             usage.input_tokens if usage else 0, usage.output_tokens if usage else 0,
@@ -1484,6 +1556,11 @@ def ai_gateway_call(
                             item_key=item_key, request_id=request_id, attempt=attempt_no[0], outcome=outcome,
                             http_status=http_status, latency_ms=latency, reservation_id=rid, **kw)
 
+            if strict_models:  # sin clave no hay sustituto: se anota y el intento no existe
+                if candidate_models and not GEMINI_API_KEY:
+                    meta["errors"].append("gemini:sin_clave")
+                if openrouter_models and not OPENROUTER_API_KEY:
+                    meta["errors"].append("openrouter:sin_clave")
             # 6. Intento con Google Gemini Direct API
             if GEMINI_API_KEY:
                 parts = [{"text": prompt}]
@@ -1497,9 +1574,11 @@ def ai_gateway_call(
                         })
 
                 for model in candidate_models:
-                    if "3.8" in model:
-                        continue
+                    if "3.8" in model and not strict_models:
+                        continue  # producción no enruta a 3.8; las evaluaciones explícitas sí pueden pedirlo
                     if not _MODEL_BREAKER.allow(model):
+                        if strict_models:
+                            meta["errors"].append(f"gemini:{model}:breaker_open")
                         continue
                     # T1.6: en modelos no lite el límite incluye el thinking; 2048 para que quepan thinking + JSON
                     model_max_tokens = max_tokens if "lite" in model.lower() else GEMINI_NON_LITE_MAX_OUTPUT_TOKENS
@@ -1544,7 +1623,7 @@ def ai_gateway_call(
                                         raw_parsed = repair_and_parse_json(p["text"], schema_defaults=None)
                                         if raw_parsed is not None:
                                             parsed_result = repair_and_parse_json(p["text"], schema_defaults=schema_defaults)
-                                            used_model = model
+                                            used_model, used_provider = model, "gemini"
                                             break
                             accounted = True
                             _account(model, "gemini", "ok" if parsed_result is not None else "unparsable", 200,
@@ -1577,6 +1656,8 @@ def ai_gateway_call(
             if parsed_result is None and OPENROUTER_API_KEY:
                 for fallback_model in openrouter_models:
                     if not _MODEL_BREAKER.allow(fallback_model):
+                        if strict_models:
+                            meta["errors"].append(f"openrouter:{fallback_model}:breaker_open")
                         continue
                     user_content = [{"type": "text", "text": prompt}]
                     if images_b64:
@@ -1637,7 +1718,7 @@ def ai_gateway_call(
                                      200, started, finish_reason=finish, **or_kw)
                             if raw_parsed is not None:
                                 parsed_result = repair_and_parse_json(raw_text, schema_defaults=schema_defaults)
-                                used_model = fallback_model
+                                used_model, used_provider = fallback_model, "openrouter"
                                 _MODEL_BREAKER.record_success(fallback_model)
                                 break
                         else:
@@ -1656,8 +1737,10 @@ def ai_gateway_call(
                         print(f"[WARN AI_GATEWAY] Excepción OpenRouter ({fallback_model}): {_redact(e)}")
                         continue
 
-            # 8. Si obtuvimos resultado válido de una API real, guardar en ai_prompt_cache
-            if parsed_result is not None and used_model is not None and active_conn:
+            if used_model is not None:
+                meta.update(model_used=used_model, provider_used=used_provider, model_resolved=last_resolved[0])
+            # 8. Si obtuvimos resultado válido de una API real, guardar en ai_prompt_cache (clave v2)
+            if parsed_result is not None and used_model is not None and active_conn and cache_mode != "off":
                 try:
                     _limit_ai_db_wait(active_conn, deadline)
                     c = active_conn.cursor()

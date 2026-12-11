@@ -83,6 +83,12 @@ TARIFFS = (
            OPENROUTER_MODELS_URL, note=_RELEASE_NOTE),
     Tariff("openrouter", "openai/gpt-4o-mini", "2024-07-18", None, 0.15, 0.60, 0.075, OPENROUTER_MODELS_URL,
            note=_RELEASE_NOTE),
+    # 5A: candidatos de Sniper Vision Evals (catálogo público de OpenRouter leído el 11/12/2026; solo evaluaciones,
+    # ninguna cadena de producción los usa). qwen3.7-flash: imagen y response_format, sin structured_outputs.
+    Tariff("openrouter", "qwen/qwen3.7-flash", "2026-07-27", None, 0.03, 0.13, 0.006, OPENROUTER_MODELS_URL,
+           verified_at="2026-12-11", note=_RELEASE_NOTE),
+    Tariff("openrouter", "qwen/qwen3.8-flash", "2026-08-26", None, 0.113, 0.382, 0.014, OPENROUTER_MODELS_URL,
+           verified_at="2026-12-11", note=_RELEASE_NOTE),
 )
 
 # Alias que el proveedor cambia de destino sin cambiar el nombre: solo se tarifican por el modelo que la
