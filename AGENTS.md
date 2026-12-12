@@ -25,6 +25,7 @@ El proyecto reside en el servidor Linux `miky-p6657es` (`100.114.8.117`). Desde 
    `ssh servidor "cd /home/miky/wallapop-sniper-dev && tools/run_isolated.sh -m unittest discover -s tests/unit -p 'test_*.py'"`
 3. **Rutas:** desarrollo `\\100.114.8.117\Descargas_Servidor\wallapop-sniper-dev` (`Z:\wallapop-sniper-dev`) → `/home/miky/wallapop-sniper-dev`; producción `\\100.114.8.117\Descargas_Servidor\opt_servidor` (`Z:\opt_servidor`) → `/opt/wallapop-sniper`, solo lectura por norma. Consultas sin efectos (`docker compose ps`, `docker logs`) se pueden lanzar en producción; recrear contenedores, solo con `tools/deploy.sh`.
 4. **Edición de archivos:** directamente sobre las rutas Samba, siempre en la de **desarrollo**.
+5. **Sesiones en paralelo:** cada una con su rama y su worktree (`git worktree add`); nunca se cambia de rama el checkout compartido `wallapop-sniper-dev`.
 
 ## Despliegue
 

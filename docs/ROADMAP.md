@@ -27,6 +27,24 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 **Despliegue:** `v2026.12.12-iteracion6a` el 12/12 a las 13:57 (Madrid), con aprobación del propietario: ensayo y despliegue con 794 tests sobre la etiqueta, copia de la BD, cuatro servicios *healthy*, configuración en vivo sin diferencias. **Primeros 10 min** (solo lectura): sin tracebacks ni reinicios; 64 evaluaciones con `2026.12.12-iter6a` (46 Wallapop, 18 Vinted, todas rechazadas como antes), 14 con `outcome_json.bundle` (solo juegos, consola con extras, extras en la descripción y lote genérico; todas dentro del tope individual); sin alertas en ese periodo.
 
+**Aceptación (12/12, ~14:15; solo lectura, análisis sobre copia de la BD):**
+
+- **Sombra:** en los primeros 17 min, todos los candidatos por título tienen `outcome_json.bundle`, también los rechazados en filtros y en la Puerta 1; todos dentro del tope individual. Sin tablas `bundle_*`, sin alertas, sin tracebacks ni avisos `[LOTES]`; llamadas de IA como antes (11 frente a 13 en los 17 min previos). Detector: 0,39 ms de media, 2,5 ms máximo.
+- **Sin comprobar todavía:** ninguna alerta con el código nuevo; fotos y descripciones de Vinted de 5B.1 (sin alertas de Vinted desde el 11/12; en los logs, visiones con 1 foto); presupuesto y salud funcional después del despliegue.
+- **V-4be80e:** los 98 € eran 81 (ficha *Joy-Con Gris*, color equivocado) + 17 (*Super Mario 3D World*, juego equivocado). Los 51,81 € no salen de CeX: son P2P, 140 € (estimación de la IA) × 0,92 − 76,99 € (70 + 6,99 de gastos; el propietario pagó 80). Con CeX el margen antiguo era 21,01 €. `deals.bought_price` dice 81 €: pendiente de que el propietario lo confirme (no se toca). La ficha que elige el motor nuevo es la HAC-001-01 (código de la V2) aunque la variante esté pendiente; la genérica neón con caja vale lo mismo (83/118).
+- **582 artículos sin valorar** (de 660; antigüedad: 0; ninguno de los 660 tiene referencia P2P):
+
+| Causa | Artículos |
+|---|---|
+| Consolas PS5: fichas del espejo anómalas y además variante incompatible | 187 |
+| Consolas: solo variante incompatible (PS5 14, 3DS 7, Switch 2 4, PSP 4, Switch 1) | 30 |
+| Consolas: plataforma sin identificar (5) o sin categoría en el espejo (3) | 8 |
+| Juegos: solo la franquicia leída del texto (identificación incompleta) | 144 |
+| Juegos: título de la visión que el espejo no tiene | 160 |
+| Accesorios de la visión sin ficha en el espejo | 53 |
+
+- **Para 6B, lo que debe dar el modelo visual por artículo:** título completo (no la franquicia), plataforma, edición y región, físico o digital, cantidad, caja y manual, incluido o solo mostrado, confianza y en qué foto; de la consola, código de modelo (HAC-001 o HAC-001-01) si se ve, color, edición especial y digital o con lector. Eso puede mejorar unos 180 de los 582; los demás necesitan catálogo (juegos PS5, accesorios, fichas anómalas) y referencias P2P.
+
 Desarrollada en la rama `iteracion-6a-bundle`, integrada en `main` por avance rápido. Sin llamadas facturables, sin peticiones nuevas a los marketplaces, sin cambios en topes, radares, frecuencias, modelos ni avisos. «La IA identifica; Python calcula.»
 
 - **`app/bundle_engine.py`** (`bundle-2026.12.12.1`, puro: solo `text_rules` y `listing_classifier`): detección temprana, inventario estructurado, valoración por artículo, estrategias económicas y persistencia. Las tablas de plataformas de los extras (`RADAR_EXTRAS_PLATFORM`, `EXTRAS_COMPATIBLE_PLATFORMS`, `EXTRAS_INCLUDED_WITH_CONSOLE`, patrones) se trasladan aquí con los mismos valores y `core_engine` las importa; `evaluate_bundle_cex_bonus` no cambia.
