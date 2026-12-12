@@ -59,6 +59,39 @@ class TestVintedDetails(unittest.TestCase):
                 items = client._fetch_items_catalog_fallback("consola", 0, 50)
                 self.assertEqual([(i["id"], i["title"]) for i in items], [("123", title)])
 
+    def test_item_photos_exclude_seller_avatar_and_other_listings(self):
+        import json
+        import vinted_sniper as vs
+
+        cdn = "https://images1.vinted.net/t/{}/f800/1.webp?s=abc"
+        first, second, avatar, other = (cdn.format(n) for n in ("01_a", "02_b", "04_avatar", "05_otro"))
+        data = json.dumps({"other": {"item_id": "999", "photos": [{"url": other}]},
+                           "gallery": {"item_id": "123", "photos": [{"url": second, "is_main": False},
+                                                                    {"url": first, "is_main": True}]},
+                           "seller": {"item_id": "123", "photo": {"url": avatar}}}, separators=(",", ":"))
+        cut = data.index('"photos":[{"url":"' + second) + 30  # la lista queda partida entre dos trozos
+        page = f'<link rel="preload" href="{first}"/><link rel="preload" href="{avatar}"/>' + "".join(
+            "<script>self.__next_f.push([1," + json.dumps(part) + "])</script>" for part in (data[:cut], data[cut:]))
+        url = "https://www.vinted.es/items/123-consola?ref=x"
+        self.assertEqual(vs.parse_vinted_item_photos(page, url), [first, second])
+
+        client = vs.VintedClient.__new__(vs.VintedClient)
+        client.health_monitor = vs.AntiBanHealthMonitor("TEST_VINTED_PHOTOS")
+        client.session = FakeSession([FakeHttpResponse(200, page)])
+        self.assertEqual(client.fetch_item_details(url)[1], [first, second])
+
+    def test_item_photos_fall_back_to_gallery_images_and_never_to_every_image(self):
+        import vinted_sniper as vs
+
+        cdn = "https://images1.vinted.net/t/{}/f800/1.webp?s=a&amp;b=1"
+        gallery = f'<img src="{cdn.format("01_a")}" alt="x" data-testid="item-photo-1--img"/>'
+        avatar = f'<link rel="preload" href="{cdn.format("04_avatar")}"/><img src="{cdn.format("04_avatar")}"/>'
+        url = "https://www.vinted.es/items/123"
+        self.assertEqual(vs.parse_vinted_item_photos(avatar + gallery, url),
+                         ["https://images1.vinted.net/t/01_a/f800/1.webp?s=a&b=1"])
+        self.assertEqual(vs.parse_vinted_item_photos(avatar, url), [])  # quien llama usa las del catálogo
+        self.assertEqual(vs.parse_vinted_item_photos("", ""), [])
+
     def test_fetch_item_details_returns_none_on_403_429_timeout_and_cooldown(self):
         import vinted_sniper
 

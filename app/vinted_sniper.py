@@ -57,6 +57,51 @@ logger = setup_logger("VINTED-SNIPER")
 default_rate_limiter.register_platform("VINTED", SCAN_INTERVAL)
 
 
+_ITEM_PHOTO_RE = re.compile(r"https://images\d*\.vinted\.net/t/[^\"\s\\]+/f800/[^\"\s\\]+")
+
+
+def _rsc_text(page):
+    """Texto de los datos embebidos en la ficha (trozos `self.__next_f.push([1,"…"])` unidos)."""
+    parts = []
+    for match in re.finditer(r'self\.__next_f\.push\(\[1,(?=")', page):
+        try:
+            parts.append(json.decoder.scanstring(page, match.end() + 1)[0])
+        except ValueError:
+            continue
+    return "".join(parts)
+
+
+def parse_vinted_item_photos(page, item_url="", limit=4):
+    """Fotos de ESTE anuncio, en el orden de la galería.
+
+    La ficha lleva además otras imágenes a 800 px (la foto de perfil del vendedor), así que no vale recoger
+    todas las de la página. Se lee la lista `photos` del anuncio en los datos embebidos y, si no está, las
+    imágenes de la galería (`item-photo-N`). Lista vacía si no se reconoce ninguna: quien llama se queda
+    con las fotos del catálogo.
+    """
+    text = page or ""
+    urls = []
+    m_id = re.search(r"/items/(\d+)", item_url or "")
+    if m_id:
+        data = _rsc_text(text)
+        start = re.search(r'"item_id":\s*"?%s"?\s*,\s*"photos":\s*(?=\[)' % m_id.group(1), data)
+        if start:
+            try:
+                photos, _ = json.JSONDecoder().raw_decode(data, start.end())
+                photos = sorted((p for p in photos if isinstance(p, dict)), key=lambda p: not p.get("is_main"))
+                urls = [p["url"] for p in photos if _ITEM_PHOTO_RE.fullmatch(str(p.get("url") or ""))]
+            except ValueError:
+                urls = []
+    if not urls:
+        for tag in re.findall(r"<img\b[^>]*>", text):
+            if re.search(r'data-testid="item-photo-\d+--img"', tag):
+                m_src = re.search(r'\ssrc="([^"]+)"', tag)
+                src = html.unescape(m_src.group(1)) if m_src else ""
+                if _ITEM_PHOTO_RE.fullmatch(src):
+                    urls.append(src)
+    return list(dict.fromkeys(urls))[:limit]
+
+
 def _empty_catalog_outcome(page):
     """Clasifica una página sin anuncios extraídos según el estado del catálogo de Vinted."""
     decoder = json.JSONDecoder()
@@ -455,10 +500,9 @@ class VintedClient:
                 except Exception:
                     pass
 
-            photos = re.findall(r'href="(https://images\d*\.vinted\.net/t/[^"]+/f800/[^"]+)"', r.text)
-            if not photos:
-                photos = re.findall(r'"(https://images\d*\.vinted\.net/t/[^"]+/f800/[^"]+)"', r.text)
-            clean_photos = [html.unescape(p) for p in list(dict.fromkeys(photos))[:4]]
+            clean_photos = parse_vinted_item_photos(r.text, item_url)
+            if not clean_photos:
+                print("[VINTED FOTOS] Ficha sin galería reconocida: se usan las fotos del catálogo.")
 
             m_date = re.search(r'itemProp="upload_date"[^>]*>.*?<span[^>]*>([^<]+)</span>', r.text, re.DOTALL)
             upload_date = html.unescape(m_date.group(1)).strip() if m_date else ""
