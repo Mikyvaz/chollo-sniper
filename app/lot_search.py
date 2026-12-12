@@ -126,7 +126,7 @@ def lot_family(title, description=""):
 
 
 # --- Salida comercial estructurada (independiente del canal) ---------------------------------------------------
-def opportunity_record(ev, reason="", quotes_asof=None):
+def opportunity_record(ev, reason="", quotes_asof=None, flags=()):
     """Registro reutilizable de una evaluación de lote: inventario, valor por artículo con fuente y fecha, precio
     puesto en casa, estrategias, beneficio esperado y conservador, ROI, capital recuperable, pendientes y riesgos."""
     items = {it["uid"]: it for it in ev["inventory"]["items"]}
@@ -150,7 +150,7 @@ def opportunity_record(ev, reason="", quotes_asof=None):
     best = ev.get("best_strategy")
     st = ev["strategies"].get(best) or {}
     cons, exp = st.get("conservative") or {}, st.get("expected") or {}
-    risks = []
+    risks = [f"entrada:{f}" for f in flags]   # avisos del adaptador visual (manipulación, salida cortada…)
     inv = ev["inventory"]
     if not inv.get("complete"):
         risks.append("inventario_incompleto")

@@ -503,6 +503,11 @@ def _top_level_to_main(obj, structured, main_platform):
     auth, cond = obj.get("authenticity"), obj.get("condition")
     consoles = [d for d in structured if d["category"] == "console"]
     target = consoles[0] if len(consoles) == 1 else None
+    if target is None and not consoles:   # sin consola: el producto principal que nombra el modelo (o el único)
+        main = pc._canon(obj.get("product") or "")
+        named = [d for d in structured if main and pc._canon(d.get("product") or "") == main]
+        items = [d for d in structured if d["category"] != "packaging"]
+        target = named[0] if len(named) == 1 else (items[0] if len(items) == 1 else None)
     if target is None:
         return
     if auth in ("dudosa", "falsa"):
@@ -557,6 +562,17 @@ def inventory_for_listing(listing_ref, title, description, target, vision_raw=No
         _note_contradictions(inv, inv_t, res.inventory)
         if res.status != "ok":
             inv.complete = False
+    if detect_injection(title, description):
+        # un anuncio que intenta dar órdenes a la IA no confirma nada por sí solo: lo que solo afirma el vendedor
+        # baja a probable (lo visto en fotos o confirmado por el comprador se mantiene)
+        inv.notes.append("anuncio con instrucciones para la IA: afirmaciones del vendedor sin confirmar")
+        for it in inv.items:
+            for f, attr in (("inclusion", "inclusion"), ("identification", "identification")):
+                if getattr(it, attr) == be.CONFIRMED and set(be.origins(it, f)) <= {be.SELLER_CLAIM}:
+                    setattr(it, attr, be.PROBABLE)
+                    if "anuncio_manipulador" not in it.uncertainty:
+                        it.uncertainty.append("anuncio_manipulador")
+        inv.complete = False
     return inv, res
 
 

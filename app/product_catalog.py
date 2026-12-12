@@ -441,7 +441,8 @@ _FILLER = set("""juego juegos videojuego videojuegos game games jeu jeux gioco g
 umd umds original originales oficial pal esp espana espanol eur europe usa ntsc jp japones completo completa cib
 precintado precintada nuevo nueva usado usada fisico fisica edicion edition version edizione para pour per for de del
 la el los las le les the of y and con avec with sin sans en nintendo sony playstation portable consola console 3ds
-2ds new ds dsi switch psp vita ps gba gbc gb game boy advance color lite xl oled """.split())
+2ds new ds dsi switch psp vita ps gba gbc gb game boy advance color lite xl oled caratula caja cajas manual
+suelto solo estuche box loose cover """.split())
 # Palabras que pueden aparecer o no entre las de un alias («Pokémon Edición Platino» = «Pokémon Platino»). «y» no:
 # «Pokémon Y» es un juego.
 _STOPS = {"edicion", "edition", "version", "edizione", "de", "del", "la", "el", "the", "of", "le", "les",
@@ -497,7 +498,7 @@ _FRANCHISE_RES = tuple((f, re.compile(r"\b" + re.escape(f) + r"\b"))
 _REPRO = re.compile(r"\b(repro|reproduccion|reproduction|riproduzione|replica|bootleg|fake|falso|falsificado|"
                     r"copia|copie|no original|non original|pirata|custom)\b")
 _FLASHCART = re.compile(r"\b(r4i?|r4 3ds|flash ?carts?|flashcard|everdrive|ez ?flash|sky3ds|gateway 3ds)\b")
-_EMPTY = re.compile(r"\b(caja vacia|cajas vacias|solo (?:la )?caja|solo caratula|caratula|caja sin (?:juego|cartucho|"
+_EMPTY = re.compile(r"\b(caja vacia|cajas vacias|solo (?:la )?caja|solo caratula|(?<!sin )caratula|caja sin (?:juego|cartucho|"
                     r"disco)|sin cartucho|sin juego|sin disco|sin umd|empty (?:box|case)|boite vide|boitier vide|"
                     r"custodia vuota|scatola vuota|box only|case only)\b")
 _DIGITAL = re.compile(r"\b(codigo|codigos|code|digital|descarga|descargable|dlc|eshop|psn|cuenta)\b")

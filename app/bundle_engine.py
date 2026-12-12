@@ -155,6 +155,10 @@ _NOT_INCLUDED = re.compile(r"\b(no (?:se )?incluyen?|no (?:van |esta(?:n)? )?inc
                            r"no se vende(?:n)?|no esta(?:n)? "
                            r"a la venta|se venden? aparte|por separado|non inclus\w*|non compris\w*|pas inclus\w*|"
                            r"non inclus[oa]|not included|vendus? separement|vendut[oi] a parte)\b")
+_MORE_GAMES = re.compile(r"\b(varios|otros|mas|demas|algunos) (?:juegos|games|jeux|giochi|cartuchos)\b")
+_LISTING_EMPTY = re.compile(r"\b(caja vacia|cajas vacias|solo (?:la )?caja|sin (?:el )?cartucho|sin (?:el )?disco|"
+                            r"sin (?:el )?umd)\b")
+_BOX_WORD = re.compile(r"\b(caja|cajas|box|estuche|caratula|boite|scatola)\b")
 _EMPTY_CASE = re.compile(r"\b(caja vacia|cajas vacias|solo (?:la )?caja|solo caratula|caratula sin juego|"
                          r"boite vide|scatola vuota|empty (?:box|case)|sin cartucho|sin juego|sin disco)\b")
 
@@ -672,6 +676,14 @@ def inventory_from_text(listing_ref, title, description="", target=None):
         _text_flags(it, src, clause)
         inv.items.append(it)
 
+    # «Solo la caja», «sin cartucho» en otra frase: el juego nombrado junto a «caja» es una caja vacía
+    if _LISTING_EMPTY.search(full):
+        for it in inv.items:
+            if it.category == "game" and not it.packaging.get("empty_box") and \
+                    any(_BOX_WORD.search(_pc._canon(e.excerpt)) for e in it.evidence):
+                it.packaging["empty_box"] = True
+                it.evidence.append(_ev("text", "text", _LISTING_EMPTY.search(full).group(0), "empty"))
+
     mc = _MULTICART.search(full)
     if mc:
         inv.items.append(BundleItem("game", "Multicartucho " + mc.group(1), platform=main_plat,
@@ -692,6 +704,9 @@ def inventory_from_text(listing_ref, title, description="", target=None):
     elif n_games > named_games:
         inv.claims.append({"category": "game", "claimed": n_games, "identified": named_games,
                            "source": "text", "note": "cantidad afirmada sin títulos: hacen falta fotos o lista"})
+    elif named_games and _MORE_GAMES.search(full):
+        inv.claims.append({"category": "game", "claimed": None, "identified": named_games, "source": "text",
+                           "note": "más juegos sin identificar («varios/otros juegos»)"})
     elif not n_games and not named_games and (_desc_includes_games(d) or _GAMES_PLURAL.search(t)
                                                or (_GAME_WORD.search(t) and _LOT_WORD.search(t))):
         inv.claims.append({"category": "game", "claimed": None, "identified": 0,
@@ -874,8 +889,10 @@ def inventory_from_structured(listing_ref, items, source="vision"):
                 for o in (lst if isinstance(lst, (list, tuple)) else [lst]):
                     add_origin(it, str(f)[:30], str(o))
         if source == "owner":
-            for f in ("identification", "inclusion", "quantity"):
-                add_origin(it, f, BUYER_CONFIRMED)
+            # el comprador confirma lo que dice confirmar: un «probable» explícito (edición pendiente) no se eleva
+            for f, k in (("identification", "identification"), ("inclusion", "inclusion"),
+                         ("quantity", "quantity_status")):
+                add_origin(it, f, BUYER_CONFIRMED if getattr(it, k) == CONFIRMED else INFERRED)
         elif source.startswith("vision") and not it.provenance:
             seen = any(str(e.source).startswith("photo:") or e.kind == "visual" for e in it.evidence)
             add_origin(it, "identification", OBSERVED if seen else INFERRED)
