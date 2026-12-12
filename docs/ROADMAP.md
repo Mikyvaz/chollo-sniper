@@ -30,7 +30,8 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 **Aceptación (12/12, ~14:15; solo lectura, análisis sobre copia de la BD):**
 
 - **Sombra:** en los primeros 17 min, todos los candidatos por título tienen `outcome_json.bundle`, también los rechazados en filtros y en la Puerta 1; todos dentro del tope individual. Sin tablas `bundle_*`, sin alertas, sin tracebacks ni avisos `[LOTES]`; llamadas de IA como antes (11 frente a 13 en los 17 min previos). Detector: 0,39 ms de media, 2,5 ms máximo.
-- **Sin comprobar todavía:** ninguna alerta con el código nuevo; fotos y descripciones de Vinted de 5B.1 (sin alertas de Vinted desde el 11/12; en los logs, visiones con 1 foto); presupuesto y salud funcional después del despliegue.
+- **Sin comprobar todavía:** ninguna alerta con el código nuevo; fotos y descripciones de Vinted de 5B.1 (sin alertas de Vinted desde el 11/12; en los logs, visiones con 1 foto).
+- **Producción a las 14:16:** `83c45f4`, cuatro servicios sanos sin reinicios, configuración sin diferencias; salud funcional correcta (rondas al día, 0 avisos pendientes, inciertos o fallidos; CeX 15/15 hace 6,9 h, 594/650 fichas vigentes; 3 aplazados caducados en 24 h). Presupuesto: 0,060 de 0,25 USD hoy y 1,67 de 5 USD en el mes.
 - **V-4be80e:** los 98 € eran 81 (ficha *Joy-Con Gris*, color equivocado) + 17 (*Super Mario 3D World*, juego equivocado). Los 51,81 € no salen de CeX: son P2P, 140 € (estimación de la IA) × 0,92 − 76,99 € (70 + 6,99 de gastos; el propietario pagó 80). Con CeX el margen antiguo era 21,01 €. `deals.bought_price` dice 81 €: pendiente de que el propietario lo confirme (no se toca). La ficha que elige el motor nuevo es la HAC-001-01 (código de la V2) aunque la variante esté pendiente; la genérica neón con caja vale lo mismo (83/118).
 - **582 artículos sin valorar** (de 660; antigüedad: 0; ninguno de los 660 tiene referencia P2P):
 
