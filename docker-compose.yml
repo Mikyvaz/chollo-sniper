@@ -41,6 +41,7 @@ services:
       - ./app/fraud_signals.py:/app/fraud_signals.py:ro
       - ./app/text_rules.py:/app/text_rules.py:ro
       - ./app/listing_classifier.py:/app/listing_classifier.py:ro
+      - ./app/bundle_engine.py:/app/bundle_engine.py:ro
       - ./app/logger.py:/app/logger.py:ro
       - ./app/sniper.py:/app/sniper.py:ro
       - ./app/bot.py:/app/bot.py:ro
@@ -82,6 +83,7 @@ services:
       - ./app/fraud_signals.py:/app/fraud_signals.py:ro
       - ./app/text_rules.py:/app/text_rules.py:ro
       - ./app/listing_classifier.py:/app/listing_classifier.py:ro
+      - ./app/bundle_engine.py:/app/bundle_engine.py:ro
       - ./app/logger.py:/app/logger.py:ro
       - ./app/vinted_sniper.py:/app/vinted_sniper.py:ro
       - ./app/healthcheck.py:/app/healthcheck.py:ro
@@ -123,6 +125,7 @@ services:
       - ./app/fraud_signals.py:/app/fraud_signals.py:ro
       - ./app/text_rules.py:/app/text_rules.py:ro
       - ./app/listing_classifier.py:/app/listing_classifier.py:ro
+      - ./app/bundle_engine.py:/app/bundle_engine.py:ro
       - ./app/logger.py:/app/logger.py:ro
       - ./app/bot.py:/app/bot.py:ro
       - ./app/outcome_tracker.py:/app/outcome_tracker.py:ro
@@ -164,6 +167,7 @@ services:
       - ./app/fraud_signals.py:/app/fraud_signals.py:ro
       - ./app/text_rules.py:/app/text_rules.py:ro
       - ./app/listing_classifier.py:/app/listing_classifier.py:ro
+      - ./app/bundle_engine.py:/app/bundle_engine.py:ro
       - ./app/logger.py:/app/logger.py:ro
       - ./app/outcome_tracker.py:/app/outcome_tracker.py:ro
       - ./app/healthcheck.py:/app/healthcheck.py:ro

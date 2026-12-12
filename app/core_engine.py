@@ -4234,35 +4234,9 @@ get_cex_cached_or_live = get_cex_Cached_or_live
 
 BUNDLE_MAX_EXTRAS = 4  # mismo límite en el prompt de visión, en su parser y aquí
 
-# Plataforma CeX (prefijo de la categoría, en minúsculas) por radar de consola.
-RADAR_EXTRAS_PLATFORM = {
-    "new_3ds_family": "3ds",
-    "switch_oled": "switch",
-    "switch_std_lite": "switch",
-    "switch2_consoles": "switch 2",
-    "ps_vita": "ps vita",
-    "psp_consoles": "psp",
-    "ps5_consoles_gta6": "ps5",
-}
-# Juegos que la consola lee de serie además de los suyos (la 3DS lee DS; la Switch 2, Switch).
-EXTRAS_COMPATIBLE_PLATFORMS = {"3ds": ("3ds", "ds"), "switch 2": ("switch 2", "switch")}
-# Accesorios que ya incluye la ficha CeX de la consola (no son un extra que se pueda revender aparte).
-EXTRAS_INCLUDED_WITH_CONSOLE = {"switch": ("joy con", "dock"), "switch 2": ("joy con", "dock")}
-
-# Orden importa: lo más específico primero.
-_EXTRAS_PLATFORM_PATTERNS = (
-    ("switch 2", r"\bswitch ?2\b"),
-    ("3ds", r"\b(?:new ?)?[23]ds\b"),
-    ("game boy color", r"\bgame ?boy colou?r\b|\bgbc\b"),
-    ("gba", r"\bgba\b|\bgame ?boy advance\b|\badvance sp\b"),
-    ("game boy", r"\bgame ?boy\b"),
-    ("ds", r"\bn?dsi?\b|\bds lite\b|\bnintendo ds\b"),
-    ("switch", r"\bswitch\b"),
-    ("ps vita", r"\b(?:ps ?)?vita\b"),
-    ("psp", r"\bpsp\b"),
-    ("ps5", r"\bps ?5\b|\bplaystation 5\b"),
-    ("gamecube", r"\bgame ?cube\b|\bngc\b"),
-)
+# 6A: plataformas, compatibilidades y accesorios incluidos viven en bundle_engine (fuente única, mismos valores).
+from bundle_engine import (RADAR_EXTRAS_PLATFORM, EXTRAS_COMPATIBLE_PLATFORMS, EXTRAS_INCLUDED_WITH_CONSOLE,  # noqa: E402
+                           PLATFORM_PATTERNS as _EXTRAS_PLATFORM_PATTERNS)
 _EXTRAS_PLATFORM_WORDS = re.compile(
     r"\b(?:new|nintendo|switch ?2|switch|[23]ds|n?dsi?|ds lite|lite|xl|ll|game ?boy|gba|gbc|advance|colou?r|"
     r"sp|ps ?vita|vita|psp|ps ?5|playstation ?5|playstation|game ?cube|ngc|oled)\b"
