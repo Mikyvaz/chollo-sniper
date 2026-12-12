@@ -133,7 +133,7 @@ def _jl(s):
         return []
 
 
-def replay_deals(conn, targets, save=False, evals_out=None):
+def replay_deals(conn, targets, save=False, evals_out=None, p2p_index=None):
     """Alertas guardadas: inventario (texto + extras de la visión existente), valoración local y comparación."""
     deals = conn.execute("SELECT * FROM deals WHERE platform IN ('WALLAPOP', 'VINTED') ORDER BY created_at").fetchall()
     out = collections.Counter()
@@ -167,7 +167,8 @@ def replay_deals(conn, targets, save=False, evals_out=None):
                     it.packaging["box"] = bool(vis["includes_box"])
         ev = be.evaluate({"platform": d["platform"], "item_id": d["item_id"], "radar_id": t["id"],
                           "price": d["price"], "landed_cost": d.get("landed_cost") or d["price"]},
-                         inv, lambda it: be.cex_quotes_from_db(conn, it), detection=s.as_dict(compact=True))
+                         inv, lambda it: be.cex_quotes_from_db(conn, it) + (p2p_index.quotes(it) if p2p_index else []),
+                         detection=s.as_dict(compact=True))
         lat.append((time.perf_counter() - t0) * 1000)
         if save:
             be.save_evaluation(conn, ev, source="replay", deal_id=d["deal_id"])
@@ -314,7 +315,11 @@ def main(argv):
     if mode in ("detect", "all"):
         res["detect"] = replay_detect(conn, targets)
     if mode in ("deals", "all"):
-        res["deals"] = replay_deals(conn, targets, save="--save" in argv)
+        p2p = None
+        if "--p2p" in argv:  # 6B.4: referencias P2P locales (anunciados truncados por el tope, ventas marcadas)
+            import p2p_value as pv
+            p2p = pv.P2PIndex(pv.observations_from_db(conn), caps=pv.platform_caps(targets.values()))
+        res["deals"] = replay_deals(conn, targets, save="--save" in argv, p2p_index=p2p)
     if mode in ("case", "all"):
         res["case_V-4be80e"] = replay_case(conn, targets)
     r1 = resource.getrusage(resource.RUSAGE_SELF)

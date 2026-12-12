@@ -1507,8 +1507,8 @@ def _p2p_net(gross, costs):
         - float(costs["p2p_shipping_per_item"])
 
 
-def compute_strategies(inv, valuations, price, landed_cost, keep=None, costs=None):
-    """Estrategias A–D en tres escenarios. Distingue ingreso, gastos de venta, beneficio neto, capital recuperable a
+def compute_strategies(inv, valuations, price, landed_cost, keep=None, costs=None, lot_quote=None):
+    """Estrategias A–D (y E si hay evidencia de lotes comparables) en tres escenarios. Distingue ingreso, gastos de venta, beneficio neto, capital recuperable a
     corto plazo y valor de inventario conservado. Nada de plazos: no hay evidencia de liquidez todavía (F3)."""
     c = dict(COSTS_DEFAULTS)
     c.update(costs or {})
@@ -1598,7 +1598,31 @@ def compute_strategies(inv, valuations, price, landed_cost, keep=None, costs=Non
                                "pending_conservative": len(cons["pending"]), "pending_expected": len(exp["pending"]),
                                "inventory_incomplete": not inv.complete, "open_claims": len(inv.claims)}
         out[strat] = sres
+    out["E_lot_sale"] = _lot_sale(inv, lot_quote, landed, overhead, c)
     return out
+
+
+def _lot_sale(inv, lot_quote, landed, overhead, c):
+    """6B.4 · Escenario E: revender el lote entero. Solo con evidencia de lotes COMPARABLES (misma composición) en
+    `lot_quote`; nunca se suma el valor de los componentes como si fuera el del lote. Sin evidencia: sin cifra."""
+    res = {}
+    for sc in SCENARIOS:
+        r = {"investment": _r(landed), "income": None, "sale_costs": None, "net_profit": None, "roi": None,
+             "max_purchase_price": None, "status": "sin_evidencia_comparable"}
+        if lot_quote is not None and not (sc == "conservative" and not inv.complete):
+            gross = _p2p_unit(ItemValuation("lot", "partial", p2p=lot_quote), sc, c)
+            if gross is not None:
+                net_in = _p2p_net(gross, c)
+                net = net_in - landed
+                r.update(income=_r(gross), sale_costs=_r(gross - net_in), net_profit=_r(net),
+                         roi=_r(net / landed) if landed > 0 else None, status=f"evidencia_{lot_quote.kind}",
+                         max_purchase_price=_r(net_in - float(c["target_margin_eur"]) - overhead))
+        elif lot_quote is not None:
+            r["status"] = "inventario_incompleto"
+        res[sc] = r
+    res["evidence"] = ({"source": lot_quote.source, "kind": lot_quote.kind, "n": lot_quote.n,
+                        "note": lot_quote.note} if lot_quote is not None else None)
+    return res
 
 
 def best_strategy(strategies):
@@ -1608,7 +1632,7 @@ def best_strategy(strategies):
                                      (strategies[s]["expected"]["net_profit"] or -1e9))) if cands else None
 
 
-def evaluate(listing, inventory, quotes_by_uid, costs=None, keep=None, detection=None):
+def evaluate(listing, inventory, quotes_by_uid, costs=None, keep=None, detection=None, lot_quote=None):
     """Evaluación completa de un lote: inventario normalizado, valoraciones, estrategias y resumen.
 
     `listing`: {"platform", "item_id", "radar_id", "price", "landed_cost", "title"}.
@@ -1619,7 +1643,8 @@ def evaluate(listing, inventory, quotes_by_uid, costs=None, keep=None, detection
         qs = quotes_by_uid(it) if callable(quotes_by_uid) else (quotes_by_uid or {}).get(it.uid, [])
         vals.append(value_item(it, qs))
     price = float(listing.get("price") or 0)
-    strategies = compute_strategies(inventory, vals, price, listing.get("landed_cost"), keep=keep, costs=costs)
+    strategies = compute_strategies(inventory, vals, price, listing.get("landed_cost"), keep=keep, costs=costs,
+                                    lot_quote=lot_quote)
     best = best_strategy(strategies)
     counted = countable(inventory)
     return {
@@ -1630,6 +1655,7 @@ def evaluate(listing, inventory, quotes_by_uid, costs=None, keep=None, detection
             "items_total": len(inventory.items), "items_countable": len(counted),
             "items_valued": sum(1 for v in vals if v.status in ("valued", "partial")),
             "items_unknown": sum(1 for v in vals if v.status == "unknown"),
+            "items_p2p": {k: sum(1 for v in vals if v.p2p and v.p2p.kind == k) for k in ("sold", "listed", "estimate")},
             "not_counted": {k: sum(1 for i in inventory.items if i.counts_as == k) for k in COUNTS
                             if k != COUNTS_STANDALONE},
             "conservative_net": strategies[best]["conservative"]["net_profit"] if best else None,
