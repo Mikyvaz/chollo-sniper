@@ -126,8 +126,11 @@ EVIDENCE_MODES = ("text_enumerated",  # el texto nombra lo que se vende (identif
 _NUM_WORDS = {"un": 1, "una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7,
               "ocho": 8, "nueve": 9, "diez": 10, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6,
               "due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6, "two": 2, "three": 3, "four": 4, "five": 5}
-_NUM = r"(\d{1,3}|" + "|".join(sorted(_NUM_WORDS, key=len, reverse=True)) + r")"
-_COUNT_GAMES = re.compile(_NUM + r"\s+(?:juegos|videojuegos|cartuchos|jeux|cartouches|giochi|cartucce|games|jogos|"
+# \b delante: «ps5 juegos» o «i5 ssd» no son 5 juegos ni 5 discos
+_NUM = r"\b(\d{1,3}|" + "|".join(sorted(_NUM_WORDS, key=len, reverse=True)) + r")"
+_PLAT_WORDS = r"(?:(?:nintendo|sony|psp|ds|3ds|2ds|switch|gba|gameboy|game boy|ps ?vita|vita|ps[1-5]|wii|gamecube)\s+){0,2}"
+_COUNT_GAMES = re.compile(_NUM + r"\s+" + _PLAT_WORDS + r"(?:juegos|videojuegos|cartuchos|jeux|cartouches|giochi|"
+                                 r"cartucce|games|jogos|"
                                  r"spiele|umds?|titulos)\b")
 _COUNT_CONSOLES = re.compile(_NUM + r"\s+(?:consolas|consoles|consolle|konsolen)\b")
 _COUNT_CONTROLLERS = re.compile(_NUM + r"\s+(?:mandos|manettes|controllers|joycons|controles)\b")
@@ -139,6 +142,21 @@ _PC_PART = re.compile(r"\b(cpu|procesador|processeur|processore|i[3579] ?\d{4,5}
                       r"placa base|placa madre|motherboard|carte mere|scheda madre|ram|ddr[345]|grafica|gpu|"
                       r"rtx ?\d{4}|gtx ?\d{3,4}|rx ?\d{3,4}|disipador|cooler|fuente|psu|ssd|nvme|hdd|disco duro|"
                       r"discos duros|torre|caja atx)\b")
+_COUNT_PC_PARTS = re.compile(_NUM + r"\s+(?:x\s+)?(?:discos?(?: duros)?|hdds?|ssds?|modulos|memorias|graficas|gpus|"
+                                     r"cpus|procesadores|placas)\b")
+# Solo en cabeza o tras «lote/pack/de…» y con cifras de 2 a 9: «FC 27 Nintendo Switch» no son 27 consolas
+_COUNT_PLATFORM = re.compile(r"(?:^\W*|\b(?:lote|lot|lots|lotto|pack|bundle|set|de|di|of)\s+)"
+                             r"([2-9]|dos|tres|cuatro|cinco|deux|trois|quatre|due|tre|quattro|two|three|four)"
+                             r"\s+(?:x\s+)?(?:nintendo |sony )?(?:switch(?: lite| oled)?|new 3ds|3ds|2ds|ds lite|dsi|"
+                             r"psp|ps ?vita|game ?boy(?: advance| color| micro)?|gba)\b")
+_MERCH_EXTRA = re.compile(r"\b(tazos?|colgantes?|mcdonald\w*|happy meal|llaveros?|chapas|pegatinas|stickers|"
+                          r"figuras?|figurines?|peluches?|cartas?|cards|tcg|booster|sobres?|re ?ment)\b")
+_ACCESSORY_HEAD = re.compile(r"^\W*(?:\d+\s+)?(?:mandos?|controller|controllers|adaptador|adapter|cable|fundas?|"
+                             r"joycons?|dock|cargador|bolsa|estuche)\b")
+# Consolas clónicas con emuladores (se anuncian con «15 consoles», «10000 juegos»): no son lotes ni originales
+_EMULATOR = re.compile(r"\b(r36s|r35s|r36h|k36|rg ?35xx\w*|rg ?40xx\w*|rg ?405\w*|anbernic|powkiddy|miyoo|trimui|"
+                       r"data ?frog|sup game ?box|game ?stick|retro ?box|retroid|x7 plus|m8 game stick|"
+                       r"\d{4,5} (?:juegos|games|jeux|giochi))\b")
 _MULTICART = re.compile(r"\b(\d{2,4} ?(?:en|in|em) ?1|\d{2,4} juegos en 1|multi ?juegos?|multi ?games?|multicart|"
                         r"\d{3,4} (?:juegos|games|jeux))\b")
 _DIGITAL = re.compile(r"\b(digital(?:es)?|codigo de descarga|codigos?|code|descarga|descargados?|instalados?|"
@@ -177,6 +195,11 @@ def _count(rx, t):
         if 0 < n < 500:
             best = max(best, n)
     return best
+
+
+def _count_platform_units(t):
+    """«Lot de 2 Nintendo Switch», «3 PSP»: unidades de consola nombradas por la plataforma (sin «consolas»)."""
+    return _count(_COUNT_PLATFORM, t)
 
 
 @dataclass(frozen=True)
@@ -225,11 +248,22 @@ def detect_bundle(title, description="", target=None, visual_queries=None, clf=N
     game_word = bool(_GAME_WORD.search(t))
     # Consola en el título: la palabra o un código de modelo, o (radar de consola) el título EMPIEZA por el producto
     # («Nintendo Switch Azul y Roja», «Switch + 3 juegos»); «Chicory … Nintendo Switch» no (patrón de juego suelto).
+    lot_word = bool(_LOT_WORD.search(_HEAD_LOT.sub("", t))) or bool(_HEAD_LOT.match(t))
+    qty_t = bool(_COUNT_GAMES.search(t) or _COUNT_CONSOLES.search(t) or _COUNT_CONTROLLERS.search(t))
+    # «NINTENDO SWITCH XENOBLADE 3», «Psvita juego Call of Duty»: empiezan por la plataforma y son un juego suelto.
+    # Sin la palabra «consola» ni un código de modelo, la plataforma en cabeza solo cuenta como consola si no hay
+    # juego nombrado o si hay conector o cantidad («Switch + Mario Kart», «Switch con 3 juegos»).
     console_t = bool(_STRONG_CONSOLE.search(t)) or (
         kind == "console" and _starts_with_product(t, _identity_tokens(target), kind)
-        and not (games_plural and _HEAD_LOT.match(t)))
+        and not (games_plural and (_HEAD_LOT.match(t) or re.match(r"^\W*\d+\s", t)))  # «13 PSP Games Bundle»
+        and (not (game_word or games_t) or lot_word or qty_t)) or (
+        kind == "console" and cls_d.get("action") == "advance" and cls_d.get("kind") == "main_product")
+    games_t_all = [m.group(0) for m in _GAME_TITLE_RE.finditer(t)]
+    merch = bool(_MERCH_EXTRA.search(t)) and not (game_word or games_plural)
     console_d = bool(_STRONG_CONSOLE.search(d))
-    lot_word = bool(_LOT_WORD.search(_HEAD_LOT.sub("", t))) or bool(_HEAD_LOT.match(t))
+    if _EMULATOR.search(t):  # consolas clónicas con emuladores («R36S 15 consoles»): ni lote ni consola original
+        return BundleSignal(False, signals=(("title", "clonica:" + _EMULATOR.search(t).group(0)),), clf=cls_d,
+                            platforms=tuple(plat_t))
     accs_t = list(dict.fromkeys(m.group(1) for m in _ACCESSORY_RE.finditer(t)))
     value_acc_t = bool(_VALUE_ACC.search(t))
     d_keep = _prep_keep(description or "")[:2000]
@@ -258,14 +292,20 @@ def detect_bundle(title, description="", target=None, visual_queries=None, clf=N
     distinct_plats = [p for p in plat_t if not any(p in EXTRAS_COMPATIBLE_PLATFORMS.get(q, ()) and p != q
                                                    for q in plat_t)]
 
+    n_consoles = max(n_consoles, _count_platform_units(t) if not (game_word or games_t) else 0)
+    parts = list(dict.fromkeys(m.group(1) for m in _PC_PART.finditer(t)))
+    n_parts = _count(_COUNT_PC_PARTS, t)
     lot_type = ""
-    if n_consoles >= 2 or (len(distinct_plats) >= 2 and (lot_word or console_t) and not games_plural):
+    if n_consoles >= 2 or (len(distinct_plats) >= 2 and console_t and not games_plural
+                           and not _ACCESSORY_HEAD.match(t)):
         lot_type = "multi_console"
-    elif kind == "pc_component" or (len(set(m.group(1) for m in _PC_PART.finditer(t))) >= 2 and lot_word):
-        parts = list(dict.fromkeys(m.group(1) for m in _PC_PART.finditer(t)))
-        if len(parts) >= 2 or (parts and (lot_word or _QUANTITY.search(t))):
-            lot_type = "pc_components"
-            sig.append(("title", "componentes:" + ",".join(parts[:4])))
+    elif parts and (len(parts) >= 2 or n_parts >= 2) and (lot_word or n_parts >= 2) \
+            and kind in ("pc_component", "other"):
+        # Las especificaciones de un equipo («Mac Mini i5, SSD, 8 GB RAM») no son un lote: hace falta conector o cifra
+        lot_type = "pc_components"
+        sig.append(("title", "componentes:" + ",".join(parts[:4])))
+    if merch and not lot_type:  # merchandising (tazos, figuras, cartas): fuera del alcance de los lotes de juegos
+        return BundleSignal(False, signals=(("title", "merchandising"),), clf=cls_d, platforms=tuple(plat_t))
     if not lot_type:
         extras_t = bool(games_t or _count(_COUNT_GAMES, t) or games_plural or game_word or _count(_COUNT_CONTROLLERS, t)
                         or value_acc_t or multicart)
@@ -274,16 +314,18 @@ def detect_bundle(title, description="", target=None, visual_queries=None, clf=N
         elif (games_plural or n_games >= 2 or len(games_t) >= 2 or (multicart and not console_t)) \
                 and not console_t:
             lot_type = "games_only"
-        elif kind == "game" and (lot_word or _QUANTITY.search(t)) and not console_t:
+        elif kind == "game" and (lot_word or qty_t) and not console_t \
+                and (game_word or len(games_t_all) >= 2) and cls_d.get("kind") not in ("merch", "wanted_ad", "pirate"):
             lot_type = "games_only"
-        elif lot_word and len(accs_t) >= 2 and not console_t:
+        elif not console_t and (len(set(m.group(1) for m in _VALUE_ACC.finditer(t))) >= 2 and lot_word
+                                or _count(_COUNT_CONTROLLERS, t) >= 2):
             lot_type = "accessories_lot"
         elif (console_t or console_d) and (games_d or _COUNT_GAMES.search(d) or _COUNT_CONTROLLERS.search(d)
                                            or _desc_includes_games(d_keep) or _MULTICART.search(d)):
             lot_type = "description_extras"
         elif generic:
             lot_type = "generic_lot"
-        elif cls_d.get("kind") == "games_lot":
+        elif cls_d.get("kind") == "games_lot" and (game_word or games_plural or len(games_t_all) >= 2):
             lot_type = "games_only"
     if not lot_type and visual:
         lot_type = "visual_extras"
@@ -291,14 +333,13 @@ def detect_bundle(title, description="", target=None, visual_queries=None, clf=N
         return BundleSignal(False, clf=cls_d, platforms=tuple(plat_t or plat_d))
 
     named = tuple(dict.fromkeys(games_t + games_d + visual))
-    parts = list(dict.fromkeys(m.group(1) for m in _PC_PART.finditer(t)))
     if lot_type == "multi_console":
         sig.append(("title", "plataformas:" + ",".join(distinct_plats[:4])))
         est = max(n_consoles, len(distinct_plats)) + n_games + len(games_t)
     elif lot_type == "pc_components":
-        est = len(parts)
+        est = max(len(parts), n_parts)
     else:
-        games_n = max(n_games, len(games_t) + len(games_d), 1 if (multicart or _desc_includes_games(d_keep)) else 0)
+        games_n = max(n_games, max(len(games_t), len(games_t_all)) + len(games_d), 1 if (multicart or _desc_includes_games(d_keep)) else 0)
         est = (1 if console_t or console_d else 0) + games_n + n_ctrl
     est = max(est, len(visual) + (1 if console_t else 0)) if visual else est
 
@@ -486,6 +527,7 @@ class BundleItem:
     digital: bool = False
     counts_as: str = COUNTS_STANDALONE
     uid: str = ""
+    attributes: dict = field(default_factory=dict)   # {"color": "neon", "storage": "32gb"}: afinan la ficha CeX
 
     def key(self):
         """Clave de identidad (sin cantidad ni evidencia): dos menciones con la misma clave son el mismo artículo."""
@@ -527,9 +569,29 @@ _SWITCH_VARIANT = (("OLED", r"\boled\b|\bheg ?001\b"), ("Lite", r"\blite\b|\bhdh
                    ("V1", r"\bv1\b|\bhac ?001\b(?! ?01)"))
 
 
+_COLORS = (("neon", r"\bneon\b|\bazul(?:es)? y rojo|\brojo y azul|\bbleu et rouge|\brouge et bleu|\bblu e rosso|"
+                     r"\brosso e blu|\bred (?:and|&) blue|\bblue (?:and|&) red"),
+           ("gris", r"\bgris\b|\bgrey\b|\bgray\b|\bgrigio\b"), ("blanco", r"\bblanc[oa]s?\b|\bwhite\b|\bblanche?\b|\bbianc[oa]\b"),
+           ("negro", r"\bnegr[oa]s?\b|\bblack\b|\bnoire?\b|\bner[oa]\b"), ("turquesa", r"\bturquesa\b|\bturquoise\b"),
+           ("coral", r"\bcoral\b|\bcorail\b"), ("amarillo", r"\bamarill[oa]\b|\byellow\b|\bjaune\b"),
+           ("azul", r"\bazul\b|\bblue\b|\bbleu\b"), ("rojo", r"\broj[oa]\b|\bred\b|\brouge\b"),
+           ("rosa", r"\brosa\b|\bpink\b|\brose\b"), ("plata", r"\bplata\b|\bsilver\b|\bargent\b"))
+
+
+def colors_in(text):
+    t = norm(text or "")
+    return [c for c, rx in _COLORS if re.search(rx, t)]
+
+
+def console_color(text):
+    """Color principal de la consola según el texto («Joy-Con azul y rojo» → neon), o None."""
+    cs = colors_in(text)
+    return cs[0] if cs else None
+
+
 def console_variant(platform, text):
     """Variante de la consola según el texto: OLED, Lite, V1, V2… o None (pendiente)."""
-    t = norm(text or "")
+    t = re.sub(r"\s+", " ", re.sub(r"\b(nintendo|sony|consola|console|playstation portable)\b", " ", norm(text or "")))
     if platform in ("switch", "switch 2"):
         for name, rx in _SWITCH_VARIANT:
             if re.search(rx, t):
@@ -591,6 +653,9 @@ def inventory_from_text(listing_ref, title, description="", target=None):
                                         quantity_status=CONFIRMED if n_cons > 1 else PROBABLE,
                                         evidence=[_ev(src, "text", t[:80])],
                                         identification=CONFIRMED if main_plat else UNKNOWN, inclusion=CONFIRMED))
+        col = console_color(full)
+        if col and len(inv.items) == 1:
+            inv.items[-1].attributes["color"] = col
         if re.search(r"\b(caja original|con caja|con su caja|incluye caja|en caja|boite|scatola|box)\b", full) and \
                 not re.search(r"\bsin (la )?caja\b", full):
             inv.items[-1].packaging["box"] = True
@@ -781,6 +846,7 @@ def merge_inventories(*invs):
                 cp.evidence = list(it.evidence)
                 cp.packaging = dict(it.packaging)
                 cp.uncertainty = list(it.uncertainty)
+                cp.attributes = dict(it.attributes or {})
                 by_key[k] = cp
                 out.items.append(cp)
                 continue
@@ -803,6 +869,10 @@ def merge_inventories(*invs):
                     cur.uncertainty.append(f"{f} contradictorio: {a} / {b}")
             for pk, pv in it.packaging.items():
                 cur.packaging.setdefault(pk, pv)
+            for ak, av in (it.attributes or {}).items():
+                if ak in cur.attributes and cur.attributes[ak] != av:
+                    cur.uncertainty.append(f"{ak} contradictorio: {cur.attributes[ak]} / {av}")
+                cur.attributes.setdefault(ak, av)
             if it.authenticity in ("suspect", "counterfeit") and cur.authenticity not in ("counterfeit",):
                 cur.authenticity = it.authenticity
             cur.digital = cur.digital or it.digital
@@ -989,6 +1059,8 @@ def _quote_category_ok(item, q):
             return False, f"plataforma_incompatible:{q.platform}->{item.platform}"
     if q.variant_match == "mismatch":
         return False, "variante_incompatible"
+    if str(q.note or "").startswith("anomala"):
+        return False, "cotizacion_anomala"
     if q.condition_match == "mismatch":
         return False, "estado_incompatible"
     return True, ""
@@ -1040,20 +1112,32 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
     if conn is None or not item.product:
         return []
     rows = []
+    cols = "box_id, box_name, category_name, cash_price, voucher_price, sell_price, last_synced"
     try:
-        q_norm = ce._normalize_cex_text(item.product)
-        toks = [w for w in re.split(r"[^\w]+", q_norm) if len(w) >= 3][:4] or [q_norm]
-        where = " AND ".join("box_name LIKE ?" for _ in toks)
-        for r in conn.execute(f"SELECT box_id, box_name, category_name, cash_price, voucher_price, sell_price, "
-                              f"last_synced FROM cex_catalog_mirror WHERE cash_price > 0 AND ({where})",
-                              [f"%{w}%" for w in toks]).fetchall():
+        if item.category == "console":
+            if not item.platform:
+                return []
+            # todas las fichas de «<plataforma> Consolas»; la variante, el color y la caja se comprueban después
+            res = conn.execute(f"SELECT {cols} FROM cex_catalog_mirror WHERE cash_price > 0 AND "
+                               f"lower(category_name) = ?", (f"{item.platform} consolas",)).fetchall()
+            q_norm = ""
+        else:
+            q_norm = ce._normalize_cex_text(item.product)
+            toks = [w for w in re.split(r"[^\w]+", q_norm) if len(w) >= 3
+                    and w not in ("nintendo", "sony", "edicion", "edition")][:4] or [q_norm]
+            where = " AND ".join("box_name LIKE ?" for _ in toks)
+            res = conn.execute(f"SELECT {cols} FROM cex_catalog_mirror WHERE cash_price > 0 AND ({where})",
+                               [f"%{w}%" for w in toks]).fetchall()
+        for r in res:
             rows.append(({"box_id": r[0], "box_name": r[1], "category": r[2], "cash": r[3], "voucher": r[4],
                           "sell": r[5]}, "cex_mirror", str(r[6] or "")))
-        key = " ".join(toks).lower().strip()
-        for r in conn.execute("SELECT query, hits_json, fetched_at FROM cex_query_hits WHERE query = ? OR query = ?",
-                              (key, q_norm)).fetchall():
-            for h in json.loads(r[1] or "[]"):
-                rows.append((h if "box_name" in h else ce._normalize_algolia_hit(h), "cex_query_cache", str(r[2] or "")))
+        if q_norm:
+            key = " ".join(toks).lower().strip()
+            for r in conn.execute("SELECT query, hits_json, fetched_at FROM cex_query_hits WHERE query = ? OR "
+                                  "query = ?", (key, q_norm)).fetchall():
+                for h in json.loads(r[1] or "[]"):
+                    rows.append((h if "box_name" in h else ce._normalize_algolia_hit(h), "cex_query_cache",
+                                 str(r[2] or "")))
     except Exception as e:
         print(f"[LOTES] cotización local fallida para '{item.product}': {type(e).__name__}")
         return []
@@ -1081,34 +1165,67 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
             stale = age > max_age_days * 86400
         except (ValueError, OverflowError):
             stale = True
-        out.append(PriceQuote(src, "quote", cat, platform=plat, cash=float(box.get("cash") or 0) or None,
-                              voucher=float(box.get("voucher") or 0) or None, sell=float(box.get("sell") or 0) or None,
+        cash, voucher = float(box.get("cash") or 0) or None, float(box.get("voucher") or 0) or None
+        # CeX paga siempre menos en efectivo que en vale: si no, la ficha está mal (p. ej. todas las PS5 del espejo
+        # el 12/12/2026) y no se usa: valor desconocido mejor que inventado
+        note = "anomala: efectivo >= vale" if cash and voucher and cash >= voucher else ""
+        out.append(PriceQuote(src, "quote", cat, platform=plat, cash=cash, voucher=voucher,
+                              sell=float(box.get("sell") or 0) or None,
                               as_of=as_of, ref={"box_id": box.get("box_id"), "box_name": box.get("box_name"),
                                                 "category": box.get("category")},
-                              variant_match=vm, stale=stale))
+                              variant_match=vm, stale=stale, note=note))
     return out
+
+
+_SPECIAL_EDITION = re.compile(
+    r"\b(limited|limitada|especial|special|coleccionista|collector|aniversario|anniversary|30th|animal crossing|"
+    r"pokemon|fortnite|zelda|mario|monster hunter|splatoon|xenoblade|kirby|super smash|lobenzo|god of war|"
+    r"spider ?man|call of duty|fifa|fc ?2\d|gta|astro bot|horizon|gran turismo|ratchet|minecraft|dlc|bundle|pack)\b")
 
 
 def _console_variant_match(item, box):
     """Compatibilidad de una ficha CeX de consola con la consola del lote: modelo (OLED/Lite/V2), grado de caja
     (Caja / Sin Caja; «Rebajada» es otro estado) y color si consta. Variante pendiente = `compatible` (no exacta)."""
-    b = norm(box.get("box_name", ""))
-    v = norm(item.variant or "")
-    for tok in ("oled", "lite"):
-        if (tok in b) != (tok in v):
-            return "mismatch"
-    if "rebajada" in b:
+    raw = box.get("box_name", "") or ""
+    b = re.sub(r"[^\w\s]", " ", norm(raw))
+    v = re.sub(r"[^\w\s]", " ", norm(item.variant or ""))
+    bt, vt = set(b.split()), set(v.split())
+    if "rebajada" in bt:  # grado CeX de producto con marcas o defectos: otro estado
         return "mismatch"
     box_flag = item.packaging.get("box")
+    has_box_grade = bool(re.search(r"\bcaja\b", b)) and "sin caja" not in b
     if box_flag is True and "sin caja" in b:
         return "mismatch"
-    if box_flag is False and re.search(r"\bcaja\b", b) and "sin caja" not in b:
+    if box_flag is False and has_box_grade:
         return "mismatch"
-    if v in ("v2",) and "hac 001 01" not in b and "hac-001-01" not in box.get("box_name", "").lower():
-        return "compatible"
-    if v in ("v1",) and ("hac 001 01" in b or "hac-001-01" in box.get("box_name", "").lower()):
+    # Ediciones especiales (Animal Crossing, Pokémon, packs con juego o DLC): solo si el artículo dice esa edición.
+    # «Edición Digital», «Estándar» o «Slim» son modelos, no ediciones especiales.
+    if _SPECIAL_EDITION.search(b) and not item.edition:
         return "mismatch"
-    return "exact" if v and v in b else "compatible"
+    color = (item.attributes or {}).get("color")
+    if color:
+        box_colors = set(colors_in(raw))
+        if box_colors and color not in box_colors:
+            return "mismatch"
+    if item.platform in ("switch", "switch 2"):
+        for tok in ("oled", "lite"):
+            if (tok in bt) != (tok in vt):
+                return "mismatch"
+        is_v2_box = "hac 001 01" in b
+        if "v1" in vt and is_v2_box:
+            return "mismatch"
+        if "v2" in vt and is_v2_box:
+            return "exact"
+        if vt & {"oled", "lite"}:
+            return "exact"
+        return "compatible"   # V1/V2 sin confirmar: misma familia, no exacta
+    # Resto: tokens de modelo que distinguen fichas de la misma plataforma
+    model = {"xl", "ll", "new", "2ds", "3ds", "lite", "slim", "oled", "1000", "2000", "1004", "2004", "3004", "e1004",
+             "street", "go", "micro", "sp", "dsi", "digital", "pro"}
+    bm, vm = bt & model, vt & model
+    if not vm:
+        return "compatible"   # variante pendiente: cualquier ficha de la plataforma, la más prudente gana
+    return "exact" if bm == vm else "mismatch"
 
 
 # ---------------------------------------------------------------------------------------------------------------

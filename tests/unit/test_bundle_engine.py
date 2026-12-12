@@ -260,6 +260,23 @@ class DetectionTest(unittest.TestCase):
         self.assertEqual(be.bundle_cap(TARGETS["switch_std_lite"], p), 175.0)
         self.assertEqual(be.bundle_cap(TARGETS["switch_std_lite"], dict(p, radar_caps={"switch_std_lite": 150})), 150)
 
+    def test_replay_false_positives_guarded(self):
+        """Falsos positivos vistos en el replay de 6A (títulos reales anonimizados)."""
+        cases = [("FC 27 Nintendo Switch 2", "switch2_consoles"),          # el 27 es del juego, no 27 consolas
+                 ("Kit colgantes de pokemon", "pokemon_ds_gba"),            # merchandising
+                 ("Lote de figuras y tazos Pokemon", "pokemon_ds_gba"),
+                 ("Mac Mini 2014 i5, SSD/HDD, RAM 8 GB", "apple_high_liquidity"),  # especificaciones, no lote
+                 ("R36S 15 consoles pokemon", "psp_consoles"),              # clónica con emuladores
+                 ("Joy-Con Nintendo Switch officiels + Grip et dragonnes", "switch_std_lite"),  # un solo juego de mandos
+                 ("NINTENDO SWITCH XENOBLADE CHRONICLES 3", "switch_std_lite"),  # juego suelto
+                 ("GameCube Smash Bros Controller + Nintendo Switch Adapter", "switch_std_lite")]
+        for title, radar in cases:
+            self.assertFalse(self.det(title, radar=radar).is_candidate, title)
+        s = self.det("13 PSP Games Bundle", radar="psp_consoles")
+        self.assertEqual((s.lot_type, s.est_items), ("games_only", 13))
+        self.assertEqual(self.det("Lot de 2 Nintendo Switch 1", radar="switch2_consoles").lot_type, "multi_console")
+        self.assertEqual(self.det("Pokemon Platino + Pokemon Perla", radar="pokemon_ds_gba").est_items, 2)
+
     def test_latency(self):
         titles = ["Nintendo Switch + 3 juegos", "Lote 10 juegos PSP", "Nintendo Switch OLED", "Funda switch"] * 250
         t0 = time.perf_counter()
@@ -415,6 +432,36 @@ class InventoryValuationTest(unittest.TestCase):
         a = self.ev(inv, price=10)["strategies"]["A_cex_cash"]["expected"]
         self.assertEqual(a["income"], 25.0)
         self.assertEqual(a["voucher_total_alternative"], 32.0)
+
+    def test_console_box_matching_rules(self):
+        m = be._console_variant_match
+        neon = be.BundleItem("console", "Nintendo Switch", platform="switch", attributes={"color": "neon"},
+                             packaging={"box": True})
+        self.assertEqual(m(neon, {"box_name": "Nintendo Switch, 32GB + Joy-Con Gris, Caja"}), "mismatch")  # color
+        self.assertEqual(m(neon, {"box_name": "Nintendo Switch, 32GB + Joy-Con Azul/Rojo Neon, Caja"}), "compatible")
+        self.assertEqual(m(neon, {"box_name": "Nintendo Switch, 32GB + Joy-Con Azul/Rojo Neon, Sin Caja"}), "mismatch")
+        self.assertEqual(m(neon, {"box_name": "Nintendo Switch Consola, Animal Crossing Edicion, Caja"}), "mismatch")
+        ps5 = be.BundleItem("console", "Sony PlayStation 5", platform="ps5")
+        self.assertEqual(m(ps5, {"box_name": "Playstation 5 Digital Edicion, 825GB, Blanca, Sin Caja"}), "compatible")
+        self.assertEqual(m(ps5, {"box_name": "Playstation 5 Slim Digital, 825GB, Lobenzo Amarillo (Sin DLC)"}),
+                         "mismatch")
+        n3ds = be.BundleItem("console", "Nintendo 3DS", platform="3ds",
+                             variant=be.console_variant("3ds", "New Nintendo 3DS XL"))
+        self.assertEqual(n3ds.variant, "New 3DS XL")
+        self.assertEqual(m(n3ds, {"box_name": "Nintendo 3DS XL (Sin Cargador), Rosa, Sin Caja"}), "mismatch")
+        self.assertEqual(m(n3ds, {"box_name": "New Nintendo 3DS XL Consola, Negro, Sin Caja"}), "exact")
+        self.assertEqual(be.console_color("Joy-Con en colores azul y rojo"), "neon")
+
+    def test_anomalous_mirror_quote_unknown(self):
+        # Todas las PS5 del espejo (12/12/2026) tienen efectivo = vale: dato dudoso, no se usa
+        self.conn.execute("INSERT INTO cex_catalog_mirror VALUES ('PS5D', 'Playstation 5 Edicion Digital, 825GB, "
+                          "Blanca, Sin Caja', 'PS5 Consolas', 512, 512, 600, datetime('now'))")
+        it = be.BundleItem("console", "Sony PlayStation 5", platform="ps5", uid="p")
+        qs = be.cex_quotes_from_db(self.conn, it)
+        self.assertEqual(len(qs), 1)
+        v = be.value_item(it, qs)
+        self.assertEqual(v.status, "unknown")
+        self.assertEqual(v.rejected[0]["reason"], "cotizacion_anomala")
 
     def test_stale_quote_out_of_conservative(self):
         self.conn.execute("UPDATE cex_catalog_mirror SET last_synced = datetime('now', '-30 days')")
