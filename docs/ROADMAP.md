@@ -14,7 +14,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5A** aceptación dirigida y preparación de Vision Evals | sí | sí, 11/12 (`v2026.12.11-iteracion5a`) | revisión humana de la muestra de 4B; aprobación de la primera ronda real de Vision Evals (presupuesto, descarga de fotos y referencia humana) |
 | **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
-| **5B.2** piloto de Vision Evals para lotes | sí, en la rama `iteracion-5b2-piloto-vision` | no | aprobación del piloto real (muestra, referencias, proveedores y coste) |
+| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto aprobado; faltan las referencias firmadas antes de ejecutarlo |
 
 - **Producción:** etiqueta `v2026.12.12-iteracion6a` (`83c45f4`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
@@ -24,9 +24,11 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 ## Hecho
 
-### 12/12/2026 · 5B.2: piloto de Vision Evals para Bundle Intelligence (preparado, sin llamadas)
+### 12/12/2026 · 5B.2: piloto de Vision Evals para Bundle Intelligence (desplegado, sin llamadas reales)
 
-Rama `iteracion-5b2-piloto-vision` (worktree `/home/miky/wallapop-sniper-5b2`), sin integrar en `main` ni desplegar. **Cero llamadas facturables**, solo simulación; sin cambios en modelos, topes, radares ni avisos de producción.
+Integrado en `main` y desplegado como `v2026.12.12-iteracion5b2` (804 pruebas, cuatro contenedores *healthy*, configuración sin diferencias; volver atrás: `tools/deploy.sh v2026.12.12-iteracion6a --skip-tests`). **Cero llamadas facturables**; sin cambios en modelos, topes, radares ni avisos de producción.
+
+**Aprobado por el propietario el 12/12:** piloto real con estos 20 casos, los 3 modelos y 0,55 USD como máximo, ejecutado **después** de firmar las referencias.
 
 **Muestra** (`/home/miky/sniper-evals/5b2/piloto/`, 0700, fuera de Git; `manifest.json` al lado): 20 casos, 51 fotos.
 - 15 lotes: `V-06d1b3`, `V-208125`, `V-21427f`, `V-271c48`, `V-2ef0ef`, `V-313f22`, `V-33e6f5`, `V-37b84b`, `V-4bc985`, `V-4be80e`, `V-8ed9c9`, `V-976da7`, `V-ade727`, `V-cfb604`, `V-e9fbbc`.
@@ -70,11 +72,12 @@ Desde el 01/01/2027: 0,8779 de máximo. Con 0,10 USD de evaluación al día son 
 
 **Simulación:** 60 de 60 análisis, métricas generadas en los tres bloques (cifras sin valor: solo prueban el circuito).
 
-**Para ejecutar el piloto real** (cada paso, con aprobación):
-1. Referencias: revisar y firmar los 20 casos en `visor_5b2.html` **antes** de ver respuestas de los modelos (`V-4be80e` se queda como dato del comprador), y reconstruir con `pilot --human`.
-2. Desplegar la rama: `--live` usa el código de los contenedores. El cambio del gateway solo actúa si la llamada pasa las opciones nuevas.
-3. Desde `/opt/wallapop-sniper` (orden no probada): `docker compose run --rm --no-deps -v /home/miky/sniper-evals/5b2:/evals vinted-sniper python tools/vision_eval.py run --cases-file /evals/piloto/casos_piloto.jsonl --out /evals/real --live --max-usd 0.55`, y repetir con `--approve <run_id>`.
-4. Tras la primera fila de Qwen, comprobar que sus tokens de entrada incluyen las fotos; si no, excluirlo.
+**Para ejecutar el piloto real** (ya aprobado):
+1. Referencias: abrir `Z:\sniper-revision\5b2\visor.html` → «B · Fotos», poner las iniciales, revisar y guardar los casos y «Exportar referencias». «Restaurar copia» con `propuestas_chatgpt_20.json` precarga 19 propuestas para corregirlas contra las fotos. `V-4be80e` no se precarga ni se firma hasta verificar el paquete.
+2. Reconstruir los casos con `vision_eval.py pilot … --human <referencias_vision.jsonl>` (contenedor sin red; guion en `/home/miky/sniper-evals/5b2/simular.sh`).
+3. Desde `/opt/wallapop-sniper` (probado sin `--live` el 12/12): `docker compose run --rm --no-deps -T -v /home/miky/sniper-evals/5b2:/evals vinted-sniper python tools/vision_eval.py run --cases-file /evals/piloto/casos_piloto.jsonl --out /evals/real --live --max-usd 0.55`, y repetir con `--approve <run_id>` (cada día, la misma orden hasta completar los 60).
+4. `score` se lanza en el mismo contenedor: los resultados quedan con propietario `root`.
+5. Tras la primera fila de Qwen, comprobar que sus tokens de entrada incluyen las fotos; si no, excluirlo.
 
 **Propuesta 6B** (no implementada). Sobre la copia del 12/12, 6A deja sin valorar 584 de 662 artículos; en las plataformas prioritarias: juegos de 3DS 80, Switch 44, PSP 22, DS 6, GBA y Game Boy 6, PS Vita 5 (PS5, en pausa, 355).
 1. **Adaptador** `salida v2 → bundle_engine.inventory_from_structured` (función pura): `consola/juego/accesorio/embalaje/otro` → categorías del motor; inclusión y confianza tal cual; `box`/`manual` → `packaging`; `model`, `color` → variante y atributos; `photos` → evidencia. Primero en sombra (`outcome_json.bundle`), y solo para los candidatos a lote que ya llegan a la visión: no añade llamadas, pero sí tokens de salida. «La IA identifica; Python calcula.»
