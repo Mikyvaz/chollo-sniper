@@ -27,6 +27,7 @@ import re
 import time
 from dataclasses import dataclass, field, asdict
 
+import product_catalog as _pc
 from text_rules import norm
 from listing_classifier import (classify, radar_kind, _prepare, _LOT_WORD, _QUANTITY, _GAMES_PLURAL, _GAME_TITLE_RE,
                                 _STRONG_CONSOLE, _ACCESSORY_RE, _PIRATE, _HEAD_LOT, _GAME_WORD, _starts_with_product,
@@ -49,6 +50,15 @@ COUNTS = (COUNTS_STANDALONE, COUNTS_IN_PARENT, COUNTS_PACKAGING, COUNTS_DUPLICAT
 
 CATEGORIES = ("console", "game", "accessory", "packaging", "pc_component", "other")
 
+# 6B.1: origen de cada dato de un artículo (`BundleItem.provenance`: campo -> lista de orígenes). Una afirmación del
+# vendedor NO es una observación: solo el comprador (o el propietario) confirma físicamente.
+OBSERVED = "observed"                # visto en una foto (por un modelo o una persona)
+INFERRED = "inferred"                # deducido por un modelo sin evidencia directa (ni foto citada ni texto)
+SELLER_CLAIM = "seller_claim"        # lo dice el título o la descripción del vendedor
+BUYER_CONFIRMED = "buyer_confirmed"  # comprobado por el comprador o el propietario con el artículo en la mano
+ORIGIN_UNKNOWN = "unknown"
+ORIGINS = (OBSERVED, INFERRED, SELLER_CLAIM, BUYER_CONFIRMED, ORIGIN_UNKNOWN)
+
 # ---------------------------------------------------------------------------------------------------------------
 # Plataformas (fuente única; core_engine las importa para los extras de F0.1)
 # ---------------------------------------------------------------------------------------------------------------
@@ -66,21 +76,9 @@ RADAR_EXTRAS_PLATFORM = {
 EXTRAS_COMPATIBLE_PLATFORMS = {"3ds": ("3ds", "ds"), "switch 2": ("switch 2", "switch")}
 # Accesorios que ya incluye la ficha CeX de la consola (no son un extra que se pueda revender aparte).
 EXTRAS_INCLUDED_WITH_CONSOLE = {"switch": ("joy con", "dock"), "switch 2": ("joy con", "dock")}
-# Orden importa: lo más específico primero.
-PLATFORM_PATTERNS = (
-    ("switch 2", r"\bswitch ?2\b"),
-    ("3ds", r"\b(?:new ?)?[23]ds\b"),
-    ("game boy color", r"\bgame ?boy colou?r\b|\bgbc\b"),
-    ("gba", r"\bgba\b|\bgame ?boy advance\b|\badvance sp\b"),
-    ("game boy", r"\bgame ?boy\b"),
-    ("ds", r"\bn?dsi?\b|\bds lite\b|\bnintendo ds\b"),
-    ("switch", r"\bswitch\b"),
-    ("ps vita", r"\b(?:ps ?)?vita\b"),
-    ("psp", r"\bpsp\b"),
-    ("ps5", r"\bps ?5\b|\bplaystation 5\b"),
-    ("gamecube", r"\bgame ?cube\b|\bngc\b"),
-)
-_PLATFORM_RES = tuple((p, re.compile(rx)) for p, rx in PLATFORM_PATTERNS)
+# Plataformas: fuente única en product_catalog (6B.2), mismos nombres para core_engine y los tests.
+PLATFORM_PATTERNS = _pc.PLATFORM_PATTERNS
+_PLATFORM_RES = _pc._PLATFORM_RES
 # Accesorios que van con la consola en la ficha CeX de «consola completa» (además de EXTRAS_INCLUDED_WITH_CONSOLE):
 # cargador y cable de vídeo forman parte de una consola completa; la caja cambia el grado («Caja»/«Sin Caja»).
 CONSOLE_COMPLETE_PARTS = {
@@ -98,18 +96,8 @@ CONSOLE_COMPLETE_PARTS = {
 }
 
 
-def platforms_in(text):
-    """Plataformas nombradas en un texto normalizado, de la más específica a la menos, sin solapes."""
-    t = norm(text or "")
-    found, spans = [], []
-    for plat, rx in _PLATFORM_RES:
-        for m in rx.finditer(t):
-            if any(m.start() < e and s < m.end() for s, e in spans):
-                continue
-            spans.append((m.start(), m.end()))
-            if plat not in found:
-                found.append(plat)
-    return found
+platforms_in = _pc.platforms_in
+
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -385,6 +373,7 @@ POLICY_DEFAULTS = {
     "radar_caps": {},         # {"switch_std_lite": 160}: tope de lote por radar (lo fija el propietario)
     "min_items": 2,           # un lote necesita al menos 2 artículos respaldados para usar su tope
     "lot_types": ["console_with_extras", "multi_console", "games_only", "description_extras", "visual_extras"],
+    "vision_adapter": False,  # 6B.1: inventario visual v2 -> motor de lotes. APAGADO (sin integración con la IA)
 }
 
 
@@ -528,6 +517,7 @@ class BundleItem:
     counts_as: str = COUNTS_STANDALONE
     uid: str = ""
     attributes: dict = field(default_factory=dict)   # {"color": "neon", "storage": "32gb"}: afinan la ficha CeX
+    provenance: dict = field(default_factory=dict)   # 6B.1: {"identification": ["observed", "seller_claim"], …}
 
     def key(self):
         """Clave de identidad (sin cantidad ni evidencia): dos menciones con la misma clave son el mismo artículo."""
@@ -564,10 +554,6 @@ class Inventory:
                 "complete": self.complete, "sources": self.sources, "notes": self.notes}
 
 
-_SWITCH_VARIANT = (("OLED", r"\boled\b|\bheg ?001\b"), ("Lite", r"\blite\b|\bhdh ?001\b"),
-                   ("V2", r"\bv2\b|\bhac ?001 ?01\b|\bbateria mejorada\b|\bcaja roja\b"),
-                   ("V1", r"\bv1\b|\bhac ?001\b(?! ?01)"))
-
 
 _COLORS = (("neon", r"\bneon\b|\bazul(?:es)? y rojo|\brojo y azul|\bbleu et rouge|\brouge et bleu|\bblu e rosso|"
                      r"\brosso e blu|\bred (?:and|&) blue|\bblue (?:and|&) red"),
@@ -590,33 +576,8 @@ def console_color(text):
 
 
 def console_variant(platform, text):
-    """Variante de la consola según el texto: OLED, Lite, V1, V2… o None (pendiente)."""
-    t = re.sub(r"\s+", " ", re.sub(r"\b(nintendo|sony|consola|console|playstation portable)\b", " ", norm(text or "")))
-    if platform in ("switch", "switch 2"):
-        for name, rx in _SWITCH_VARIANT:
-            if re.search(rx, t):
-                return name
-    if platform == "3ds":
-        for name, rx in (("New 3DS XL", r"\bnew 3ds (xl|ll)\b"), ("New 2DS XL", r"\bnew 2ds (xl|ll)\b"),
-                         ("New 3DS", r"\bnew 3ds\b"), ("3DS XL", r"\b3ds (xl|ll)\b"), ("2DS", r"\b2ds\b"),
-                         ("3DS", r"\b3ds\b")):
-            if re.search(rx, t):
-                return name
-    if platform == "psp":
-        m = re.search(r"\b(e ?100[04]|street|go|[123]00[04])\b", t)
-        if m:
-            return m.group(1).replace(" ", "").upper()
-    if platform == "ps vita":
-        m = re.search(r"\b(1000|2000|slim|oled)\b", t)
-        if m:
-            return m.group(1)
-    if platform == "game boy":
-        if re.search(r"\bmicro\b", t):
-            return "Micro"
-    if platform == "gba":
-        if re.search(r"\bsp\b", t):
-            return "SP"
-    return None
+    """Variante canónica de la consola (OLED, Lite, V1, V2, New 3DS XL, 3000…) o None: `product_catalog`."""
+    return _pc.console_variant(platform, text)
 
 
 def _ev(source, kind, excerpt="", asserts="present"):
@@ -663,26 +624,51 @@ def inventory_from_text(listing_ref, title, description="", target=None):
         elif re.search(r"\bsin (la )?caja\b", full):
             inv.items[-1].packaging["box"] = False
 
+    # 6B.2: títulos canónicos completos («Pokémon Esmeralda», «Mario Kart 7») por cláusula, con la plataforma del
+    # anuncio (o las que lee su consola). Sin plataforma conocida no se identifica ningún título.
+    plats_ok = {p for p in [main_plat] + list(plats) + list(EXTRAS_COMPATIBLE_PLATFORMS.get(main_plat or "", ()))
+                if p}
+    canon_cov = {}  # cláusula -> textos de los títulos canónicos encontrados en ella
+    pos = 0
+    for clause in re.split(r"[.;:\n]+", full):
+        start = full.find(clause, pos)
+        pos = max(pos, start + len(clause)) if start >= 0 else pos
+        if not clause.strip() or not plats_ok:
+            continue
+        cl_plats = [p for p in platforms_in(clause) if p in plats_ok]
+        ct = _pc._strip_platform_words(_pc._canon(clause))
+        for gid, _s, _e in _pc.find_titles(clause):
+            g = _pc.GAME_BY_ID[gid]
+            if g.platform not in plats_ok or (cl_plats and g.platform not in cl_plats
+                                              and not any(g.platform in EXTRAS_COMPATIBLE_PLATFORMS.get(p, ())
+                                                          for p in cl_plats)):
+                continue
+            src = "title" if 0 <= start < len(t) else "description"
+            inc = EXCLUDED if _NOT_INCLUDED.search(clause) else CONFIRMED
+            it = BundleItem("game", g.display, platform=g.platform,
+                            evidence=[_ev(src, "text", clause.strip(), "excluded" if inc == EXCLUDED else "included")],
+                            identification=PROBABLE, inclusion=inc, attributes={"canonical_id": gid})
+            _text_flags(it, src, clause)
+            inv.items.append(it)
+            canon_cov.setdefault(clause.strip(), []).append(ct[_s:_e])
     for m in _GAME_TITLE_RE.finditer(full):
         name = m.group(0).strip()
         if name in ("blister", "remastered", "trilogy") or name.startswith(("para ", "pour ", "per ", "for ")):
             continue
         src = "title" if m.start() < len(t) else "description"
         clause = _clause_around(full, m.start(), m.end())
+        fr = _pc.franchise_of(name)
+        tok = _pc._canon(name)
+        if any(tok and tok in cov for cov in canon_cov.get(clause.strip(), ())):
+            continue  # la franquicia ya está cubierta por un título concreto de la misma cláusula
         inc = EXCLUDED if _NOT_INCLUDED.search(clause) else CONFIRMED
+        unc = ["titulo_exacto_pendiente"]
+        if fr and _pc.identify(name, "game")["franchise_only"]:
+            unc.append(f"solo_franquicia:{fr}")
         it = BundleItem("game", name.title(), platform=_platform_near(full, m.start(), m.end(), main_plat),
                         evidence=[_ev(src, "text", clause, "excluded" if inc == EXCLUDED else "included")],
-                        identification=PROBABLE, inclusion=inc,
-                        uncertainty=["titulo_exacto_pendiente"])
-        if _DIGITAL.search(clause):
-            it.digital = True
-            it.evidence.append(_ev(src, "text", clause, "digital"))
-        if _EMPTY_CASE.search(clause):
-            it.packaging["empty_box"] = True
-            it.evidence.append(_ev(src, "text", clause, "empty"))
-        if _PIRATE.search(clause):
-            it.authenticity = "suspect"
-            it.evidence.append(_ev(src, "text", clause, "counterfeit"))
+                        identification=PROBABLE, inclusion=inc, uncertainty=unc)
+        _text_flags(it, src, clause)
         inv.items.append(it)
 
     mc = _MULTICART.search(full)
@@ -693,6 +679,7 @@ def inventory_from_text(listing_ref, title, description="", target=None):
                                     uncertainty=["multicartucho: un solo artículo, no cientos de juegos revendibles"]))
 
     _collapse_mentions(inv)
+    _absorb_franchise_mentions(inv)
     n_games = _count(_COUNT_GAMES, full)
     named_games = len([i for i in inv.items if i.category == "game" and i.inclusion != EXCLUDED])
     games_excluded = any(_NOT_INCLUDED.search(c) and re.search(r"\b" + _GAME_NOUNS + r"\b", c)
@@ -718,7 +705,77 @@ def inventory_from_text(listing_ref, title, description="", target=None):
         inv.claims.append({"category": "accessory", "claimed": n_ctrl, "identified": 0, "source": "text",
                            "note": "mandos afirmados: tipo y originalidad pendientes"})
     inv.complete = not inv.claims and bool(inv.items)
+    for it in inv.items:  # todo lo que sale del texto es lo que dice el vendedor
+        for f in ("identification", "inclusion", "quantity"):
+            add_origin(it, f, SELLER_CLAIM)
     return inv
+
+
+def add_origin(item, fld, origin):
+    """Anota el origen de un dato del artículo (sin duplicar). Origen desconocido no se anota si ya hay otro."""
+    if origin not in ORIGINS:
+        origin = ORIGIN_UNKNOWN
+    lst = item.provenance.setdefault(fld, [])
+    if origin not in lst:
+        lst.append(origin)
+    if len(lst) > 1 and ORIGIN_UNKNOWN in lst:
+        lst.remove(ORIGIN_UNKNOWN)
+
+
+def origins(item, fld):
+    return set((item.provenance or {}).get(fld) or ())
+
+
+def _merge_provenance(dst, src):
+    for f, lst in (src.provenance or {}).items():
+        for o in lst or ():
+            add_origin(dst, f, o)
+
+
+def _corroborated(item):
+    """Identificación confirmada por fuentes independientes: el comprador, o una foto Y el vendedor (sin título
+    incompleto ni duda declarada). Una sola fuente (solo el texto, solo un modelo) queda en probable."""
+    o = origins(item, "identification")
+    if BUYER_CONFIRMED in o:
+        return True
+    return {OBSERVED, SELLER_CLAIM} <= o and "titulo_exacto_pendiente" not in item.uncertainty \
+        and not any(str(u).startswith("solo_franquicia") for u in item.uncertainty)
+
+
+def _text_flags(it, src, clause):
+    """Señales de la cláusula del texto sobre un juego: digital, caja vacía, reproducción."""
+    if _DIGITAL.search(clause):
+        it.digital = True
+        it.evidence.append(_ev(src, "text", clause, "digital"))
+    if _EMPTY_CASE.search(clause):
+        it.packaging["empty_box"] = True
+        it.evidence.append(_ev(src, "text", clause, "empty"))
+    if _PIRATE.search(clause):
+        it.authenticity = "suspect"
+        it.evidence.append(_ev(src, "text", clause, "counterfeit"))
+
+
+def _absorb_franchise_mentions(inv):
+    """Una mención de franquicia («Pokemon») cuando hay títulos concretos de esa franquicia y plataforma en el mismo
+    inventario no es otro juego: se quita (con nota) para no contar dos veces. Si no hay título concreto, se queda
+    como juego sin identificar (nunca se valora por la franquicia)."""
+    specific = [i for i in inv.items if i.category == "game" and "titulo_exacto_pendiente" not in i.uncertainty]
+    if not specific:
+        return
+    keep = []
+    for it in inv.items:
+        if it.category == "game" and "titulo_exacto_pendiente" in it.uncertainty and it.inclusion != EXCLUDED:
+            tok = _pc._canon(it.product)
+            cover = [s for s in specific if tok and tok in _pc._canon(s.product)
+                     and (not it.platform or not s.platform or it.platform == s.platform
+                          or s.platform in EXTRAS_COMPATIBLE_PLATFORMS.get(it.platform, ()))]
+            if cover:
+                for s in cover:
+                    s.evidence += [e for e in it.evidence if e not in s.evidence]
+                inv.notes.append(f"mención «{it.product}» cubierta por {len(cover)} título(s) concreto(s)")
+                continue
+        keep.append(it)
+    inv.items = keep
 
 
 def _collapse_mentions(inv):
@@ -735,6 +792,7 @@ def _collapse_mentions(inv):
         cur.evidence += it.evidence
         cur.inclusion = _merge_state(cur.inclusion, it.inclusion, inclusion=True)
         cur.digital = cur.digital or it.digital
+        _merge_provenance(cur, it)
         if it.authenticity == "suspect":
             cur.authenticity = "suspect"
         for pk, pv in it.packaging.items():
@@ -743,10 +801,7 @@ def _collapse_mentions(inv):
 
 
 def _console_name(platform):
-    return {"switch": "Nintendo Switch", "switch 2": "Nintendo Switch 2", "3ds": "Nintendo 3DS", "ds": "Nintendo DS",
-            "psp": "Sony PSP", "ps vita": "Sony PS Vita", "ps5": "Sony PlayStation 5", "game boy": "Nintendo Game Boy",
-            "gba": "Nintendo Game Boy Advance", "game boy color": "Nintendo Game Boy Color",
-            "gamecube": "Nintendo GameCube"}.get(platform or "", "Consola (plataforma pendiente)")
+    return _pc.console_name(platform)
 
 
 def _clause_around(text, s, e):
@@ -779,8 +834,15 @@ def inventory_from_structured(listing_ref, items, source="vision"):
         if cat not in CATEGORIES or not prod:
             inv.notes.append(f"elemento {n} descartado: categoría o producto ausente")
             continue
-        kw = {k: raw[k] for k in raw if k in allowed and k not in ("evidence", "uid", "counts_as", "relations")}
+        kw = {k: raw[k] for k in raw if k in allowed and k not in ("evidence", "uid", "counts_as", "relations",
+                                                                   "provenance")}
         kw["category"], kw["product"] = cat, prod
+        for k, typ in (("packaging", dict), ("attributes", dict), ("accessories", list), ("uncertainty", list)):
+            if k in kw and not isinstance(kw[k], typ):
+                kw.pop(k)
+        for k in ("platform", "variant", "edition", "region", "condition"):
+            if k in kw and kw[k] is not None and not isinstance(kw[k], str):
+                kw[k] = str(kw[k])[:60]
         try:
             q = int(raw.get("quantity") or 1)
         except (TypeError, ValueError):
@@ -805,6 +867,19 @@ def inventory_from_structured(listing_ref, items, source="vision"):
         if not it.evidence:
             src = f"photo:{raw['photo']}" if raw.get("photo") is not None else source
             it.evidence = [_ev(src, "visual" if source.startswith("vision") else source, prod)]
+        prov = raw.get("provenance")
+        if isinstance(prov, dict):
+            for f, lst in prov.items():
+                for o in (lst if isinstance(lst, (list, tuple)) else [lst]):
+                    add_origin(it, str(f)[:30], str(o))
+        if source == "owner":
+            for f in ("identification", "inclusion", "quantity"):
+                add_origin(it, f, BUYER_CONFIRMED)
+        elif source.startswith("vision") and not it.provenance:
+            seen = any(str(e.source).startswith("photo:") or e.kind == "visual" for e in it.evidence)
+            add_origin(it, "identification", OBSERVED if seen else INFERRED)
+            add_origin(it, "inclusion", INFERRED)
+            add_origin(it, "quantity", OBSERVED if seen else INFERRED)
         inv.items.append(it)
     inv.complete = bool(inv.items) and not inv.notes
     return inv
@@ -842,15 +917,19 @@ def merge_inventories(*invs):
         for it in inv.items:
             k = it.key()
             if k not in by_key:
+                k = _soft_match(it, by_key) or k
+            if k not in by_key:
                 cp = BundleItem(**{f: getattr(it, f) for f in BundleItem.__dataclass_fields__})
                 cp.evidence = list(it.evidence)
                 cp.packaging = dict(it.packaging)
                 cp.uncertainty = list(it.uncertainty)
                 cp.attributes = dict(it.attributes or {})
+                cp.provenance = {f: list(v) for f, v in (it.provenance or {}).items()}
                 by_key[k] = cp
                 out.items.append(cp)
                 continue
             cur = by_key[k]
+            _merge_provenance(cur, it)
             cur.evidence += it.evidence
             cur.inclusion = _merge_state(cur.inclusion, it.inclusion, inclusion=True)
             cur.identification = _merge_state(cur.identification, it.identification)
@@ -876,11 +955,33 @@ def merge_inventories(*invs):
             if it.authenticity in ("suspect", "counterfeit") and cur.authenticity not in ("counterfeit",):
                 cur.authenticity = it.authenticity
             cur.digital = cur.digital or it.digital
+    for it in out.items:  # 6B.1: foto + vendedor (o el comprador) confirman la identificación; uno solo, no
+        if it.identification == PROBABLE and _corroborated(it):
+            it.identification = CONFIRMED
+            if "identificacion_corroborada" not in it.uncertainty:
+                it.uncertainty.append("identificacion_corroborada")  # trazable: no es una comprobación física
+    _absorb_franchise_mentions(out)
     unclaimed = [c for c in out.claims if c.get("claimed") is None or c.get("claimed", 0) > len(
         [i for i in out.items if i.category == c.get("category") and i.inclusion != EXCLUDED])]
     out.claims = unclaimed
     out.complete = bool(out.items) and not out.claims and all(i.complete for i in invs if i.items)
     return out
+
+
+def _soft_match(it, by_key):
+    """Clave de un artículo ya visto que es el MISMO aunque la clave exacta difiera: la única consola de esa
+    plataforma cuando una de las dos menciones no trae variante (el texto dice «Nintendo 3DS», la foto «New 3DS XL»).
+    Con dos consolas de la plataforma, o variantes distintas, no se junta nada (mejor dos que perder una)."""
+    if it.category != "console" or not it.platform:
+        return None
+    same = [k for k, c in by_key.items() if c.category == "console" and c.platform == it.platform]
+    if len(same) != 1:
+        return None
+    c = by_key[same[0]]
+    a, b = norm(c.variant or "").strip(), norm(it.variant or "").strip()
+    if a and b and a != b:
+        return None
+    return same[0]
 
 
 def _merge_state(a, b, inclusion=False):
@@ -1039,12 +1140,13 @@ class ItemValuation:
     alt_quotes: list = field(default_factory=list)   # otras cotizaciones válidas (p. ej. la oferta del propietario)
     rejected: list = field(default_factory=list)     # cotizaciones descartadas y por qué
     reasons: list = field(default_factory=list)
+    cex_range: dict = None                            # 6B.2: rango entre fichas plausibles (variante sin fijar)
 
     def to_dict(self):
         return {"uid": self.uid, "status": self.status, "cex": asdict(self.cex) if self.cex else None,
                 "p2p": asdict(self.p2p) if self.p2p else None,
                 "alt_quotes": [asdict(q) for q in self.alt_quotes], "rejected": self.rejected,
-                "reasons": self.reasons}
+                "reasons": self.reasons, "cex_range": self.cex_range}
 
 
 def _quote_category_ok(item, q):
@@ -1086,6 +1188,11 @@ def value_item(item, quotes):
         if q.p2p_low is not None or q.p2p_mid is not None or q.p2p_high is not None:
             p2p_ok.append(q)
     verified = [q for q in cex_ok if q.verified and q.cash is not None]
+    if len(verified) > 1:  # 6B.2: varias fichas plausibles (variante o grado sin fijar): rango, sin elegir variante
+        cs = sorted(float(q.cash) for q in verified)
+        v.cex_range = {"cash_low": cs[0], "cash_high": cs[-1], "n": len(cs),
+                       "refs": [(q.ref or {}).get("box_name") for q in verified][:6],
+                       "variant_identified": any(q.variant_match == "exact" for q in verified)}
     if verified:
         v.cex = min(verified, key=lambda q: (q.variant_match != "exact", float(q.cash)))
     elif cex_ok:
@@ -1111,6 +1218,14 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
     import core_engine as ce  # import diferido: el módulo sigue siendo puro para la detección y el motor
     if conn is None or not item.product:
         return []
+    if item.category == "game":  # 6B.2: identidad canónica primero; una franquicia sola no tiene ficha
+        ident = _pc.identify(item.product, "game", item.platform,
+                             also=EXTRAS_COMPATIBLE_PLATFORMS.get(item.platform or "", ()))
+        if ident["franchise_only"] or ident["generic"] or ident["empty_box"] or ident["digital"]:
+            return []
+        cid = (item.attributes or {}).get("canonical_id") or ident["canonical_id"]
+        if cid:
+            return _canonical_game_quotes(conn, item, cid, max_age_days)
     rows = []
     cols = "box_id, box_name, category_name, cash_price, voucher_price, sell_price, last_synced"
     try:
@@ -1177,6 +1292,61 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
     return out
 
 
+def _quote_age_stale(as_of, max_age_days, now=None):
+    try:
+        age = (now or time.time()) - time.mktime(time.strptime(str(as_of)[:19], "%Y-%m-%d %H:%M:%S"))
+        return age > max_age_days * 86400
+    except (ValueError, OverflowError):
+        return True
+
+
+def _canonical_game_quotes(conn, item, cid, max_age_days=7):
+    """Fichas CeX del MISMO juego canónico (alias completo y plataforma estricta) y con un grado compatible con lo
+    que se sabe del artículo (suelto, con caja, con manual, con Pokéwalker). Espejo y caché de consultas, sin red."""
+    import core_engine as ce
+    g = _pc.GAME_BY_ID.get(cid)
+    if g is None:
+        return []
+    rows = []
+    try:
+        for r in conn.execute("SELECT box_id, box_name, category_name, cash_price, voucher_price, sell_price, "
+                              "last_synced FROM cex_catalog_mirror WHERE cash_price > 0 AND lower(category_name) = ?",
+                              (f"{g.platform} juegos",)).fetchall():
+            rows.append(({"box_id": r[0], "box_name": r[1], "category": r[2], "cash": r[3], "voucher": r[4],
+                          "sell": r[5]}, "cex_mirror", str(r[6] or "")))
+        for r in conn.execute("SELECT hits_json, fetched_at FROM cex_query_hits ORDER BY fetched_at DESC LIMIT 200"):
+            for h in json.loads(r[0] or "[]"):
+                rows.append((h if "box_name" in h else ce._normalize_algolia_hit(h), "cex_query_cache",
+                             str(r[1] or "")))
+    except Exception as e:
+        print(f"[LOTES] cotización canónica fallida para '{item.product}': {type(e).__name__}")
+        return []
+    out, seen = [], set()
+    for box, src, as_of in rows:
+        plat, kind = ce._cex_category_parts(box.get("category", ""))
+        if kind != "juegos" or plat != g.platform or not float(box.get("cash") or 0):
+            continue
+        if not _pc.match_cex_box(cid, box.get("box_name", ""), plat):
+            continue
+        grade = _pc.cex_box_grade(box.get("box_name", ""))
+        if not _pc.box_compatible(item.packaging, grade):
+            continue
+        bid = box.get("box_id") or box.get("box_name")
+        if bid in seen:   # la misma ficha en el espejo y en la caché: una vez (la del espejo va primero)
+            continue
+        seen.add(bid)
+        cash, voucher = float(box.get("cash") or 0) or None, float(box.get("voucher") or 0) or None
+        note = "anomala: efectivo >= vale" if cash and voucher and cash >= voucher else ""
+        exact = item.packaging.get("box") is not None and grade.get("box") is not None
+        out.append(PriceQuote(src, "quote", "game", platform=plat, cash=cash, voucher=voucher,
+                              sell=float(box.get("sell") or 0) or None, as_of=as_of,
+                              ref={"box_id": box.get("box_id"), "box_name": box.get("box_name"),
+                                   "category": box.get("category"), "canonical_id": cid},
+                              variant_match="exact" if exact else "compatible",
+                              stale=_quote_age_stale(as_of, max_age_days), note=note))
+    return out
+
+
 _SPECIAL_EDITION = re.compile(
     r"\b(limited|limitada|especial|special|coleccionista|collector|aniversario|anniversary|30th|animal crossing|"
     r"pokemon|fortnite|zelda|mario|monster hunter|splatoon|xenoblade|kirby|super smash|lobenzo|god of war|"
@@ -1219,13 +1389,16 @@ def _console_variant_match(item, box):
         if vt & {"oled", "lite"}:
             return "exact"
         return "compatible"   # V1/V2 sin confirmar: misma familia, no exacta
-    # Resto: tokens de modelo que distinguen fichas de la misma plataforma
-    model = {"xl", "ll", "new", "2ds", "3ds", "lite", "slim", "oled", "1000", "2000", "1004", "2004", "3004", "e1004",
-             "street", "go", "micro", "sp", "dsi", "digital", "pro"}
-    bm, vm = bt & model, vt & model
-    if not vm:
-        return "compatible"   # variante pendiente: cualquier ficha de la plataforma, la más prudente gana
-    return "exact" if bm == vm else "mismatch"
+    # Resto (6B.2): variante canónica del artículo frente a la de la ficha, con la misma tabla para los dos
+    # («PSP-3004» = «PSP Slim & Lite 3000»; «New 3DS XL» ≠ «3DS XL»). Variante pendiente: cualquier ficha de la
+    # plataforma (rango; la más prudente gana) sin afirmar cuál es.
+    iv = _pc.console_variant(item.platform, item.variant or "") if item.variant else None
+    if not iv:
+        return "compatible"
+    bv = _pc.cex_box_variant(item.platform, raw)
+    if bv is None:
+        return "compatible"
+    return "exact" if bv == iv else "mismatch"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1522,7 +1695,7 @@ SCHEMA = (
         evaluation_id INTEGER NOT NULL, uid TEXT NOT NULL, category TEXT, platform TEXT, product TEXT,
         variant TEXT, edition TEXT, region TEXT, quantity INTEGER, quantity_status TEXT, identification TEXT,
         inclusion TEXT, authenticity TEXT, counts_as TEXT, catalog_ref_json TEXT, valuation_json TEXT,
-        evidence_json TEXT, relations_json TEXT, uncertainty_json TEXT,
+        evidence_json TEXT, relations_json TEXT, uncertainty_json TEXT, provenance_json TEXT,
         PRIMARY KEY (evaluation_id, uid))""",
     """CREATE TABLE IF NOT EXISTS bundle_item_sales (
         id INTEGER PRIMARY KEY AUTOINCREMENT, evaluation_id INTEGER, deal_id TEXT, uid TEXT,
@@ -1539,6 +1712,9 @@ ROLLBACK_SQL = ("DROP TABLE IF EXISTS bundle_item_sales", "DROP TABLE IF EXISTS 
 def ensure_schema(conn):
     for sql in SCHEMA:
         conn.execute(sql)
+    # 6B.1, aditiva: tablas creadas por 6A sin la columna de procedencia
+    if "provenance_json" not in {r[1] for r in conn.execute("PRAGMA table_info(bundle_items)")}:
+        conn.execute("ALTER TABLE bundle_items ADD COLUMN provenance_json TEXT")
 
 
 def save_evaluation(conn, ev, source="shadow", deal_id=None, status="shadow"):
@@ -1569,7 +1745,10 @@ def save_evaluation(conn, ev, source="shadow", deal_id=None, status="shadow"):
         vals = {v["uid"]: v for v in ev.get("valuations") or []}
         for it in (ev.get("inventory") or {}).get("items") or []:
             conn.execute(
-                "INSERT INTO bundle_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO bundle_items (evaluation_id, uid, category, platform, product, variant, edition, region, "
+                "quantity, quantity_status, identification, inclusion, authenticity, counts_as, catalog_ref_json, "
+                "valuation_json, evidence_json, relations_json, uncertainty_json, provenance_json) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (eid, it["uid"], it["category"], it.get("platform"), it.get("product"), it.get("variant"),
                  it.get("edition"), it.get("region"), it.get("quantity"), it.get("quantity_status"),
                  it.get("identification"), it.get("inclusion"), it.get("authenticity"), it.get("counts_as"),
@@ -1577,7 +1756,8 @@ def save_evaluation(conn, ev, source="shadow", deal_id=None, status="shadow"):
                  json.dumps(vals.get(it["uid"]), ensure_ascii=False),
                  json.dumps(it.get("evidence"), ensure_ascii=False),
                  json.dumps(it.get("relations"), ensure_ascii=False),
-                 json.dumps(it.get("uncertainty"), ensure_ascii=False)))
+                 json.dumps(it.get("uncertainty"), ensure_ascii=False),
+                 json.dumps(it.get("provenance") or {}, ensure_ascii=False)))
     return eid
 
 
