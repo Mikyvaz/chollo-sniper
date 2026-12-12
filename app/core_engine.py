@@ -84,7 +84,7 @@ CONFIG_PATH = os.getenv("CONFIG_PATH", "/app/config.json" if os.path.exists("/ap
 KITS_DIR = os.getenv("KITS_DIR", "/app/kits" if os.path.exists("/app") else "./kits")
 
 # Marca de versión del pipeline: se guarda en cada alerta (alert_context_json). Incrementar en cada despliegue.
-PIPELINE_VERSION = "2026.12.12-iter5b1"
+PIPELINE_VERSION = "2026.12.12-iter6a"
 # 4B: versión de los prompts de IA. Súbela al cambiar el texto del prompt de la Puerta 1 o de la visión: las entradas de
 # caché guardadas con otra versión dejan de reutilizarse (test_cache_versions vigila el texto del prompt).
 PRESCREEN_PROMPT_VERSION = "p1-2026.12.11"
