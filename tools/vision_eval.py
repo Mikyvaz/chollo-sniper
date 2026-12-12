@@ -509,6 +509,7 @@ def run(args):
             resolved = meta.get("model_resolved")
             row.update(status=status, output=out, schema_errors=validate_output(out) if out is not None else [],
                        model_used=meta.get("model_used"), provider_used=meta.get("provider_used"), model_resolved=resolved,
+                       upstream_provider=meta.get("upstream_provider"),
                        substitution=bool(meta.get("model_used") and meta.get("model_used") != model),
                        errors=meta.get("errors") or [], attempts=attempts,
                        usd=round(sum(float(a["usd"] or 0) for a in attempts), 8),

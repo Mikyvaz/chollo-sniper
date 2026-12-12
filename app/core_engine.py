@@ -1419,7 +1419,7 @@ def ai_gateway_call(
     requested_chain = list(candidate_models) + list(openrouter_models)
     request_id = str(request_id) if request_id else uuid.uuid4().hex[:12]
     meta.update(request_id=request_id, cache="off" if cache_mode == "off" else "miss", requested=requested_chain,
-                model_used=None, provider_used=None, model_resolved=None, errors=[])
+                model_used=None, provider_used=None, model_resolved=None, upstream_provider=None, errors=[])
 
     # Un único reloj incluye la espera de concurrencia y todos los proveedores.
     deadline = time.monotonic() + float(deadline_s if deadline_s is not None else
@@ -1698,6 +1698,8 @@ def ai_gateway_call(
                                 print(f"[WARN AI_GATEWAY] OpenRouter error ({fallback_model}): {_redact(str(message)[:200])}")
                                 _MODEL_BREAKER.record_failure(fallback_model, retry_after=resp.headers.get("Retry-After"))
                                 continue
+                            # Quién sirvió de verdad la petición dentro de OpenRouter (evaluaciones)
+                            meta["upstream_provider"] = str(resp_json.get("provider") or "")[:60] or None
                             usage_raw = resp_json.get("usage", {})
                             usage = _acct.openrouter_usage(usage_raw)
                             or_kw = dict(usage=usage, provider_cost=_acct.openrouter_reported_cost(usage_raw),

@@ -98,7 +98,7 @@ class _Live(_Run):
         self.calls.append(kw)
         model = (kw["candidate_models"] or kw["openrouter_models"])[0]
         kw["meta"].update(model_used=model, provider_used="openrouter" if "/" in model else "gemini",
-                          model_resolved=model + "-001")
+                          model_resolved=model + "-001", upstream_provider="Alibaba" if "/" in model else None)
         return {"main_product_present": True, "product": "Nintendo Switch Lite", "variant": "turquesa",
                 "items": [{"name": "Nintendo Switch Lite", "qty": 1}], "authenticity": "no_verificable",
                 "condition": "ok", "confidence": "alta", "evaluable": True, "notes": ""}
@@ -155,6 +155,8 @@ class TestLiveGating(_Live):
         rows = self.results()
         self.assertTrue(all(r["status"] == "ok" and not r["substitution"] and not r["simulated"] for r in rows))
         self.assertEqual({r["model_resolved"] for r in rows}, {"gemini-3.5-flash-lite-001", "qwen/qwen3.7-flash-001"})
+        self.assertEqual({(r["model_used"], r["upstream_provider"]) for r in rows},
+                         {("gemini-3.5-flash-lite", None), ("qwen/qwen3.7-flash", "Alibaba")})
         self.assertEqual(len({r["request_id"] for r in rows}), 4)
         # el mismo prompt e imágenes para los dos modelos
         self.assertEqual(len({(r["case_id"], r["prompt_sha"], tuple(r["image_sha256"])) for r in rows}), 2)

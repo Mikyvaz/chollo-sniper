@@ -28,7 +28,7 @@ def _gemini(text):
 
 def _openrouter(model, text):
     r = mock.Mock(status_code=200, headers={})
-    r.json.return_value = {"model": model + "-20261201", "choices": [{"finish_reason": "stop", "message": {"content": text}}],
+    r.json.return_value = {"model": model + "-20261201", "provider": "Alibaba", "choices": [{"finish_reason": "stop", "message": {"content": text}}],
                            "usage": {"prompt_tokens": 900, "completion_tokens": 30, "cost": 0.00002}}
     return r
 
@@ -61,7 +61,9 @@ class TestPromptCacheModels(unittest.TestCase):
 
     def test_dos_modelos_mismo_anuncio_prompt_e_imagenes_no_comparten_respuesta(self):
         a = self._call(gemini=["gemini-3.5-flash-lite"], openrouter=[], strict_models=True)
-        b = self._call(gemini=[], openrouter=["qwen/qwen3.7-flash"], strict_models=True)
+        sent = {}
+        b = self._call(gemini=[], openrouter=["qwen/qwen3.7-flash"], strict_models=True, meta=sent)
+        self.assertEqual(sent["upstream_provider"], "Alibaba")  # quién respondió dentro de OpenRouter
         self.assertEqual(a["by"], "gemini-3.5-flash-lite")
         self.assertEqual(b["by"], "qwen/qwen3.7-flash")  # no es la respuesta de Gemini servida desde la caché
         self.assertEqual(self.posts, [("gemini", "gemini-3.5-flash-lite"), ("openrouter", "qwen/qwen3.7-flash")])
