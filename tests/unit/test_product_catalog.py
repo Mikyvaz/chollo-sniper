@@ -148,6 +148,8 @@ class TestFichasCex(unittest.TestCase):
         self.assertTrue(pc.match_cex_box("pkmn-emerald-gba", "Pokemon Emerald, Sin Caja", "gba"))
         self.assertTrue(pc.match_cex_box("pkmn-platinum-ds", "Pokémon Edición Platino", "ds"))
         self.assertFalse(pc.match_cex_box("pkmn-platinum-ds", "Pokémon Edición Platino", "3ds"))
+        # regresión del replay 6B.7: CeX añade «Sega» al título europeo
+        self.assertTrue(pc.match_cex_box("sasrt-vita", "Sonic & Sega All-Stars Racing Transformed", "ps vita"))
         self.assertFalse(pc.match_cex_box("pkmn-black-ds", "Pokémon Edición Negra 2", "ds"))
         self.assertTrue(pc.match_cex_box("pkmn-heartgold-ds", "Pokémon Edición Oro HeartGold (sin Pokéwalker)", "ds"))
 

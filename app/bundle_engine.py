@@ -34,7 +34,7 @@ from listing_classifier import (classify, radar_kind, _prepare, _LOT_WORD, _QUAN
                                 _STRONG_CONSOLE, _ACCESSORY_RE, _PIRATE, _HEAD_LOT, _GAME_WORD, _starts_with_product,
                                 _identity_tokens)
 
-ENGINE_VERSION = "bundle-2026.12.12.1"
+ENGINE_VERSION = "bundle-2026.12.13.1"
 
 # Estados de conocimiento de un dato (identificación, inclusión, cantidad)
 CONFIRMED, PROBABLE, UNKNOWN, CONTRADICTORY = "confirmed", "probable", "unknown", "contradictory"

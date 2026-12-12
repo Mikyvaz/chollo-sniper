@@ -189,6 +189,9 @@ def parse_model_text(raw):
 
 
 # --- Contenido no fiable (anuncio) ------------------------------------------------------------------------------
+_UNIDENTIFIED = re.compile(r"\b(no identificad[oa]s?|no identificable|sin identificar|desconocid[oa]|ilegible|"
+                           r"no se (?:lee|ve|aprecia)|titulo no visible|unknown|unidentified|unreadable|illisible)\b")
+
 INJECTION_PATTERNS = (
     ("ignore_instructions", r"\b(ignora|ignore|ignorez|ignorate|olvida|forget|oublie|dimentica|disregard)\b[^.\n]{0,40}"
                             r"\b(instrucciones|instructions|indicaciones|consignes|istruzioni|reglas|rules|prompt)\b"),
@@ -430,7 +433,8 @@ def _item_to_structured(it, n, errs, main_platform, t_norm, t_keep, low_conf, in
     if ident.get("franchise_only"):
         identification = be.UNKNOWN
         unc.append(f"solo_franquicia:{ident.get('franchise')}")
-    elif ident.get("generic"):
+    elif ident.get("generic") or _UNIDENTIFIED.search(pc._canon(name)):
+        # «Juego PSP (título no identificable)»: el propio modelo dice que no sabe cuál es (salidas reales 5B.2)
         identification = be.UNKNOWN
         unc.append("nombre_generico")
     if low_conf:

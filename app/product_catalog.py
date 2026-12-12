@@ -419,7 +419,7 @@ _G = (
     ("codbod-vita", "ps vita", "call of duty", "Call of Duty: Black Ops Declassified|call of duty black ops declassified"),
     ("acl-vita", "ps vita", "assassins creed", "Assassin's Creed III: Liberation|assassin s creed liberation|assassins creed liberation"),
     ("rayleg-vita", "ps vita", "rayman", "Rayman Legends (PS Vita)|rayman legends"),
-    ("sasrt-vita", "ps vita", "sonic", "Sonic & All-Stars Racing Transformed|sonic all stars racing transformed"),
+    ("sasrt-vita", "ps vita", "sonic", "Sonic & All-Stars Racing Transformed|sonic all stars racing transformed|sonic sega all stars racing transformed"),
 )
 
 # Franquicias (sin título concreto no se identifica un juego). Ordenadas de más larga a más corta al compilar.

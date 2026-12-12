@@ -153,6 +153,13 @@ class TestCasosDificiles(unittest.TestCase):
         self.assertEqual(it.identification, be.UNKNOWN)
         self.assertTrue(any(u.startswith("solo_franquicia") for u in it.uncertainty))
 
+    def test_el_modelo_dice_que_no_sabe_cual_es(self):
+        # forma de dos salidas reales del piloto 5B.2 (texto reescrito)
+        for n in ("Juego PSP (título no identificable)", "Juego Nintendo Switch (no identificado)",
+                  "Cartucho con etiqueta ilegible"):
+            res = va.adapt_v2("X:16", out([item(n, platform="PSP")]), title="", main_platform="psp")
+            self.assertEqual(res.inventory.items[0].identification, be.UNKNOWN, n)
+
     def test_mismo_juego_en_varias_fotos_es_uno(self):
         o = out([item("Pokémon X", platform="3DS", photos=(1,)), item("Pokémon X", platform="3DS", photos=(3,))])
         res = va.adapt_v2("X:8", o, title="3DS y juegos", main_platform="3ds")
