@@ -927,6 +927,9 @@ def main():
                         item, shipping_table=config.get("vinted_shipping_eur")
                     )
 
+                    ev.sample = evs.capture_context(
+                        config, os.path.dirname(os.path.abspath(DB_PATH)), "VINTED", item_id, radar_id, title, "",
+                        base_price, item.get("photos") or ([item["photo"]] if item.get("photo") else []))
                     price_drop_info = decision.price_drop_info
                     # Recuperación (aplazado por presupuesto o IA, reclamación abandonada): sin repetir la alerta
                     # flash, sin descartarlo por antigüedad y con token normal para la ficha
@@ -998,6 +1001,8 @@ def main():
                         ev.reject("stale")
                         continue
 
+                    if ev.sample:  # la ficha ya está en memoria: descripción y fotos completas, sin peticiones
+                        ev.sample.update(description=desc, urls=list(extra_photos or ev.sample["urls"]))
                     # FASE 1B: Pre-Filtro sobre descripción completa desescapada
                     _why = {}
                     if not passes_filters(title, desc, base_price, target, global_blacklist, extra_text=extra_meta_str,

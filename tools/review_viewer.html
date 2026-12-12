@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'">
+<title>Sniper · revisión 5B.1</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--fg:#1c1c1a;--mut:#6b6b66;--line:#d9d9d3;--acc:#2f6f4f;--warn:#a5561b}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--fg:#ececE8;--mut:#9a9a93;--line:#34342f;--acc:#6fbf95;--warn:#e19a5f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,Segoe UI,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:2}
+button,select,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
+button{cursor:pointer}
+button.on,button.primary{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+.sp{flex:1}
+.mut{color:var(--mut);font-size:13px}
+.warn{color:var(--warn)}
+main{display:grid;grid-template-columns:210px 1fr;min-height:calc(100vh - 56px)}
+nav{border-right:1px solid var(--line);overflow:auto;max-height:calc(100vh - 56px);position:sticky;top:56px}
+nav button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+nav button.on{background:var(--acc);color:var(--bg)}
+section{padding:16px;max-width:1100px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+h2{margin:0 0 6px;font-size:18px}
+.desc{white-space:pre-wrap}
+.photos{display:flex;flex-wrap:wrap;gap:8px}
+.photos img{height:260px;max-width:100%;object-fit:contain;border:1px solid var(--line);border-radius:8px;cursor:zoom-in}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}
+label{display:block;font-size:13px;color:var(--mut)}
+label>input[type=text],label>select,label>textarea{display:block;width:100%;margin-top:3px;color:var(--fg);font-size:15px}
+.check{display:flex;gap:6px;align-items:center;margin-top:4px}
+.item{display:grid;grid-template-columns:1fr 70px 140px 34px;gap:6px;margin-bottom:6px}
+#zoom{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;overflow:auto;z-index:10;text-align:center}
+#zoom img{max-width:100vw;max-height:100vh;cursor:zoom-in}
+#zoom img.full{max-width:none;max-height:none;width:220vw;cursor:zoom-out}
+@media (max-width:760px){main{grid-template-columns:1fr}nav{position:static;max-height:130px}}
+</style>
+</head>
+<body>
+<header>
+  <button id="tabText">A · Texto del clasificador</button>
+  <button id="tabVision">B · Fotos (Vision Evals)</button>
+  <span id="progress" class="mut"></span>
+  <span class="sp"></span>
+  <button id="prev" title="Flecha izquierda">‹ Anterior</button>
+  <button id="next" title="Flecha derecha">Siguiente ›</button>
+  <button id="pending">Siguiente pendiente</button>
+  <button id="export" class="primary">Exportar referencias (JSONL)</button>
+  <button id="backup">Guardar copia del progreso</button>
+  <button id="restore">Restaurar copia</button>
+  <button id="preanalysis">Cargar preanálisis</button>
+  <input id="file" type="file" hidden>
+</header>
+<main>
+  <nav id="list"></nav>
+  <section id="view"></section>
+</main>
+<div id="zoom"><img alt=""></div>
+<script src="datos.js"></script>
+<script>
+"use strict";
+const DATA = window.DATOS || {texto: [], vision: []};
+const KEY = "sniper5b1:" + [...DATA.texto, ...DATA.vision].map(c => c.case_id).join("").split("")
+  .reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0, 7).toString(16);
+let store = {texto: {}, vision: {}, assistant: {}, labeler: ""};
+let storageOk = true;
+try { Object.assign(store, JSON.parse(localStorage.getItem(KEY) || "{}")); }
+catch (e) { storageOk = false; }
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(store)); }
+  catch (e) { storageOk = false; }
+  status();
+}
+let mode = "texto", pos = {texto: 0, vision: 0};
+const $ = s => document.querySelector(s);
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "class") n.className = v;
+    else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return n;
+}
+const cases = () => DATA[mode];
+const current = () => cases()[pos[mode]];
+const rec = c => store[mode][c.case_id] || (store[mode][c.case_id] = {draft: {}, saved: null});
+const savedOf = (m, c) => (store[m][c.case_id] || {}).saved;
+
+function status() {
+  const list = cases(), done = list.filter(c => savedOf(mode, c)).length;
+  $("#progress").textContent = `${done} de ${list.length} revisados` + (storageOk ? "" :
+    " · este navegador no guarda el progreso: usa «Guardar copia del progreso»");
+  $("#progress").className = storageOk ? "mut" : "warn";
+  [...$("#list").children].forEach((b, i) => {
+    const c = list[i], title = mode === "texto" ? c.title_anon : c.title;
+    b.textContent = `${savedOf(mode, c) ? "✓" : "·"} ${c.case_id}  ${title}`;
+    b.className = i === pos[mode] ? "on" : "";
+  });
+}
+
+function select(options, value, onchange) {
+  const s = el("select", {onchange: e => onchange(e.target.value)},
+    options.map(([v, t]) => el("option", {value: v}, t)));
+  s.value = value || "";
+  return s;
+}
+function field(label, node) { return el("label", {}, label, node); }
+function text(d, key, label, extra) {
+  return field(label, el("input", {type: "text", value: d[key] || "", ...extra,
+    oninput: e => { d[key] = e.target.value; persist(); }}));
+}
+function check(d, key, label) {
+  return el("label", {class: "check"}, el("input", {type: "checkbox", checked: !!d[key],
+    onchange: e => { d[key] = e.target.checked; persist(); }}), label);
+}
+function choose(d, key, label, options) {
+  return field(label, select([["", "— elige —"], ...options], d[key], v => { d[key] = v; persist(); }));
+}
+function area(d, key, label) {
+  const t = el("textarea", {rows: 3, oninput: e => { d[key] = e.target.value; persist(); }});
+  t.value = d[key] || "";
+  return field(label, t);
+}
+
+const KINDS = [["producto_principal", "El producto principal del radar, solo"],
+  ["lote_con_producto", "Lote que incluye el producto principal"], ["accesorio", "Accesorio o recambio"],
+  ["juego_suelto", "Juego(s) sin consola"], ["caja_o_manual", "Solo caja, embalaje o manual"],
+  ["averiado", "Averiado, para piezas o bloqueado"], ["otra_categoria", "Otro producto o categoría"],
+  ["demanda", "Anuncio de compra o cambio"], ["desconocido", "No se puede saber por el texto"]];
+const YESNO = [["si", "Sí"], ["no", "No"], ["desconocido", "No lo sé"]];
+const CONF = [["alta", "Alta"], ["media", "Media"], ["baja", "Baja (dudoso)"]];
+
+function renderText(c) {
+  const r = rec(c), d = r.draft, view = $("#view");
+  view.append(el("div", {class: "card"},
+    el("h2", {}, c.title_anon),
+    el("div", {class: "mut"}, `${c.case_id} · ${c.platform} · radar ${c.radar_id} · ${c.price} €`),
+    el("div", {class: "mut"}, "La muestra textual solo conserva el título.")));
+  view.append(el("div", {class: "card"}, el("div", {class: "grid"},
+    choose(d, "que_es", "¿Qué se vende?", KINDS),
+    choose(d, "rechazar", "¿Debe rechazarse solo por el texto, sin consultar a la IA?", YESNO),
+    choose(d, "seguridad", "Tu seguridad", CONF)),
+    area(d, "notas", "Observaciones"),
+    saveRow(() => {
+      if (!d.que_es || !d.rechazar) return "Elige qué se vende y si debe rechazarse (vale «no lo sé»).";
+      r.saved = {que_es: d.que_es, rechazar: d.rechazar, seguridad: d.seguridad || null, notas: d.notas || "",
+                 etiquetado_utc: new Date().toISOString()};
+    })));
+  if (r.saved) view.append(reveal(c));
+}
+
+function reveal(c) {
+  const clf = c.classifier || {};
+  const extra = store.assistant[[c.ts, c.radar_id, c.title_anon].join("|")] ?? c.assistant_review;
+  return el("div", {class: "card"},
+    el("h2", {}, "Lo que decidió Sniper (visible solo después de guardar)"),
+    el("div", {}, `Clasificador ${clf.v}: ${clf.action} · ${clf.kind} · ${clf.reason}`),
+    el("div", {}, `Puerta 1: ${c.p1} · resultado: ${c.final} · estrato: ${c.stratum}`),
+    c.ai_reason ? el("div", {}, "Motivo de la IA: " + c.ai_reason) : null,
+    extra != null ? el("div", {class: "desc"}, "Observación de asistente (no es una etiqueta): " +
+      (typeof extra === "string" ? extra : JSON.stringify(extra, null, 1))) : null);
+}
+
+function renderVision(c) {
+  const r = rec(c), d = r.draft, view = $("#view");
+  if (!d.items) d.items = [{name: "", qty: 1, type: ""}];
+  view.append(el("div", {class: "card"},
+    el("h2", {}, c.title),
+    el("div", {class: "mut"}, `${c.case_id} · ${c.platform} · radar ${c.radar_id}` +
+      (c.price == null ? "" : ` · ${c.price} €`)),
+    el("div", {class: "desc"}, c.description || "Sin descripción")));
+  view.append(el("div", {class: "card photos"}, c.photos.map((p, i) =>
+    el("img", {src: p, alt: `Foto ${i + 1}`, onclick: () => openZoom(c.photos, i)}))));
+
+  const itemsBox = el("div", {});
+  const drawItems = () => {
+    itemsBox.textContent = "";
+    d.items.forEach((it, i) => itemsBox.append(el("div", {class: "item"},
+      el("input", {type: "text", value: it.name, placeholder: "Artículo", "aria-label": "Artículo",
+        oninput: e => { it.name = e.target.value; persist(); }}),
+      el("input", {type: "number", min: 1, value: it.qty, "aria-label": "Cantidad",
+        oninput: e => { it.qty = Math.max(1, parseInt(e.target.value, 10) || 1); persist(); }}),
+      select([["", "tipo"], ["consola", "consola/aparato"], ["juego", "juego"], ["accesorio", "accesorio"],
+        ["embalaje", "caja/manual"], ["otro", "otro"]], it.type, v => { it.type = v; persist(); }),
+      el("button", {title: "Quitar", onclick: () => { d.items.splice(i, 1); persist(); drawItems(); }}, "×"))));
+    itemsBox.append(el("button", {onclick: () => { d.items.push({name: "", qty: 1, type: ""}); persist(); drawItems(); }},
+      "+ Añadir artículo"));
+  };
+  drawItems();
+
+  view.append(el("div", {class: "card"},
+    el("div", {class: "grid"},
+      choose(d, "evaluable", "¿Las fotos permiten identificar el producto?", [["si", "Sí"], ["no", "No"]]),
+      el("div", {}, text(d, "product", "Producto principal (p. ej. Nintendo Switch Lite)"),
+        check(d, "product_unknown", "Desconocido"),
+        text(d, "product_aliases", "Otros nombres válidos (separados por comas)")),
+      el("div", {}, text(d, "variant", "Modelo o variante (vacío = no aplica)"),
+        check(d, "variant_unknown", "No puedo saberlo"),
+        text(d, "variant_aliases", "Otras formas válidas (separadas por comas)"))),
+    el("h2", {}, "Todo lo que se vende"),
+    el("div", {class: "mut"}, "Incluye el producto principal, juegos y accesorios, con su cantidad."),
+    itemsBox,
+    check(d, "items_unknown", "No puedo determinar el inventario completo"),
+    el("div", {class: "grid"},
+      choose(d, "authenticity", "Autenticidad (solo si se puede comprobar en las fotos)",
+        [["no_verificable", "No verificable"], ["original", "Original, verificado"], ["falsa", "Falsa, verificado"],
+         ["dudosa", "Dudosa"]]),
+      choose(d, "condition", "Funcionamiento (solo si se puede comprobar)",
+        [["no_evaluable", "No verificable"], ["ok", "Funciona (se ve)"], ["defecto", "Defecto visible o declarado"]]),
+      choose(d, "confidence", "Tu seguridad", CONF),
+      field("Quién etiqueta (iniciales)", el("input", {type: "text", value: store.labeler,
+        oninput: e => { store.labeler = e.target.value; persist(); }}))),
+    area(d, "notes", "Observaciones e incertidumbres"),
+    saveRow(() => {
+      const list = s => (s || "").split(",").map(x => x.trim()).filter(Boolean);
+      const items = d.items.filter(i => i.name.trim()).map(i => ({name: i.name.trim(), qty: i.qty, type: i.type || "otro"}));
+      if (!d.evaluable) return "Indica si las fotos permiten identificar.";
+      if (d.evaluable === "si") {
+        if (!d.product_unknown && !(d.product || "").trim()) return "Escribe el producto o marca «Desconocido».";
+        if (!d.items_unknown && !items.length) return "Añade los artículos o marca que no puedes determinarlos.";
+        if (!d.authenticity || !d.condition) return "Elige autenticidad y funcionamiento (vale «No verificable»).";
+      }
+      r.saved = {
+        evaluable: d.evaluable === "si",
+        product: d.product_unknown ? "" : (d.product || "").trim(), product_aliases: list(d.product_aliases),
+        variant: d.variant_unknown ? "" : (d.variant || "").trim(), variant_unknown: !!d.variant_unknown,
+        variant_aliases: list(d.variant_aliases),
+        items: d.items_unknown ? [] : items, items_unknown: !!d.items_unknown,
+        authenticity: d.authenticity || "no_verificable", condition: d.condition || "no_evaluable",
+        confidence: d.confidence || null, notes: d.notes || "", labeler: store.labeler,
+        labeled_at: new Date().toISOString()
+      };
+    })));
+}
+
+function saveRow(save) {
+  const msg = el("span", {class: "warn"});
+  const done = savedOf(mode, current());
+  return el("div", {style: "margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"},
+    el("button", {class: "primary", onclick: () => {
+      const error = save();
+      if (error) { msg.textContent = error; return; }
+      persist(); render(true);
+    }}, done ? "Actualizar referencia" : "Guardar referencia"),
+    done ? el("span", {class: "mut"}, "Guardada. Si cambias algo, pulsa «Actualizar» para que se exporte.") : null, msg);
+}
+
+function render(keepScroll) {
+  const y = window.scrollY;
+  $("#view").textContent = "";
+  $("#tabText").className = mode === "texto" ? "on" : "";
+  $("#tabVision").className = mode === "vision" ? "on" : "";
+  $("#preanalysis").hidden = mode !== "texto";
+  if ($("#list").dataset.mode !== mode) {
+    $("#list").textContent = "";
+    $("#list").dataset.mode = mode;
+    cases().forEach((_, i) => $("#list").append(el("button", {onclick: () => go(i)})));
+  }
+  if (!current()) $("#view").append(el("p", {}, "No hay casos (falta datos.js junto al visor)."));
+  else (mode === "texto" ? renderText : renderVision)(current());
+  status();
+  const on = $("#list").children[pos[mode]];
+  if (on) on.scrollIntoView({block: "nearest"});
+  window.scrollTo(0, keepScroll ? y : 0);
+}
+function go(i) { pos[mode] = Math.max(0, Math.min(cases().length - 1, i)); render(); }
+
+function download(name, content) {
+  const a = el("a", {href: URL.createObjectURL(new Blob([content], {type: "application/json"})), download: name});
+  document.body.append(a); a.click(); a.remove();
+}
+function exportRefs() {
+  const rows = mode === "texto"
+    ? DATA.texto.map(c => { const s = savedOf("texto", c); return s ? {...c,
+        human_label: {que_es: s.que_es, rechazar: s.rechazar, seguridad: s.seguridad, etiquetado_utc: s.etiquetado_utc},
+        human_notes: s.notas} : c; })
+    : DATA.vision.map(c => ({...c, human: savedOf("vision", c) || null}));
+  download(mode === "texto" ? "referencias_texto.jsonl" : "referencias_vision.jsonl",
+    rows.map(r => JSON.stringify(r)).join("\n") + "\n");
+}
+
+let loading = null;
+$("#file").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  const raw = await f.text();
+  try {
+    if (loading === "preanalysis") {
+      let n = 0;
+      for (const line of raw.split("\n").filter(l => l.trim())) {
+        const r = JSON.parse(line);
+        if (r.assistant_review !== undefined) { store.assistant[[r.ts, r.radar_id, r.title_anon].join("|")] = r.assistant_review; n++; }
+      }
+      alert(`Preanálisis cargado: ${n} observaciones. Se muestran solo después de guardar cada caso.`);
+    } else {
+      const copy = JSON.parse(raw);
+      if (copy.key !== KEY) throw new Error("la copia es de otro paquete");
+      if (!confirm("Se sustituirá el progreso actual por el de la copia. ¿Continuar?")) return;
+      store = copy.store;
+    }
+    persist(); render(true);
+  } catch (err) { alert("No se pudo cargar: " + err.message); }
+});
+$("#preanalysis").onclick = () => { loading = "preanalysis"; $("#file").click(); };
+$("#restore").onclick = () => { loading = "backup"; $("#file").click(); };
+$("#backup").onclick = () => download("progreso_revision_5b1.json", JSON.stringify({key: KEY, store}));
+$("#export").onclick = exportRefs;
+$("#tabText").onclick = () => { mode = "texto"; render(); };
+$("#tabVision").onclick = () => { mode = "vision"; render(); };
+$("#prev").onclick = () => go(pos[mode] - 1);
+$("#next").onclick = () => go(pos[mode] + 1);
+$("#pending").onclick = () => {
+  const list = cases();
+  for (let k = 1; k <= list.length; k++) {
+    const i = (pos[mode] + k) % list.length;
+    if (!savedOf(mode, list[i])) return go(i);
+  }
+  alert("No queda ningún caso pendiente en este modo.");
+};
+
+let zoomList = [], zoomAt = 0;
+const zoom = $("#zoom"), zoomImg = zoom.querySelector("img");
+function openZoom(list, i) { zoomList = list; zoomAt = i; zoomImg.src = list[i]; zoomImg.className = ""; zoom.style.display = "block"; }
+zoomImg.onclick = e => { e.stopPropagation(); zoomImg.classList.toggle("full"); };
+zoom.onclick = () => { zoom.style.display = "none"; };
+document.addEventListener("keydown", e => {
+  if (zoom.style.display === "block") {
+    if (e.key === "Escape") zoom.style.display = "none";
+    if (e.key === "ArrowRight") openZoom(zoomList, (zoomAt + 1) % zoomList.length);
+    if (e.key === "ArrowLeft") openZoom(zoomList, (zoomAt + zoomList.length - 1) % zoomList.length);
+    return;
+  }
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (e.key === "ArrowRight") go(pos[mode] + 1);
+  if (e.key === "ArrowLeft") go(pos[mode] - 1);
+});
+render();
+</script>
+</body>
+</html>

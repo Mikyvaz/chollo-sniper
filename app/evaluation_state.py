@@ -33,8 +33,10 @@ Tiempos en segundos epoch (REAL). Cada escritura es una transacción corta; ning
 import hashlib
 import html
 import json
+import os
 import re
 import sqlite3
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
@@ -514,6 +516,78 @@ def release(conn, decision, owner, *, now=None):
     return _update_owned(conn, decision, owner, ["status = 'pending'"], [], now)
 
 
+# ==================== 5B.1: MUESTRA DE RECHAZADOS (apagada por defecto) ====================
+# Vision Evals y la revisión del clasificador no pueden salir solo de las alertas aceptadas. Con config.json →
+# "eval_capture": {"enabled": true}, el escáner anota una muestra de los anuncios que YA estaba descartando, con lo que
+# ya tenía en memoria: ni peticiones, ni descargas, ni IA. Las fotos se recogen después, con autorización.
+
+CAPTURE_STAGES = frozenset({"filters", "filters_description", "classifier", "prescreen", "vision", "observation"})
+# En los filtros deterministas solo interesa lo que enseña algo sobre el producto, no precios ni listas negras
+CAPTURE_FILTER_CODES = frozenset({"accessory", "empty_box", "loose_game", "not_main_product", "defective",
+                                  "category_mismatch"})
+_capture_lock = threading.Lock()
+_capture_state = {}  # fichero -> (anuncios ya anotados, anotados por (radar, etapa))
+
+
+def capture_context(config, directory, platform, item_id, radar_id, title, description, price, urls):
+    """Datos del anuncio para la muestra, o None si está apagada (por defecto). El fichero queda en `directory`
+    (data/, fuera de Git)."""
+    cfg = (config or {}).get("eval_capture") if isinstance(config, dict) else None
+    if not (isinstance(cfg, dict) and cfg.get("enabled") is True):
+        return None
+    return {"path": os.path.join(directory, f"eval_capture.{str(platform).lower()}.jsonl"),
+            "per_bucket": int(cfg.get("per_bucket", 5)), "max_total": int(cfg.get("max_total", 150)),
+            "platform": str(platform), "item_id": str(item_id), "radar_id": str(radar_id), "title": title,
+            "description": description, "price": price, "urls": list(urls or [])}
+
+
+def _capture_load(path):
+    keys, buckets = set(), {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                    keys.add(f"{r['platform']}:{r['item_id']}")
+                    b = (r["radar_id"], r["stage"])
+                    buckets[b] = buckets.get(b, 0) + 1
+                except (ValueError, KeyError, TypeError):
+                    continue
+    return keys, buckets
+
+
+def capture_rejected(sample, stage, code=None):
+    """Anota un descarte en la muestra, con topes por (radar, etapa) y total, sin repetir anuncio. Nunca lanza."""
+    try:
+        if stage not in CAPTURE_STAGES or (stage.startswith("filters") and code not in CAPTURE_FILTER_CODES):
+            return False
+        from text_rules import anonymize_listing_text
+        urls = [u for u in sample.get("urls") or [] if isinstance(u, str) and u.startswith("https://")][:3]
+        if not urls:
+            return False
+        path, key = sample["path"], f"{sample['platform']}:{sample['item_id']}"
+        with _capture_lock:
+            if path not in _capture_state:
+                _capture_state[path] = _capture_load(path)
+            keys, buckets = _capture_state[path]
+            bucket = (sample["radar_id"], stage)
+            if key in keys or len(keys) >= sample["max_total"] or buckets.get(bucket, 0) >= sample["per_bucket"]:
+                return False
+            row = {"platform": sample["platform"], "item_id": sample["item_id"], "radar_id": sample["radar_id"],
+                   "stage": stage, "code": code, "price": sample.get("price"),
+                   "title": anonymize_listing_text(sample.get("title") or ""),
+                   "description": anonymize_listing_text(sample.get("description") or "", max_len=800),
+                   "image_urls": urls, "captured_at": int(time.time())}
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+            keys.add(key)
+            buckets[bucket] = buckets.get(bucket, 0) + 1
+        return True
+    except Exception as e:  # la muestra nunca rompe el embudo
+        print(f"[EVAL_CAPTURE] no anotado ({type(e).__name__}: {e})")
+        return False
+
+
 class ItemEvaluation:
     """Una evaluación reclamada por el escáner. Cada salida del embudo la cierra con reject/approve/defer/release;
     close_if_open() es la red de seguridad al pasar al siguiente anuncio."""
@@ -525,6 +599,7 @@ class ItemEvaluation:
         self.pipeline_version = pipeline_version
         self.open = True
         self.outcome = {}
+        self.sample = None  # 5B.1: capture_context(), solo si la muestra está activada
 
     def _cap(self):
         caps = radar_caps(self.target)
@@ -534,6 +609,8 @@ class ItemEvaluation:
         if not self.open:
             return False
         self.open = False
+        if self.sample and status in ("rejected", "observed"):
+            capture_rejected(self.sample, stage, code)
         return finish(conn if conn is not None else self.conn, self.decision, self.owner, status, stage=stage, reason=reason, price=self.price,
                       cap=self._cap(), content_sig=self.content_sig, criteria=criteria_version(self.target),
                       pipeline_version=self.pipeline_version, outcome=self.outcome or None, now=self.now,

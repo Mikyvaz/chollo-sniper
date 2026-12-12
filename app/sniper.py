@@ -597,6 +597,8 @@ def main():
                     title = item.get("title", "")
                     desc = item.get("description", "")
 
+                    ev.sample = evs.capture_context(config, os.path.dirname(os.path.abspath(DB_PATH)), "WALLAPOP",
+                                                    item_id, radar_id, title, desc, price, extract_image_urls(item))
                     price_drop_info = decision.price_drop_info
                     # Recuperación (aplazado por presupuesto o IA, reclamación abandonada): sin repetir la alerta
                     # flash y sin descartarlo por antigüedad
