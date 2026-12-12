@@ -12,19 +12,21 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **4A.2** entrega fiable y cierre del núcleo | sí | sí, 10/12 (`v2026.12.10-iteracion4a2`) | aplazados recuperados o caducados. **Primera alerta por la bandeja: validada el 11/12** (ver 5A) |
 | **4B** consumo y ruido | sí, **en sombra** | sí, 11/12 (`v2026.12.11-iteracion4b`) | revisión humana de la muestra y activación por radar (ver «Activación») |
 | **5A** aceptación dirigida y preparación de Vision Evals | sí | sí, 11/12 (`v2026.12.11-iteracion5a`) | revisión humana de la muestra de 4B; aprobación de la primera ronda real de Vision Evals (presupuesto, descarga de fotos y referencia humana) |
-| **5B.1** preparación de la evaluación visual | sí, aprobada para validación final | **no**, pendiente de aprobación | tras desplegar: fotos y descripciones reales de Vinted en los ciclos normales; en paralelo, referencias humanas |
+| **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 
-- **Producción:** etiqueta `v2026.12.11-iteracion5a` (`88ce4c9`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado.
+- **Producción:** etiqueta `v2026.12.12-iteracion5b1` (`54287e0`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` lleva 5A y 5B.1 (sin desplegar). `v2026.12.11-iteracion5a` (`88ce4c9`) se desplegó el 11/12 a las 11:34 UTC (12:34 en Madrid) con aprobación del propietario. Las etiquetas anteriores no se han tocado; vuelta atrás: `tools/deploy.sh v2026.12.11-iteracion4b --skip-tests`.
+- **Desarrollo:** `main` lleva 5B.1 y esta nota. Vuelta atrás: `tools/deploy.sh v2026.12.11-iteracion5a --skip-tests`.
 - **Presupuestos aprobados por el propietario (10/12/2026):** 5 USD/mes, en compose y confirmado por el propietario en `/costes`; 0,25 USD/día, que fija él en `AI_DAILY_BUDGET_USD` de `.env` (no lo lee Claude; mientras no esté, rige 0,10 USD por defecto); límite externo de Gemini sin cambios. Objetivo futuro: 1–2 EUR/mes.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
 
-### 12/12/2026 · 5B.1: preparación de la evaluación visual (sin desplegar)
+### 12/12/2026 · 5B.1: preparación de la evaluación visual (desplegada)
 
-Sin despliegue, sin llamadas facturables y sin cambios en radares, frecuencias ni topes de producción.
+**Despliegue:** `v2026.12.12-iteracion5b1` el 12/12 a las 11:55 UTC (12:55 en Madrid), con aprobación del propietario: ensayo y despliegue con 746 tests sobre la etiqueta, copia de la BD, cuatro servicios *healthy*, configuración en vivo sin diferencias. **Primeros 31 min** (solo lectura, sin peticiones añadidas): sin errores ni reinicios; 72 decisiones de Vinted y 125 de Wallapop con la versión nueva; 11 anuncios de Vinted pasaron de los filtros de título y en ninguna ficha falló la lectura de la galería; 9 llamadas a la Puerta 1, todas `gemini-3.5-flash-lite`, `ok` (0,002 USD). Sin visiones ni alertas en ese periodo: la selección de fotos y la descripción todavía no se han visto en datos guardados.
+
+Sin llamadas facturables de evaluación y sin cambios en radares, frecuencias ni topes de producción.
 
 - **Autorizaciones del propietario:** 1 USD como máximo **para las dos rondas juntas**; se mantienen 0,25 USD/día y 5 USD/mes; recuperar hasta 150 fotos de 50 anuncios. El benchmark real espera a que se aprueben las referencias.
 - **Muestra visual:** 50 casos y 119 fotos (16 de kits locales) en `/home/miky/sniper-evals/5b1/` (fuera de Git, 0700). 119 descargas pedidas, 114 correctas; 22 fotos perdidas o excluidas en `evidencia_no_recuperada.jsonl`. Fotos por caso: 14 con 1, 3 con 2 y 33 con 3. Vinted 27, Wallapop 23; 11 radares.
@@ -310,7 +312,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 | **4A.1** | desplegada 10/12 | ~~Deduplicación por radar~~, ~~aplazados persistentes~~, ~~reserva atómica del presupuesto~~, estructuras para versionar. Topes aprobados (0,25 USD/día, 5 USD/mes); `…-presupuesto` desplegada. Validado a los 3 min: 65 `radar_evaluations` (`rejected`), 3 `ai_budget_reservations` liquidadas, 0 `notification_claims` (aún sin avisos), `cost_report.py` funcional, sin errores en logs, ciclos con «0 nuevos». Pendiente: validar `radar_evaluations`, `ai_budget_reservations`, `notification_claims` e informes de costes tras el despliegue | Sin pérdidas por radar, reinicio o concurrencia |
 | **4A.2** | desplegada 10/12 | ~~Bandeja de salida persistente~~ (Discord y ntfy, entregas ambiguas), ~~sincronización CeX por la última completa~~, ~~salud funcional~~, ~~huellas por partes~~. Pendiente: aceptación (primera alerta por la bandeja, primera sincronización CeX registrada) | Ningún aviso perdido; duplicados solo acotados y visibles |
 | **4B** | desplegada en sombra 11/12 | ~~Clasificador F1.1~~, ~~motivos de rechazo~~, ~~política de *flash*~~, ~~caché versionada~~, ~~medida de reutilización~~, ~~`ai_mode: off`~~, ~~revisión de respaldos~~ | ≈ 45 % menos Puertas 1 cuando se active |
-| **1** | en curso | **Validación y activación controlada de 4B:** ~~desplegar en sombra~~, ~~primera alerta por la bandeja~~, ~~reproducción dirigida~~ (5A); falta revisar la muestra humana exportada (visor de 5B.1) y `enforce_reject` por radar; la cadena de respaldos está limpia en desarrollo, sin desplegar | Menos llamadas sin perder alertas |
+| **1** | en curso | **Validación y activación controlada de 4B:** ~~desplegar en sombra~~, ~~primera alerta por la bandeja~~, ~~reproducción dirigida~~ (5A); falta revisar la muestra humana exportada (visor de 5B.1) y `enforce_reject` por radar; la cadena de respaldos está limpia y desplegada | Menos llamadas sin perder alertas |
 | **5A** | desplegada 11/12 | ~~Clasificador `.4`~~, ~~caché por modelo~~, ~~`vision_eval.py`~~, ~~inventario visual~~, ~~despliegue~~ | Base para evaluar modelos sin mezclar respuestas |
 | **2** | muestra lista | **Sniper Vision Evals**: ~~presupuesto~~, ~~fotos~~, ~~visor~~ (5B.1); la ronda 1 real espera las referencias humanas aprobadas | Modelo y resolución elegidos con datos |
 | **3** | siguiente, en paralelo a las referencias | **Bundle Intelligence 6A** (F2 motor de lotes en sombra y luego alertas; F3 tablas de liquidez). 5A aporta casos: la Switch OLED con 3 juegos calificada como buena y los lotes que pierden los topes por submodelo | Lotes rentables medidos |
