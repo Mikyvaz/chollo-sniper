@@ -475,17 +475,26 @@ def _alias_regex(alias):
 
 
 class _Game:
-    __slots__ = ("id", "platform", "franchise", "display", "aliases", "res")
+    __slots__ = ("id", "platform", "franchise", "display", "aliases", "_res")
 
     def __init__(self, gid, plat, fr, aliases):
         names = [a.strip() for a in aliases.split("|") if a.strip()]
         self.id, self.platform, self.franchise, self.display = gid, plat, fr, names[0]
         self.aliases = tuple(names)
-        self.res = []
-        for a in names:
-            rx, toks = _alias_regex(a)
-            if rx:
-                self.res.append((re.compile(rx), len(toks), sum(len(w) for w in toks)))
+        self._res = None
+
+    @property
+    def res(self):
+        """Expresiones de los alias, compiladas al primer uso: importar el motor (los cuatro servicios, la sombra
+        del escáner) no paga ~1000 compilaciones que solo usan el inventario y las herramientas."""
+        if self._res is None:
+            out = []
+            for a in self.aliases:
+                rx, toks = _alias_regex(a)
+                if rx:
+                    out.append((re.compile(rx), len(toks), sum(len(w) for w in toks)))
+            self._res = out
+        return self._res
 
 
 GAMES = tuple(_Game(*g) for g in _G)

@@ -297,12 +297,13 @@ LIMITATIONS = [
     "anuncios rechazados nunca guardaron fotos.",
     "El espejo CeX tiene ~650 fichas y la caché de consultas solo las de los últimos días: la mayoría de juegos "
     "queda sin valor (desconocido), sin completarlo con consultas nuevas.",
-    "No hay ventas P2P confirmadas por artículo: la estrategia B queda sin ingresos salvo cotizaciones aportadas; "
-    "los precios observados en market_seen_items están truncados por el tope de búsqueda y no sirven de rango P2P.",
+    "Ventas P2P confirmadas casi no hay (1 propia, 75 externas): con --p2p las referencias son sobre todo precios "
+    "anunciados de market_seen_items, truncados por el tope del radar (se marcan con confianza baja); sin --p2p la "
+    "estrategia B queda sin ingresos. Un anuncio desaparecido nunca cuenta como venta.",
     "Las alertas antiguas se valoran con el espejo CeX de HOY, no con el precio del día de la alerta: las "
     "«oportunidades» del replay no son resultados retrospectivos, solo la valoración que daría hoy el motor.",
-    "Fichas CeX con efectivo >= vale (todas las PS5 del espejo, parte de Mac, PS Vita y PSP) se tratan como anómalas "
-    "y quedan sin valor.",
+    "Fichas CeX en cuarentena (catalog_intel.price_issue: efectivo >= vale, vale casi igual al efectivo o efectivo "
+    "mayor que la venta; el 12/12, las 50 PS5) no se usan: esos artículos quedan sin valor.",
 ]
 
 

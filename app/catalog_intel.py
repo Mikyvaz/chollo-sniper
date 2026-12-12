@@ -12,6 +12,7 @@
 
 Sin dependencias de core_engine (lo importa core_engine): solo sqlite3, json y product_catalog.
 """
+import calendar
 import json
 import math
 import re
@@ -75,8 +76,8 @@ def classify_row(row):
 
 
 def _age_days(ts, now):
-    try:
-        return round((now - time.mktime(time.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S"))) / 86400.0, 2)
+    try:   # last_synced es CURRENT_TIMESTAMP de SQLite: UTC
+        return round((now - calendar.timegm(time.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S"))) / 86400.0, 2)
     except (ValueError, OverflowError, TypeError):
         return None
 

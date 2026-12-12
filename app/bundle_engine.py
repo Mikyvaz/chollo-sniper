@@ -21,6 +21,7 @@ Capas (cada una se puede usar por separado):
 
 `evaluate_bundle_cex_bonus` (core_engine) sigue siendo el motor efectivo de las alertas hasta que este lo sustituya.
 """
+import calendar
 import hashlib
 import json
 import re
@@ -1294,7 +1295,7 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
                 continue
         stale = False
         try:
-            age = now - time.mktime(time.strptime(as_of[:19], "%Y-%m-%d %H:%M:%S"))
+            age = now - calendar.timegm(time.strptime(as_of[:19], "%Y-%m-%d %H:%M:%S"))  # last_synced: UTC
             stale = age > max_age_days * 86400
         except (ValueError, OverflowError):
             stale = True
@@ -1313,7 +1314,7 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
 
 def _quote_age_stale(as_of, max_age_days, now=None):
     try:
-        age = (now or time.time()) - time.mktime(time.strptime(str(as_of)[:19], "%Y-%m-%d %H:%M:%S"))
+        age = (now or time.time()) - calendar.timegm(time.strptime(str(as_of)[:19], "%Y-%m-%d %H:%M:%S"))
         return age > max_age_days * 86400
     except (ValueError, OverflowError):
         return True
