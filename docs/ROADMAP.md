@@ -12,7 +12,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **4A.2** entrega fiable y cierre del núcleo | sí | sí, 10/12 (`v2026.12.10-iteracion4a2`) | aplazados recuperados o caducados. **Primera alerta por la bandeja: validada el 11/12** (ver 5A) |
 | **4B** consumo y ruido | sí, **en sombra** | sí, 11/12 (`v2026.12.11-iteracion4b`) | revisión humana de la muestra y activación por radar (ver «Activación») |
 | **5A** aceptación dirigida y preparación de Vision Evals | sí | sí, 11/12 (`v2026.12.11-iteracion5a`) | revisión humana de la muestra de 4B; aprobación de la primera ronda real de Vision Evals (presupuesto, descarga de fotos y referencia humana) |
-| **5B.1** preparación de la evaluación visual | sí | **no** | referencias humanas del propietario (texto y fotos) y aprobación de la ronda 1 |
+| **5B.1** preparación de la evaluación visual | sí, aprobada para validación final | **no**, pendiente de aprobación | tras desplegar: fotos y descripciones reales de Vinted en los ciclos normales; en paralelo, referencias humanas |
 
 - **Producción:** etiqueta `v2026.12.11-iteracion5a` (`88ce4c9`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`) y `multi-sniper` retirado.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
@@ -45,7 +45,9 @@ Sin despliegue, sin llamadas facturables y sin cambios en radares, frecuencias n
 - **Clasificador `clf-2026.12.12.1`** (sigue en sombra): «leggere descrizione» / «lire bien l'annonce» ya no rechaza por sí sola (en el título va a `ask_ai`); manuales y bolsas de consola pasan a `accessory` y lo que solo coincide por restos a `not_main_product`. Sobre los 164 títulos de la muestra: 1 cambio de acción (rechazo → lote) y 14 de motivo; sobre 1.053 alertas con descripción, 0 cambios de acción y 15 de motivo. Los demás desacuerdos esperan la etiqueta humana (`human_label` sigue vacío).
 - **Presupuesto experimental:** `vision_eval.py` acumula **todas** las ejecuciones (filas de coste, reservas pendientes y `vision_eval_gasto.json` junto a la BD, con bloqueo; un registro dañado detiene la ejecución) y no pasa de 1,00 USD ni de 0,10 USD de evaluación al día; `request_id` único también al reintentar. `score` no cuenta lo que la referencia marca como desconocido.
 - **Respaldos obsoletos fuera** (commit aparte, reversible): `gemini-flash-lite-latest` y OpenRouter `google/gemini-2.5-flash`. Quedan `gemini-3.5-flash-lite` (y `gemini-3.5-flash` solo en lotes complejos con `pro_model_enabled`) → `google/gemini-2.5-flash-lite` → `openai/gpt-4o-mini`. Al desplegar se regenera la caché de la Puerta 1 (su versión incluye la cadena).
-- **Pruebas:** 720 → 745, todas OK en el contenedor aislado. Visor probado en el navegador (guardar, revelar, exportar en los dos modos).
+- **Descripciones de Vinted (corregido):** el paso por `unicode_escape` leía el UTF-8 como latin-1 («trÃ¨s» por «très»). `parse_vinted_item_description` las decodifica como JSON y toma la del bloque con el id del anuncio. Comprobado en una ficha real. Las descripciones ya guardadas no se reescriben.
+- **ZIP del visor:** `/home/miky/sniper-revision/5b1/sniper_revision_5b1_540890822d.zip` (`Z:\sniper-revision\5b1\`), SHA-256 `9485c393…9f6c320`. El propietario lo ha entregado a ChatGPT, que confirma 164 casos de texto, 50 visuales y las 119 fotos; no se regenera. Las observaciones de un modelo no son etiquetas humanas.
+- **Pruebas:** 720 → 746, todas OK en el contenedor aislado. Visor probado en el navegador (guardar, revelar, exportar en los dos modos).
 - **Fotos de Vinted (corregido, sin desplegar):** `fetch_item_details` recogía las imágenes de 800 px precargadas en la página: la portada y la foto de perfil del vendedor, que ocupaba el segundo hueco de la visión y se guardaba en los kits. `parse_vinted_item_photos` lee ahora la lista `photos` del anuncio (o la galería) y, si no la reconoce, quedan las fotos del catálogo. Comprobado en dos fichas reales: en una de 1 foto se descarta el avatar; en una de 3, antes 1 foto y el avatar, ahora las 3. Las alertas y kits ya guardados conservan el avatar.
 - `PIPELINE_VERSION` = `2026.12.12-iter5b1`. Vuelta atrás tras un despliegue: `tools/deploy.sh v2026.12.11-iteracion5a --skip-tests`.
 
@@ -311,7 +313,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 | **1** | en curso | **Validación y activación controlada de 4B:** ~~desplegar en sombra~~, ~~primera alerta por la bandeja~~, ~~reproducción dirigida~~ (5A); falta revisar la muestra humana exportada (visor de 5B.1) y `enforce_reject` por radar; la cadena de respaldos está limpia en desarrollo, sin desplegar | Menos llamadas sin perder alertas |
 | **5A** | desplegada 11/12 | ~~Clasificador `.4`~~, ~~caché por modelo~~, ~~`vision_eval.py`~~, ~~inventario visual~~, ~~despliegue~~ | Base para evaluar modelos sin mezclar respuestas |
 | **2** | muestra lista | **Sniper Vision Evals**: ~~presupuesto~~, ~~fotos~~, ~~visor~~ (5B.1); la ronda 1 real espera las referencias humanas aprobadas | Modelo y resolución elegidos con datos |
-| **3** | pendiente | **Bundle Intelligence** (F2 motor de lotes en sombra y luego alertas; F3 tablas de liquidez). 5A aporta casos: la Switch OLED con 3 juegos calificada como buena y los lotes que pierden los topes por submodelo | Lotes rentables medidos |
+| **3** | siguiente, en paralelo a las referencias | **Bundle Intelligence 6A** (F2 motor de lotes en sombra y luego alertas; F3 tablas de liquidez). 5A aporta casos: la Switch OLED con 3 juegos calificada como buena y los lotes que pierden los topes por submodelo | Lotes rentables medidos |
 | **4** | pendiente | **Radares 2.0** (F6 radares nuevos con los datos de calificación y `ai_mode: off` para observar; Kindle, mini PC, calculadoras); **F5** partir `core_engine.py` | Según las métricas |
 | **5** | **bloqueada** | **Web privada** (F4: alertas, costes, veredictos y estados de evaluación de solo lectura). Dirección estética aprobada por el propietario con un prototipo HTML externo. Bloqueada hasta completar Vision Evals, Bundle Intelligence y Radares 2.0 y aprobar los requisitos técnicos definitivos; entonces Claude preparará las skills y los MCP de diseño aprobados (no se instala nada antes) | Requisitos técnicos aprobados |
 | **6** | pendiente | **Implementación de la web**, solo tras aprobar los requisitos | Revisión sin abrir la BD |
@@ -320,7 +322,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 
 ## Sniper Vision Evals (prioritaria, antes de F2 completo)
 
-Comparar modelos y configuraciones de imagen con verdad humana. **Herramienta implementada en 5A** (`tools/vision_eval.py`) y **muestra preparada en 5B.1**; no se ha ejecutado ninguna llamada real y el modelo de producción no cambia. Mientras se hacen las pruebas, el núcleo determinista de Bundle Intelligence se desarrollará en otra rama, con un encargo posterior.
+Comparar modelos y configuraciones de imagen con verdad humana. **Herramienta implementada en 5A** (`tools/vision_eval.py`) y **muestra preparada en 5B.1**; no se ha ejecutado ninguna llamada real y el modelo de producción no cambia. La revisión de referencias va en paralelo a **Bundle Intelligence 6A**, que se desarrolla en otra rama con un encargo aparte y no espera a los 164 anuncios textuales.
 
 - **Órdenes:** `inventory` (solo lectura, en el anfitrión con `python3 -I`), `candidates`, `plan` (análisis y coste máximo por ronda), `run` y `score` (en el contenedor aislado). Sin servicios Docker ni dependencias nuevas.
 - **Simulado por defecto:** `run` sin `--live` no abre la red y escribe filas `simulated` (coste 0) para probar el circuito. **Real solo con autorización expresa:** `--live` exige `--max-usd` (tope de la ejecución) y `--approve <run_id>` con el identificador que imprime la propia ejecución, y se niega en el contenedor aislado.
@@ -334,20 +336,30 @@ Comparar modelos y configuraciones de imagen con verdad humana. **Herramienta im
 
 **Inventario de evidencia visual:** ver 5B.1 (50 casos, 119 fotos, cobertura completa). En la BD, `vision_verdicts` no guarda fotos ni URL, así que los anuncios rechazados solo se pueden muestrear con la captura selectiva.
 
-**Coste máximo con la muestra real** (12/12; cota por intento = la mayor entre la de la herramienta y la del gateway, con un 25 % de margen):
+**Coste máximo con la muestra real** (12/12, con la tarifa de Qwen3.8 actualizada; cota por intento = la mayor entre la de la herramienta y la del gateway, con un 25 % de margen):
 
 | Ronda | Análisis | Máximo | Típico | Detalle |
 |---|---|---|---|---|
-| 1 · 50 casos × 4 modelos × `d512-n3-full` | 200 | **0,644 USD** | 0,398 | 3.8 Flash 0,501; 3.5 Flash-Lite 0,109; Qwen3.8 0,026; Qwen3.7 0,008 |
-| 1 · la misma desde el 01/01/2027 | 200 | 1,145 | | No cabe: 3.8 Flash dobla su tarifa |
-| 2 · Flash-Lite + Qwen3.7, 20 casos × 5 + 5 a 1024 px | | 0,241 | | Cabe |
-| 2 · Flash-Lite + Qwen3.8, 20 casos × 5 + 5 a 1024 px | | 0,279 | | Cabe |
+| 1 · 50 casos × 4 modelos × `d512-n3-full` | 200 | **0,6525 USD** | 0,402 | 3.8 Flash 0,501; 3.5 Flash-Lite 0,109; Qwen3.8 0,035; Qwen3.7 0,008 |
+| 1 · la misma desde el 01/01/2027 | 200 | 1,154 | 0,707 | No cabe: 3.8 Flash dobla su tarifa |
+| 2 · Flash-Lite + Qwen3.7, 20 casos × 5 + 5 a 1024 px | | 0,242 | | Cabe |
+| 2 · Flash-Lite + Qwen3.8, 20 casos × 5 + 5 a 1024 px | | 0,297 | | Cabe |
+| 2 · Qwen3.7 + Qwen3.8, 30 casos × 5 + 10 a 1024 px | | 0,133 | | Cabe |
 | 2 · Flash-Lite + Qwen3.7, 30 casos × 5 + 10 a 1024 px | | 0,368 | | No cabe en el peor caso |
-| 2 · cualquier par con 3.8 Flash | | ≥ 1,0 | | No cabe |
+| 2 · cualquier par con 3.8 Flash | | ≥ 0,8 | | No cabe |
 
-Quedan ≈ 0,356 USD para la ronda 2 en el peor caso de la ronda 1. Con 0,10 USD de evaluación al día, la ronda 1 lleva unos 7 días (para y se reanuda sola). Producción gasta 0,04–0,11 USD al día y tiene prioridad.
+Quedan ≈ 0,347 USD para la ronda 2 en el peor caso de la ronda 1; el máximo acumulado de las dos rondas sigue siendo 1,00 USD y lo impone la herramienta. Con 0,10 USD de evaluación al día, la ronda 1 lleva unos 7 días (para y se reanuda sola). Producción gasta 0,04–0,11 USD al día y tiene prioridad.
 
-**Antes de la ronda 1 real:** (1) el propietario etiqueta y aprueba las referencias; (2) `--live` usa el código de los contenedores de producción, así que los topes nuevos exigen desplegar una etiqueta con 5B.1 o lanzar un contenedor puntual con el código de desarrollo; (3) antes del 31/12.
+**Qwen3.7 y Qwen3.8 Flash son candidatos prioritarios** (alternativa validada para cuando se agoten los créditos de Google). Producción sigue con `gemini-3.5-flash-lite` (`pro_model_enabled` apagado).
+
+**Proveedor efectivo y datos** (catálogo y documentación de OpenRouter, 12/12, sin llamadas facturables):
+- `qwen/qwen3.7-flash`: solo Alibaba (Singapur). 0,03 / 0,13 USD por millón, sin cambios.
+- `qwen/qwen3.8-flash`: Alibaba (dos endpoints, hasta 0,15 / 0,5071) o Featherless (`fp8`, 0,15 / 0,50, sin `response_format` ni *structured outputs*). El gateway no fija proveedor; cada fila guarda quién respondió (`upstream_provider`).
+- Ningún endpoint de Alibaba figura en la [lista sin retención](https://openrouter.ai/api/v1/endpoints/zdr); el de Qwen3.8 en Featherless sí. **La política de entrenamiento y el plazo de retención de Alibaba no se pudieron leer** en las páginas públicas.
+- OpenRouter no guarda prompts ni respuestas por defecto ([documentación](https://openrouter.ai/docs/guides/privacy/data-collection)). La petición puede limitar proveedores con `provider.only`, `data_collection: "deny"` o `zdr`; Sniper no envía ninguno.
+- **Decisión del propietario antes del benchmark:** revisar en los ajustes de privacidad de OpenRouter la política de Alibaba y si la cuenta excluye proveedores que entrenan. Las fotos son de anuncios de terceros, sin caras ni datos de contacto.
+
+**Antes de la ronda 1 real:** (1) el propietario etiqueta y aprueba las referencias y decide sobre los datos (arriba); (2) `--live` usa el código de los contenedores de producción, así que los topes nuevos exigen 5B.1 desplegada; (3) antes del 31/12, con las tarifas revisadas ese mismo día.
 
 **Limitaciones:** el gateway no envía `media_resolution` a Gemini, así que en Gemini la ronda 2 mide la calidad por resolución pero no puede bajar su coste (habría que añadir ese parámetro, que no es `thinkingConfig`, con su propia aprobación). La cota de tokens de Qwen es una estimación (parches de 28 px + 25 %); el coste real sale de `ai_cost_log`.
 
@@ -376,4 +388,3 @@ Quedan ≈ 0,356 USD para la ronda 2 en el peor caso de la ronda 1. Con 0,10 USD
 - 4A.2: un aviso por webhook que da timeout puede duplicarse una vez (sin `nonce`); uno de ntfy sin caché del tema queda `uncertain`. Un trabajo pendiente al volver a una etiqueta anterior no se entrega. El resumen de las 21:00 lee `deals` como antes (no pasa por la bandeja).
 - Las tarifas viven en código (`ai_accounting.TARIFFS`), no en `config.json` como decía el plan: un cambio de precio exige commit y despliegue, y queda versionado. Revisarlas antes del 01/01/2027 (cambio de 3.6 y 3.8 Flash) y en cada cambio de modelo.
 - 5A: la reproducción dirigida no cubre la Puerta 1 ni la visión (exigen IA), ni el cargador (no se guarda) ni la descripción de los descartes (`market_seen_items` no la guarda). Los filtros de título anteriores al clasificador (prefijo de accesorio, «caja vacia», «juegos switch», topes por submodelo) siguen rechazando lotes legítimos: se resuelve en Bundle Intelligence, no se ha tocado.
-- **Vinted: descripciones con caracteres rotos (visto en 5B.1, sin corregir).** El paso por `unicode_escape` deja UTF-8 leído como latin-1 en parte de las descripciones; solo se ha reparado en el paquete de revisión.
