@@ -1151,6 +1151,10 @@ AI_MAX_CONCURRENCY = int(os.getenv("AI_MAX_CONCURRENCY", "3"))
 _AI_GATEWAY_SEMAPHORE = threading.Semaphore(AI_MAX_CONCURRENCY)
 # T1.6: presupuesto de salida de los modelos Gemini no lite (incluye el thinking, que no se puede desactivar)
 GEMINI_NON_LITE_MAX_OUTPUT_TOKENS = 2048
+# 5B.2, solo evaluaciones (call_type «vision_eval»): un inventario por artículo no cabe en los límites de producción.
+VISION_EVAL_MAX_OUTPUT_TOKENS = 2000
+VISION_EVAL_THINKING_OUTPUT_TOKENS = 4096
+VISION_EVAL_ATTEMPT_TIMEOUT_S = 45
 
 
 class ModelBreaker:
@@ -1377,6 +1381,8 @@ def ai_gateway_call(
     strict_models: bool = False,
     request_id: str = None,
     meta: dict = None,
+    openrouter_provider: dict = None,
+    openrouter_reasoning: dict = None,
 ):
     """
     AI Gateway Centralizado con Cortafuegos de Presupuesto (CORRECION_FALLOS.md 3.1 & 2.4 & 3.2):
@@ -1398,6 +1404,9 @@ def ai_gateway_call(
          y sin saltar los «3.8»; un modelo con el cortacircuitos abierto no se sustituye: queda en `meta["errors"]`.
        - request_id: identificador propio de los intentos en ai_cost_log; `meta` (dict) recibe request_id, estado de
          la caché, modelo y proveedor que respondieron, modelo resuelto y errores.
+    10. 5B.2: `openrouter_provider` (p. ej. `only`, `zdr`, `data_collection`, `allow_fallbacks`) y
+        `openrouter_reasoning` se envían tal cual a OpenRouter y solo si se pasan. Con call_type «vision_eval» la
+        salida y el plazo por intento admiten un inventario completo (VISION_EVAL_*).
     """
     meta = meta if isinstance(meta, dict) else {}
     if cache_mode not in ("default", "off"):
@@ -1424,7 +1433,10 @@ def ai_gateway_call(
     # Un único reloj incluye la espera de concurrencia y todos los proveedores.
     deadline = time.monotonic() + float(deadline_s if deadline_s is not None else
                                        (10 if call_type == "prescreen" else 20))
-    attempt_limit = min(float(timeout or 15), 6 if call_type == "prescreen" else 12)
+    attempt_cap = {"prescreen": 6, "vision_eval": VISION_EVAL_ATTEMPT_TIMEOUT_S}.get(call_type, 12)
+    attempt_limit = min(float(timeout or 15), attempt_cap)
+    non_lite_output = (VISION_EVAL_THINKING_OUTPUT_TOKENS if call_type == "vision_eval"
+                       else GEMINI_NON_LITE_MAX_OUTPUT_TOKENS)
 
     def remaining_timeout():
         remaining = deadline - time.monotonic()
@@ -1497,6 +1509,8 @@ def ai_gateway_call(
             elif call_type == "bot_description":
                 # Anuncio completo en JSON (~400-700 tokens): con 500 el JSON llegaba truncado
                 max_tokens = min(max_tokens, 1500)
+            elif call_type == "vision_eval":
+                max_tokens = min(max_tokens, VISION_EVAL_MAX_OUTPUT_TOKENS)
             else:
                 max_tokens = min(max_tokens, 500)
 
@@ -1514,7 +1528,7 @@ def ai_gateway_call(
                 """Cota de consumo de un intento (prompt, fotos y salida máxima): lo que se reserva antes de la
                 llamada y lo que se carga si el intento no devuelve uso."""
                 out_cap = (max_tokens if (provider == "openrouter" or "lite" in model.lower())
-                           else GEMINI_NON_LITE_MAX_OUTPUT_TOKENS)
+                           else non_lite_output)
                 return _acct.unknown_usage_bound(provider, model, len(prompt), n_images, out_cap)
 
             def _reserve(model, provider):
@@ -1581,7 +1595,7 @@ def ai_gateway_call(
                             meta["errors"].append(f"gemini:{model}:breaker_open")
                         continue
                     # T1.6: en modelos no lite el límite incluye el thinking; 2048 para que quepan thinking + JSON
-                    model_max_tokens = max_tokens if "lite" in model.lower() else GEMINI_NON_LITE_MAX_OUTPUT_TOKENS
+                    model_max_tokens = max_tokens if "lite" in model.lower() else non_lite_output
                     payload = {
                         "contents": [{"parts": parts}],
                         "generationConfig": {
@@ -1673,6 +1687,10 @@ def ai_gateway_call(
                         "response_format": {"type": "json_object"},
                         "max_tokens": max_tokens
                     }
+                    if openrouter_provider:
+                        payload["provider"] = dict(openrouter_provider)
+                    if openrouter_reasoning is not None:
+                        payload["reasoning"] = dict(openrouter_reasoning)
                     headers = {
                         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
                         "Content-Type": "application/json",

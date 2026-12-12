@@ -14,6 +14,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5A** aceptación dirigida y preparación de Vision Evals | sí | sí, 11/12 (`v2026.12.11-iteracion5a`) | revisión humana de la muestra de 4B; aprobación de la primera ronda real de Vision Evals (presupuesto, descarga de fotos y referencia humana) |
 | **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
+| **5B.2** piloto de Vision Evals para lotes | sí, en la rama `iteracion-5b2-piloto-vision` | no | aprobación del piloto real (muestra, referencias, proveedores y coste) |
 
 - **Producción:** etiqueta `v2026.12.12-iteracion6a` (`83c45f4`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
@@ -22,6 +23,68 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
+
+### 12/12/2026 · 5B.2: piloto de Vision Evals para Bundle Intelligence (preparado, sin llamadas)
+
+Rama `iteracion-5b2-piloto-vision` (worktree `/home/miky/wallapop-sniper-5b2`), sin integrar en `main` ni desplegar. **Cero llamadas facturables**, solo simulación; sin cambios en modelos, topes, radares ni avisos de producción.
+
+**Muestra** (`/home/miky/sniper-evals/5b2/piloto/`, 0700, fuera de Git; `manifest.json` al lado): 20 casos, 51 fotos.
+- 15 lotes: `V-06d1b3`, `V-208125`, `V-21427f`, `V-271c48`, `V-2ef0ef`, `V-313f22`, `V-33e6f5`, `V-37b84b`, `V-4bc985`, `V-4be80e`, `V-8ed9c9`, `V-976da7`, `V-ade727`, `V-cfb604`, `V-e9fbbc`.
+- 5 controles: `V-ede295` (PS Vita, variante), `V-eb529a` (PSP que anuncia caja sin mostrarla), `V-9b70dc` (dock con juegos ajenos de fondo), `V-fba2a0` (Pokéwalker), `V-976a0f` (ambiguo, muchos artículos en una foto).
+
+**Referencias:** **0 humanas**, 19 propuestas de ChatGPT sin verificar y 1 inventario del comprador (`V-4be80e`, sin verificar tras la entrega); 9 declaran el inventario incompleto. Se guardan en campos distintos (`human`, `assistant_draft`, `buyer`), se puntúan en bloques separados y ninguno entra en el prompt.
+- No se encontró `preanalisis_vision_sniper_5b1_actualizado.jsonl`: se usó `progreso_borrador_sniper_5b1_actualizado.json` (SHA-256 `e842ae0c…885aee`), que trae las propuestas de los 50 casos.
+- `referencias_vision.jsonl` y `referencias_texto.jsonl` de `Descargas` (12/12, 12:06) **no son referencias**: las generó la prueba del visor de 5B.1 (producto «Prueba»). El constructor del piloto ignora cualquier referencia sin firma.
+- Contradicción a revisar: en `V-cfb604` la caja de la foto es *Pokkén Tournament DX*; el título y la propuesta dicen *Splatoon 2*. En `V-9b70dc` se ven dos correas de Joy-Con que la propuesta no lista.
+- **Visor:** perdía los artículos listados al marcar «inventario incompleto» y no guardaba la inclusión. Corregido; copia nueva `visor_5b2.html` junto al `visor.html` original (`Z:\sniper-revision\5b1\sniper_revision_5b1\`). Caja, manual, accesorios y edición por artículo se recogen de los modelos, pero **no se puntúan**: ninguna referencia los tiene.
+
+**Privacidad de las fotos:** sin metadatos ni caras; hay manos sujetando objetos (se mantienen) y avatares diminutos en pantallas de Switch. Un número de serie tapado (`V-ade727`, foto 3).
+
+**Proveedores** (catálogo, endpoints y lista de retención cero de OpenRouter y documentación de Gemini, 12/12):
+
+| Candidato | Proveedor | Estado | Restricciones y límites |
+|---|---|---|---|
+| `gemini-3.5-flash-lite` | Gemini | incluido | 0,30 / 2,50 USD por millón |
+| `gemini-3.8-flash` | Gemini | incluido | 0,75 / 3,75; el doble desde el 01/01/2027 |
+| `qwen/qwen3.8-flash` | OpenRouter → Featherless (`fp8`) | incluido, con reservas | único endpoint con retención cero; **sin** `response_format` ni *structured outputs* (el JSON se valida aquí); la lectura de imagen por ese endpoint **no está comprobada**; 0,15 / 0,50 |
+| `qwen/qwen3.7-flash` | OpenRouter (solo Alibaba) | **excluido** | ningún endpoint con retención cero |
+
+- OpenRouter: siempre `data_collection: deny`, `zdr: true`, `allow_fallbacks: false`, `only: ["featherless"]` y razonamiento desactivado. Si responde otro proveedor, la ejecución se para. La petición falla antes de costar nada si no hay endpoint compatible.
+- Gemini de pago no usa prompts ni respuestas para mejorar sus productos y los conserva **55 días** para vigilar abusos; la API no ofrece retención cero (solo Vertex AI). En el EEE rigen las condiciones de datos de pago también sin facturación ([condiciones](https://aistudio.google.com/docs/terms), [uso](https://aistudio.google.com/docs/usage-policies)).
+- Con retención cero en OpenRouter hay, además, modelos `qwen3-vl` (DeepInfra, Parasail); no son candidatos aprobados.
+
+**Salida v2** (`veval-v2-inventario-2026.12.12`, un solo prompt; no llega a producción): por artículo, nombre completo, categoría, cantidad, inclusión (confirmada, probable, desconocida, excluida) y fotos; opcionales solo con evidencia: plataforma, variante, edición, región, físico o digital, caja, manual, accesorios, modelo, revisión, color e incertidumbre. La salida máxima sube solo en evaluaciones (2.000 tokens; 4.096 en 3.8 Flash), porque con 500 un lote no cabía.
+
+**Métricas** (`score`, sin acuerdo entre modelos): precisión y exhaustividad por artículo, omitidos, inventados, duplicados entre fotos, juegos nombrados solo por la saga, cantidades exactas, inclusión incorrecta, confusión caja/juego/consola/accesorio, variante incorrecta, dudas reconocidas, coste y latencia. El emparejamiento es por nombre: `score.json` lista por caso lo no emparejado para revisarlo a mano.
+
+**Coste máximo del piloto** (20 casos × 3 modelos × `d512-n3-full` = 60 análisis):
+
+| Modelo | Máximo | Típico |
+|---|---|---|
+| `gemini-3.5-flash-lite` | 0,1221 USD | 0,0521 |
+| `gemini-3.8-flash` | 0,3626 USD | 0,1904 |
+| `qwen/qwen3.8-flash` | 0,0307 USD | 0,0111 |
+| **Total** | **0,5154 USD** | **0,2536** |
+
+Desde el 01/01/2027: 0,8779 de máximo. Con 0,10 USD de evaluación al día son hasta 6 días (típico 3); producción tiene prioridad. Gastado del tope de 1 USD: 0.
+
+**Simulación:** 60 de 60 análisis, métricas generadas en los tres bloques (cifras sin valor: solo prueban el circuito).
+
+**Para ejecutar el piloto real** (cada paso, con aprobación):
+1. Referencias: revisar y firmar los 20 casos en `visor_5b2.html` **antes** de ver respuestas de los modelos (`V-4be80e` se queda como dato del comprador), y reconstruir con `pilot --human`.
+2. Desplegar la rama: `--live` usa el código de los contenedores. El cambio del gateway solo actúa si la llamada pasa las opciones nuevas.
+3. Desde `/opt/wallapop-sniper` (orden no probada): `docker compose run --rm --no-deps -v /home/miky/sniper-evals/5b2:/evals vinted-sniper python tools/vision_eval.py run --cases-file /evals/piloto/casos_piloto.jsonl --out /evals/real --live --max-usd 0.55`, y repetir con `--approve <run_id>`.
+4. Tras la primera fila de Qwen, comprobar que sus tokens de entrada incluyen las fotos; si no, excluirlo.
+
+**Propuesta 6B** (no implementada). Sobre la copia del 12/12, 6A deja sin valorar 584 de 662 artículos; en las plataformas prioritarias: juegos de 3DS 80, Switch 44, PSP 22, DS 6, GBA y Game Boy 6, PS Vita 5 (PS5, en pausa, 355).
+1. **Adaptador** `salida v2 → bundle_engine.inventory_from_structured` (función pura): `consola/juego/accesorio/embalaje/otro` → categorías del motor; inclusión y confianza tal cual; `box`/`manual` → `packaging`; `model`, `color` → variante y atributos; `photos` → evidencia. Primero en sombra (`outcome_json.bundle`), y solo para los candidatos a lote que ya llegan a la visión: no añade llamadas, pero sí tokens de salida. «La IA identifica; Python calcula.»
+2. **Solo saga (144):** pedir título completo; una saga sola queda `unknown` y nunca se empareja con una ficha.
+3. **Catálogo (160):** lista de no valorados ordenada por frecuencia y plataforma (3DS, Switch, PSP, DS, Vita, Pokémon); ampliar el espejo CeX con un cupo fijo de consultas dentro de la sincronización existente y recordar los fallos. **Son consultas comerciales nuevas: requieren aprobación.**
+4. **Variantes incompatibles:** tabla por plataforma código/color → ficha (HAC-001 / HAC-001-01, PSP 1000/2000/3000/Go, familia 3DS, Vita 1000/2000). Sin evidencia de variante, se muestra el rango como no conservador y no se elige.
+5. **Referencias P2P trazables:** tabla de observaciones (fuente, id, fecha, estado, completitud, precio, tipo `sold`/`listed`): primero ventas propias (`bundle_item_sales`), después precios ya vistos en `market_seen_items` como `listed`, que nunca entran en el escenario conservador. Mínimo 3, mediana, 90 días.
+6. **Sin falsos positivos ni doble cuenta:** números y edición deben coincidir, plataforma estricta en juegos, caja ≠ juego, digital no cuenta, piezas de la consola no suman, un objeto en varias fotos cuenta una vez y una ficha CeX por unidad física.
+
+Orden: 6B.1 adaptador en sombra (tras el piloto) → 6B.2 variantes → 6B.3 catálogo → 6B.4 P2P.
 
 ### 12/12/2026 · 6A: Bundle Intelligence, núcleo determinista de lotes (desplegada en sombra)
 
@@ -352,7 +415,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 | **4B** | desplegada en sombra 11/12 | ~~Clasificador F1.1~~, ~~motivos de rechazo~~, ~~política de *flash*~~, ~~caché versionada~~, ~~medida de reutilización~~, ~~`ai_mode: off`~~, ~~revisión de respaldos~~ | ≈ 45 % menos Puertas 1 cuando se active |
 | **1** | en curso | **Validación y activación controlada de 4B:** ~~desplegar en sombra~~, ~~primera alerta por la bandeja~~, ~~reproducción dirigida~~ (5A); falta revisar la muestra humana exportada (visor de 5B.1) y `enforce_reject` por radar; la cadena de respaldos está limpia y desplegada | Menos llamadas sin perder alertas |
 | **5A** | desplegada 11/12 | ~~Clasificador `.4`~~, ~~caché por modelo~~, ~~`vision_eval.py`~~, ~~inventario visual~~, ~~despliegue~~ | Base para evaluar modelos sin mezclar respuestas |
-| **2** | muestra lista | **Sniper Vision Evals**: ~~presupuesto~~, ~~fotos~~, ~~visor~~ (5B.1); la ronda 1 real espera las referencias humanas aprobadas | Modelo y resolución elegidos con datos |
+| **2** | piloto preparado | **Sniper Vision Evals**: ~~presupuesto~~, ~~fotos~~, ~~visor~~ (5B.1), ~~piloto de 20 casos para lotes~~ (5B.2); la ejecución real espera aprobación y referencias humanas | Modelo y resolución elegidos con datos |
 | **3** | 6A desplegada en sombra 12/12 | **Bundle Intelligence:** ~~6A núcleo determinista~~ (detección temprana, inventario, valoración, estrategias, persistencia, replay). Orden siguiente: **5B.2** (Gemini frente a Qwen con las referencias humanas, que darán la entrada estructurada de visión) → **6B** (inventario visual real con el modelo elegido, valoración en el aviso y en Discord, registro de compras y ventas por artículo con `bundle_item_sales`) → **6C** (búsquedas dedicadas a lotes por encima del tope individual con `bundles.caps_enabled`, fuentes P2P de ventas confirmadas, saneamiento de las fichas anómalas del espejo) | Lotes rentables medidos |
 | **4** | pendiente | **Radares 2.0** (F6 radares nuevos con los datos de calificación y `ai_mode: off` para observar; Kindle, mini PC, calculadoras); **F5** partir `core_engine.py` | Según las métricas |
 | **5** | **bloqueada** | **Web privada** (F4: alertas, costes, veredictos y estados de evaluación de solo lectura). Dirección estética aprobada por el propietario con un prototipo HTML externo. Bloqueada hasta completar Vision Evals, Bundle Intelligence y Radares 2.0 y aprobar los requisitos técnicos definitivos; entonces Claude preparará las skills y los MCP de diseño aprobados (no se instala nada antes) | Requisitos técnicos aprobados |
@@ -375,6 +438,8 @@ Comparar modelos y configuraciones de imagen con verdad humana. **Herramienta im
 - **Rondas:** 1) los 4 candidatos, una configuración común (`d512-n3-full`: 512 px, 3 fotos completas), 40–60 anuncios representativos; 2) solo finalistas: `d384`, `d512` y `d768` con 3 fotos, 1 foto completa y 1 foto con recorte (central o el marcado por el humano), más `d1024` en ≈ 10 casos donde haga falta.
 
 **Inventario de evidencia visual:** ver 5B.1 (50 casos, 119 fotos, cobertura completa). En la BD, `vision_verdicts` no guarda fotos ni URL, así que los anuncios rechazados solo se pueden muestrear con la captura selectiva.
+
+**Actualizado en 5B.2** (arriba): prompt v2 con inventario por artículo, tres modelos ejecutables y coste del piloto de 20 casos. La tabla y los proveedores siguientes son los de 5B.1 (prompt v1) y quedan como historial.
 
 **Coste máximo con la muestra real** (12/12, con la tarifa de Qwen3.8 actualizada; cota por intento = la mayor entre la de la herramienta y la del gateway, con un 25 % de margen):
 

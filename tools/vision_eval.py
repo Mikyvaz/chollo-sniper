@@ -6,6 +6,7 @@ Sustituye a tools/ab_image_resolution.py (A/B 384/768 con REST propio, fuera del
 modelo y proveedor explícitos, sin cadena por defecto, sin respaldos ni sustituciones, sin caché de prompts.
 
     python3 -I tools/vision_eval.py inventory [--db RUTA] [--kits DIR ...] [--emit-candidates F]   solo lectura
+    python3 -I tools/vision_eval.py pilot --sample DIR --drafts F --spec F --out DIR [--human F]     casos del piloto
     tools/run_isolated.sh tools/vision_eval.py candidates                                           tabla de modelos
     tools/run_isolated.sh tools/vision_eval.py plan --round 1 --cases 50 | --cases-file C          análisis y coste máx.
     tools/run_isolated.sh tools/vision_eval.py run --cases-file C --out DIR [--round 1|2 ...]     SIMULADO
@@ -25,6 +26,10 @@ modelo y proveedor explícitos, sin cadena por defecto, sin respaldos ni sustitu
   margen mínimo para producción y una sola evaluación real a la vez.
 - Verdad: SOLO la referencia humana de cada caso (`human`). El acuerdo entre modelos nunca se usa como verdad; un
   caso sin referencia cuenta como «sin referencia» y no entra en el acierto.
+- 5B.2: salida por artículo (inventario para Bundle Intelligence) con un único prompt para todos. `buyer` (dicho por
+  el comprador) y `assistant_draft` (propuesta de un asistente) se puntúan en bloques APARTE, solo exploratorios; nada
+  de ello entra en el prompt. OpenRouter siempre con `data_collection: deny`, `zdr: true` y sin respaldos; un candidato
+  sin endpoint compatible queda excluido, no se relaja la restricción.
 """
 import argparse
 import base64
@@ -45,7 +50,7 @@ import uuid
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_ROOT, "app") if os.path.isdir(os.path.join(_ROOT, "app")) else _ROOT)
 
-EVAL_PROMPT_VERSION = "veval-v1-2026.12.11"
+EVAL_PROMPT_VERSION = "veval-v2-inventario-2026.12.12"
 CALL_TYPE = "vision_eval"
 PLATFORM = "EVAL"
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
@@ -58,35 +63,45 @@ MIN_KEEP_DAILY_USD = 0.12        # margen diario que se deja a producción (--ke
 MIN_KEEP_MONTHLY_USD = 1.0       # margen mensual que se deja a producción (--keep-monthly-usd solo puede subirlo)
 BOUND_SAFETY = 1.25              # holgura sobre la cota del siguiente intento, por si el proveedor cuenta de más
 
-# Candidatos (identificadores exactos verificados el 11/12/2026: documentación de Gemini y catálogo de OpenRouter).
+# Candidatos (identificadores, disponibilidad y tarifas verificados el 12/12/2026: documentación de Gemini, catálogo,
+# endpoints y lista de retención cero de OpenRouter). `upstream` fija el proveedor de OpenRouter; `excluded` impide
+# ejecutar el candidato y explica por qué.
 CANDIDATES = {
     "gemini-3.5-flash-lite": {"provider": "gemini", "image": True, "json": "structured_outputs",
                               "note": "producción; estable desde el 21/07/2026"},
     "gemini-3.8-flash": {"provider": "gemini", "image": True, "json": "structured_outputs",
                          "note": "estable desde el 02/09/2026; 0,75/3,75 hasta el 31/12/2026 y 1,50/7,50 desde el 01/01/2027; "
-                                 "razonamiento obligatorio (salida máx. 2048 en el gateway)"},
+                                 "razonamiento obligatorio"},
     "qwen/qwen3.7-flash": {"provider": "openrouter", "image": True, "json": "response_format (sin structured_outputs)",
-                           "note": "OpenRouter, creado el 27/07/2026"},
-    "qwen/qwen3.8-flash": {"provider": "openrouter", "image": True, "json": "structured_outputs",
-                           "note": "OpenRouter, creado el 26/08/2026"},
+                           "note": "OpenRouter, creado el 27/07/2026; solo lo sirve Alibaba",
+                           "excluded": "ningún endpoint con retención cero (zdr) en OpenRouter el 12/12/2026"},
+    "qwen/qwen3.8-flash": {"provider": "openrouter", "image": True, "upstream": "featherless",
+                           "json": "sin salida estructurada en este endpoint (se valida aquí)",
+                           "note": "OpenRouter, creado el 26/08/2026; único endpoint zdr: Featherless (fp8)"},
 }
-ROUND1_MODELS = list(CANDIDATES)
+ROUND1_MODELS = [m for m, c in CANDIDATES.items() if not c.get("excluded")]
 ROUND1_CONFIGS = ["d512-n3-full"]
 ROUND2_CONFIGS = ["d384-n3-full", "d512-n3-full", "d768-n3-full", "d512-n1-full", "d512-n1-crop"]
 HIRES_CONFIG = "d1024-n3-full"
+# Restricciones de datos de TODA llamada de evaluación a OpenRouter: ningún argumento las relaja.
+OPENROUTER_PRIVACY = {"data_collection": "deny", "zdr": True, "allow_fallbacks": False}
+# Qwen razona por defecto y ese razonamiento consume el límite de salida: se desactiva (Gemini 3 no lo permite).
+OPENROUTER_REASONING = {"enabled": False}
 
 # Tokens por imagen (cota): Gemini 3 cobra por `media_resolution` y no por píxeles (por defecto 1.120 por imagen,
 # docs «media-resolution»; en producción se miden ≈ 1.064 a 384 px). Qwen: ≈ 1 token por parche de 28×28 px; se
 # asume la foto 4:3 y un 25 % de margen.
 GEMINI_IMAGE_TOKENS = 1120
 PROMPT_CHARS_PER_TOKEN = 3
-TYPICAL_OUTPUT_TOKENS = {"lite": 250, "thinking": 1000}
+TYPICAL_OUTPUT_TOKENS = {"lite": 600, "thinking": 1800}
 
+ITEM_CATEGORIES = ("consola", "juego", "accesorio", "embalaje", "otro")
+INCLUSIONS = ("confirmada", "probable", "desconocida", "excluida")
 SCHEMA = {
     "main_product_present": "bool: ¿se ve o se describe el producto principal del radar?",
     "product": "producto principal identificado (p. ej. «Nintendo Switch Lite»)",
     "variant": "modelo/variante exactos (p. ej. «HDH-001 turquesa», «PSP-3004»), o «»",
-    "items": "lista [{\"name\": str, \"qty\": int}] con TODO lo que se vende, producto principal incluido",
+    "items": "lista de artículos (formato abajo), producto principal incluido",
     "authenticity": "original | dudosa | falsa | no_verificable",
     "condition": "ok | defecto | no_evaluable",
     "confidence": "alta | media | baja",
@@ -97,28 +112,64 @@ SCHEMA_TYPES = {"main_product_present": bool, "product": str, "variant": str, "i
                 "condition": str, "confidence": str, "evaluable": bool, "notes": str}
 ENUMS = {"authenticity": {"original", "dudosa", "falsa", "no_verificable"},
          "condition": {"ok", "defecto", "no_evaluable"}, "confidence": {"alta", "media", "baja"}}
+# Por artículo: obligatorios (tipo) y opcionales, que se omiten cuando no hay evidencia.
+ITEM_REQUIRED = {"name": str, "category": str, "qty": int, "inclusion": str, "photos": list}
+ITEM_OPTIONAL = {"platform": str, "variant": str, "edition": str, "region": str, "format": str, "box": str,
+                 "manual": str, "accessories": list, "model": str, "revision": str, "color": str, "uncertainty": str}
+ITEM_ENUMS = {"category": set(ITEM_CATEGORIES), "inclusion": set(INCLUSIONS), "format": {"fisico", "digital"},
+              "box": {"si", "no"}, "manual": {"si", "no"}}
+ITEM_FORMAT = """Cada elemento de «items» es un objeto. Obligatorios:
+- "name": título comercial COMPLETO (nunca solo la saga: «Animal Crossing: New Leaf», no «Animal Crossing»). Accesorios en español.
+- "category": consola | juego | accesorio | embalaje | otro
+- "qty": número de unidades
+- "inclusion": confirmada (el anuncio lo ofrece) | probable (aparece junto al producto sin afirmarse) | desconocida | excluida (se dice que no va o no forma parte de la venta)
+- "photos": números (1, 2, 3) de las fotos donde se ve; [] si solo consta en el texto
+Opcionales, SOLO con evidencia (si no la hay, omite la clave): "platform", "variant", "edition" (incluida edición especial), "region", "format" (fisico | digital), "box" (si | no), "manual" (si | no), "accessories" (lista de lo que trae ese artículo dentro de su caja), "model" (código de consola, p. ej. HAC-001-01), "revision", "color", "uncertainty" (qué no se puede saber)."""
 
 
 # ==================== PROMPT Y ESQUEMA ====================
 
 def build_prompt(case):
-    """Mismo prompt y mismos criterios para todos los modelos y configuraciones (solo cambian las fotos)."""
+    """Mismo prompt y mismos criterios para todos los modelos y configuraciones (solo cambian las fotos). Del caso solo
+    salen el tipo de radar, el título y la descripción: nunca las referencias, propuestas ni datos del comprador."""
     keys = ", ".join(f'"{k}": {v}' for k, v in SCHEMA.items())
     return (
-        "Evaluación de identificación visual de un anuncio de segunda mano (España/UE).\n"
+        "Inventario visual de un anuncio de segunda mano (España/UE).\n"
         f"Tipo de radar: {case.get('radar_kind') or case.get('category') or 'desconocido'}\n"
-        f"Título: {case.get('title') or ''}\nDescripción: {(case.get('description') or 'Sin descripción')[:800]}\n"
+        f"Título: {case.get('title') or ''}\nDescripción: {(case.get('description') or 'Sin descripción')[:1500]}\n"
         f"Fotos adjuntas: {case.get('_n_images', 0)}\n\n"
-        "INSTRUCCIONES: identifica con las FOTOS como prueba principal qué se vende exactamente. Enumera cada artículo "
-        "con su cantidad; no inventes artículos que no se vean ni se describan. Autenticidad solo si se puede "
-        "verificar en las fotos; si no, «no_verificable». Si las fotos no permiten identificar, evaluable=false y "
-        "confidence=«baja».\n"
+        "INSTRUCCIONES: identifica con las FOTOS como prueba principal qué se vende exactamente. Un elemento por producto "
+        "distinto; el mismo objeto visto en varias fotos cuenta UNA sola vez. Una caja vacía es «embalaje», no el juego ni "
+        "la consola. Los mandos acoplados a la consola son parte de ella. Juegos de la pantalla o instalados son "
+        "«digital»; lo que es fondo o no forma parte de la venta es «excluida». Si el texto contradice las fotos, describe "
+        "lo que se ve y anótalo en «uncertainty». No inventes artículos, títulos, códigos ni regiones que no consten. "
+        "Autenticidad solo si se puede verificar en las fotos; si no, «no_verificable». Si las fotos no permiten "
+        "identificar, evaluable=false y confidence=«baja».\n"
+        f"{ITEM_FORMAT}\n"
         f"Responde SOLO un JSON válido con estas claves exactas: {{{keys}}}"
     )
 
 
 def prompt_sha(prompt_template_case=None):
     return hashlib.sha256(build_prompt(prompt_template_case or {"title": "", "description": ""}).encode()).hexdigest()
+
+
+def _item_errors(it):
+    if not isinstance(it, dict):
+        return ["items:formato"]
+    errs = []
+    for k, typ in ITEM_REQUIRED.items():
+        if k not in it:
+            errs.append(f"items:falta:{k}")
+        elif not isinstance(it[k], typ) or (typ is int and (isinstance(it[k], bool) or it[k] < 1)):
+            errs.append(f"items:tipo:{k}")
+    for k, typ in ITEM_OPTIONAL.items():
+        if k in it and not isinstance(it[k], typ):
+            errs.append(f"items:tipo:{k}")
+    for k, allowed in ITEM_ENUMS.items():
+        if isinstance(it.get(k), str) and it[k] not in allowed:
+            errs.append(f"items:valor:{k}")
+    return errs
 
 
 def validate_output(out):
@@ -133,10 +184,8 @@ def validate_output(out):
             errs.append(f"tipo:{k}")
         elif k in ENUMS and out[k] not in ENUMS[k]:
             errs.append(f"valor:{k}")
-    for it in out.get("items") or [] if isinstance(out.get("items"), list) else []:
-        if not (isinstance(it, dict) and isinstance(it.get("name"), str)):
-            errs.append("items:formato")
-            break
+    if isinstance(out.get("items"), list):
+        errs.extend(sorted({e for it in out["items"] for e in _item_errors(it)}))
     return errs
 
 
@@ -189,11 +238,13 @@ def _image_tokens(model, dim):
     return math.ceil(dim * dim * 0.75 / (28 * 28) * 1.25) + 16
 
 
+def _is_thinking(model):
+    return CANDIDATES.get(model, {}).get("provider") == "gemini" and "lite" not in model
+
+
 def _output_cap(model):
     import core_engine as ce
-    if CANDIDATES.get(model, {}).get("provider") == "gemini" and "lite" not in model:
-        return ce.GEMINI_NON_LITE_MAX_OUTPUT_TOKENS
-    return 500
+    return ce.VISION_EVAL_THINKING_OUTPUT_TOKENS if _is_thinking(model) else ce.VISION_EVAL_MAX_OUTPUT_TOKENS
 
 
 def call_bound_usd(model, cfg, prompt_chars=2200, at=None, typical=False):
@@ -202,7 +253,7 @@ def call_bound_usd(model, cfg, prompt_chars=2200, at=None, typical=False):
     provider = CANDIDATES.get(model, {}).get("provider") or acct.provider_of(model)
     t_in = math.ceil(prompt_chars / PROMPT_CHARS_PER_TOKEN) + cfg["photos"] * _image_tokens(model, cfg["dim"])
     if typical:
-        t_out = TYPICAL_OUTPUT_TOKENS["thinking" if _output_cap(model) > 500 else "lite"]
+        t_out = TYPICAL_OUTPUT_TOKENS["thinking" if _is_thinking(model) else "lite"]
     else:
         t_out = _output_cap(model)
     tariff, _priced, _why = acct.resolve_tariff(provider, model, None, at)
@@ -378,7 +429,8 @@ def _simulated_output(case, model, cfg):
     """Salida simulada determinista (para probar el circuito y las métricas): NUNCA cuenta como resultado real."""
     h = int(hashlib.sha256(f"{case['case_id']}|{model}|{cfg['name']}".encode()).hexdigest(), 16)
     title = str(case.get("title") or "")
-    return {"main_product_present": h % 5 != 0, "product": title[:40], "variant": "", "items": [{"name": title[:40], "qty": 1}],
+    item = {"name": title[:40], "category": "otro", "qty": 1, "inclusion": "desconocida", "photos": [1]}
+    return {"main_product_present": h % 5 != 0, "product": title[:40], "variant": "", "items": [item],
             "authenticity": "no_verificable", "condition": "ok", "confidence": ("alta", "media", "baja")[h % 3],
             "evaluable": h % 7 != 0, "notes": "simulado"}
 
@@ -398,6 +450,18 @@ def _run_spent(conn, run_short):
     return float(row[0] or 0) + float(pend[0] or 0)
 
 
+def _provider_of(model):
+    return CANDIDATES.get(model, {}).get("provider") or ("openrouter" if "/" in model else "gemini")
+
+
+def openrouter_options(model):
+    """Restricciones y proveedor que viajan en la petición a OpenRouter."""
+    provider = dict(OPENROUTER_PRIVACY)
+    if CANDIDATES.get(model, {}).get("upstream"):
+        provider["only"] = [CANDIDATES[model]["upstream"]]
+    return {"openrouter_provider": provider, "openrouter_reasoning": dict(OPENROUTER_REASONING)}
+
+
 def run(args):
     live = bool(args.live)
     if live:
@@ -410,6 +474,9 @@ def run(args):
     models = args.models or (ROUND1_MODELS if args.round == 1 else [])
     if not models:
         raise SystemExit("La ronda 2 exige --models con los finalistas.")
+    excluded = [f"{m}: {CANDIDATES[m]['excluded']}" for m in models if CANDIDATES.get(m, {}).get("excluded")]
+    if excluded:
+        raise SystemExit("Candidato excluido (no se relajan las restricciones): " + "; ".join(excluded))
     unknown = [m for m in models if m not in CANDIDATES]
     if unknown and not args.allow_model:
         raise SystemExit(f"Modelos fuera de la lista de candidatos: {unknown} (usa --allow-model si es a propósito)")
@@ -429,7 +496,9 @@ def run(args):
                 "configs": configs, "prompt_version": EVAL_PROMPT_VERSION, "prompt_sha": prompt_sha(),
                 "cases_file": os.path.abspath(args.cases_file), "cases_sha256": _file_sha(args.cases_file),
                 "n_cases": len(cases), "code_version": _code_version(), "max_usd": args.max_usd,
-                "temperature": 0.0, "cache": "off", "fallbacks": "ninguno (strict_models)"}
+                "temperature": 0.0, "cache": "off", "fallbacks": "ninguno (strict_models)",
+                "openrouter": {m: openrouter_options(m) for m in models if _provider_of(m) == "openrouter"},
+                "max_output_tokens": {m: _output_cap(m) for m in models}}
         with open(run_path, "w", encoding="utf-8") as fh:
             json.dump(info, fh, ensure_ascii=False, indent=1)
     if info["cases_sha256"] != _file_sha(args.cases_file):
@@ -469,7 +538,7 @@ def run(args):
                 _append(res_path, row)
                 continue
             prompt = build_prompt(dict(case, _n_images=len(images)))
-            provider = CANDIDATES.get(model, {}).get("provider") or ("openrouter" if "/" in model else "gemini")
+            provider = _provider_of(model)
             seq += 1
             rid = f"ve{run_short}-{seq:05d}-{uuid.uuid4().hex[:4]}"  # único aunque se repita un error
             row = {"key": key, "run_id": run_id, "case_id": case["case_id"], "category": case.get("category"),
@@ -492,8 +561,10 @@ def run(args):
                     prompt=prompt, images_b64=images,
                     candidate_models=[model] if provider == "gemini" else [],
                     openrouter_models=[model] if provider == "openrouter" else [],
-                    max_tokens=500, temperature=0.0, conn=conn, platform=PLATFORM, radar_id=case.get("radar_id") or "",
-                    call_type=CALL_TYPE, timeout=12, deadline_s=30, enforce_budget=True, schema_defaults=None,
+                    max_tokens=ce.VISION_EVAL_MAX_OUTPUT_TOKENS, temperature=0.0, conn=conn, platform=PLATFORM,
+                    radar_id=case.get("radar_id") or "", call_type=CALL_TYPE,
+                    timeout=ce.VISION_EVAL_ATTEMPT_TIMEOUT_S, deadline_s=60, enforce_budget=True, schema_defaults=None,
+                    **(openrouter_options(model) if provider == "openrouter" else {}),
                     item_key=f"EVAL:{run_id}:{case['case_id']}", cache_mode="off", strict_models=True,
                     request_id=rid, meta=meta)
             except ce.BudgetExceededError as e:
@@ -517,6 +588,10 @@ def run(args):
             _append(res_path, row)
             if status == "budget":
                 stop_reason = "tope global de IA (diario o mensual)"
+                break
+            pinned = CANDIDATES.get(model, {}).get("upstream")
+            if pinned and row.get("upstream_provider") and row["upstream_provider"].lower() != pinned:
+                stop_reason = f"respondió {row['upstream_provider']} en lugar de {pinned}: revisar antes de seguir"
                 break
     finally:
         if conn is not None:
@@ -552,23 +627,142 @@ def _tok_sim(a, b):
     return len(ta & tb) / len(ta | tb) if ta and tb else 0.0
 
 
+_NAME_STOP = {"de", "del", "con", "para", "y", "el", "la", "los", "las", "the", "of", "original", "fisico", "juego",
+              "edicion", "declarado", "declarada", "incluido", "incluida", "negro", "negra", "blanco", "blanca", "azul",
+              "rojo", "roja", "gris", "consola"}
+_VARIANT_TOKENS = {"lite", "oled", "xl", "micro", "slim", "pro", "new", "2ds", "3ds"}
+_VARIANT_FIELDS = ("variant", "model", "revision", "color", "edition", "region", "platform")
+
+
+def _category(it):
+    return it.get("category") or it.get("type") or None
+
+
+def _name_tokens(name):
+    text = _n(re.sub(r"\([^)]*\)", " ", str(name or ""))).replace("joy con", "joycon")
+    return set(text.split()) - _NAME_STOP or set(_n(name).split())
+
+
+def item_similarity(p, t):
+    """0-1. Números distintos (Splatoon 2/3, Mario Kart 7/8) nunca emparejan; en consolas, accesorios y embalajes de la
+    misma categoría basta que un nombre contenga al otro."""
+    names = [t.get("name")] + list(t.get("aliases") or ())
+    best = 0.0
+    a = _name_tokens(p.get("name"))
+    for name in names:
+        b = _name_tokens(name)
+        if not a or not b:
+            continue
+        na, nb = {x for x in a if x.isdigit()}, {x for x in b if x.isdigit()}
+        if na and nb and na != nb:
+            continue
+        s = len(a & b) / len(a | b)
+        same_cat = _category(p) == _category(t) and _category(t) in ("consola", "accesorio", "embalaje")
+        if same_cat and (a <= b or b <= a):
+            s = max(s, 0.6)
+        best = max(best, s)
+    return best
+
+
 def match_items(pred, truth, thr=0.5):
-    """Emparejamiento voraz por similitud de nombre: (pares, inventados, omitidos)."""
-    pairs, used = [], set()
-    for t in truth:
-        best, best_s = None, thr
-        for i, p in enumerate(pred):
-            if i in used:
-                continue
-            s = 1.0 if _same(p.get("name"), t.get("name"), t.get("aliases") or ()) else _tok_sim(p.get("name"), t.get("name"))
-            if s >= best_s:
-                best, best_s = i, s
-        if best is not None:
-            used.add(best)
-            pairs.append((pred[best], t))
-    invented = [p for i, p in enumerate(pred) if i not in used]
-    omitted = [t for t in truth if not any(t is pt for _pp, pt in pairs)]
-    return pairs, invented, omitted
+    """Emparejamiento voraz, de la pareja más parecida a la menos: (pares, inventados, omitidos)."""
+    scored = sorted(((item_similarity(p, t), -i, -j) for i, p in enumerate(pred) for j, t in enumerate(truth)),
+                    reverse=True)
+    used_p, used_t, pairs = set(), set(), []
+    for s, i, j in scored:
+        i, j = -i, -j
+        if s >= thr and i not in used_p and j not in used_t:
+            used_p.add(i)
+            used_t.add(j)
+            pairs.append((pred[i], truth[j]))
+    return (pairs, [p for i, p in enumerate(pred) if i not in used_p],
+            [t for j, t in enumerate(truth) if j not in used_t])
+
+
+def _inclusion_group(value):
+    return {"confirmada": "si", "probable": "si", "excluida": "no", "desconocida": "?"}.get(value)
+
+
+def _title_incomplete(p, t):
+    """Un juego nombrado solo por una parte de su título (la saga) no está identificado."""
+    a, b = _name_tokens(p.get("name")), _name_tokens(t.get("name"))
+    return _category(t) == "juego" and bool(a) and a < b
+
+
+def _variant_wrong(p, t):
+    a, b = _name_tokens(p.get("name")) & _VARIANT_TOKENS, _name_tokens(t.get("name")) & _VARIANT_TOKENS
+    if a - b and b - a:
+        return True
+    for k in _VARIANT_FIELDS:
+        va, vb = _n(p.get(k)), _n(t.get(k))
+        if va and vb and va not in vb and vb not in va:
+            return True
+    return False
+
+
+def score_items(pred, truth, partial):
+    """Contadores y detalle del inventario de UN caso. `partial`: la referencia declara que no está completo, así que
+    lo que sobre no se puede juzgar (no cuenta como inventado ni entra en la precisión)."""
+    m, detail, qty = collections.Counter(), collections.defaultdict(list), []
+    incomplete_truth, candidates = [], []
+    for p in pred:
+        t = next((t for t in truth if _title_incomplete(p, t)
+                  and not any(item_similarity(o, t) == 1.0 for o in pred)), None)
+        if t is not None and not any(t is x for x in incomplete_truth):
+            incomplete_truth.append(t)
+            m["items_title_incomplete"] += 1
+            detail["title_incomplete"].append(f"{p.get('name')} → {t.get('name')}")
+        else:
+            candidates.append(p)
+    pairs, extra, _left = match_items(candidates, [t for t in truth if not any(t is x for x in incomplete_truth)])
+    hit = []
+    for p, t in pairs:
+        p_in, t_in = p.get("inclusion") != "excluida", t.get("inclusion") != "excluida"
+        want = _inclusion_group(t.get("inclusion"))
+        if (want and _inclusion_group(p.get("inclusion")) not in (None, want)) or (t_in and not p_in):
+            m["inclusion_wrong"] += 1
+            detail["inclusion_wrong"].append(t.get("name"))
+        if not (p_in and t_in):
+            continue
+        hit.append(t)
+        try:
+            qty.append(abs(int(p.get("qty") or 1) - int(t.get("qty") or 1)))
+        except (TypeError, ValueError):
+            qty.append(None)
+        if _category(p) and _category(t) and _category(p) != _category(t):
+            m["category_confused"] += 1
+            detail["category_confused"].append(f"{t.get('name')}: {_category(t)} → {_category(p)}")
+        if _variant_wrong(p, t):
+            m["variant_wrong"] += 1
+            detail["variant_wrong"].append(f"{p.get('name')} ≠ {t.get('name')}")
+    expected = [t for t in truth if t.get("inclusion") != "excluida"]
+    omitted = [t for t in expected if not any(t is h for h in hit)]
+    invented, duplicated = [], 0
+    for p in (p for p in extra if p.get("inclusion") != "excluida"):
+        if any(_category(p) == _category(o) and item_similarity(p, o) >= 0.8 for o, _t in pairs):
+            duplicated += 1
+            detail["duplicated"].append(p.get("name"))
+        else:
+            invented.append(p)
+    m["items_true"] += len(expected)
+    m["items_matched"] += len(hit)
+    m["items_omitted"] += len(omitted)
+    m["items_duplicated"] += duplicated
+    detail["omitted"] += [t.get("name") for t in omitted]
+    detail["unmatched_predicted"] += [p.get("name") for p in invented]
+    if partial:
+        m["items_unjudged"] += len(invented)
+    else:
+        m["items_invented"] += len(invented)
+        m["precision_num"] += len(hit)
+        m["precision_den"] += len(hit) + len(invented) + duplicated
+    return m, qty, {k: v for k, v in detail.items() if v}
+
+
+def _flags_doubt(out_):
+    return (out_.get("confidence") != "alta" or out_.get("evaluable") is False
+            or any(isinstance(i, dict) and (i.get("uncertainty") or i.get("inclusion") == "desconocida")
+                   for i in out_.get("items") or []))
 
 
 def _pct(vals, q):
@@ -580,7 +774,8 @@ def _pct(vals, q):
     return round(vals[lo] + (vals[hi] - vals[lo]) * (k - lo), 1)
 
 
-def score_rows(rows, cases):
+def score_rows(rows, cases, ref="human"):
+    """Métricas contra UNA fuente de referencia (`human`, `buyer` o `assistant_draft`), sin mezclarlas."""
     by_case = {str(c["case_id"]): c for c in cases}
     groups = collections.defaultdict(list)
     for r in rows:
@@ -588,7 +783,7 @@ def score_rows(rows, cases):
     out = []
     for (model, cfg), rs in sorted(groups.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
         m = collections.Counter()
-        qty_err, econ, lat, usd = [], [], [], 0.0
+        qty_err, econ, lat, usd, details = [], [], [], 0.0, []
         for r in rs:
             usd += float(r.get("usd") or 0)
             m["analyses"] += 1
@@ -598,7 +793,7 @@ def score_rows(rows, cases):
             ok_att = [a.get("latency_ms") for a in (r.get("attempts") or []) if a.get("outcome") == "ok"]
             lat.extend(ok_att or ([r.get("wall_ms")] if r.get("status") == "ok" and not r.get("simulated") else []))
             case = by_case.get(str(r.get("case_id")))
-            human = (case or {}).get("human")
+            human = (case or {}).get(ref)
             out_ = r.get("output") if r.get("status") == "ok" else None
             if out_ is not None and r.get("schema_errors"):
                 m["schema_invalid"] += 1
@@ -607,7 +802,11 @@ def score_rows(rows, cases):
             if not human:
                 m["no_reference"] += 1
                 continue
-            if human.get("evaluable") is False:
+            not_evaluable = human.get("evaluable") in (False, "no")
+            if out_ is not None and (not_evaluable or human.get("variant_unknown") or human.get("items_unknown")):
+                m["doubt_expected"] += 1
+                m["doubt_flagged"] += _flags_doubt(out_)
+            if not_evaluable:
                 m["human_not_evaluable"] += 1
                 continue
             m["with_reference"] += 1
@@ -627,20 +826,11 @@ def score_rows(rows, cases):
             m["product_ok"] += prod_ok
             m["product_variant_ok"] += var_ok
             pred_items = [i for i in (out_.get("items") or []) if isinstance(i, dict)]
-            if human.get("items_unknown"):
-                pred_items = []
-            pairs, invented, omitted = match_items(pred_items, [] if human.get("items_unknown")
-                                                   else human.get("items") or [])
-            m["items_pred"] += len(pred_items)
-            m["items_true"] += 0 if human.get("items_unknown") else len(human.get("items") or [])
-            m["items_matched"] += len(pairs)
-            m["items_invented"] += len(invented)
-            m["items_omitted"] += len(omitted)
-            for p, t in pairs:
-                try:
-                    qty_err.append(abs(int(p.get("qty") or 1) - int(t.get("qty") or 1)))
-                except (TypeError, ValueError):
-                    qty_err.append(None)
+            counts, qty, detail = score_items(pred_items, human.get("items") or [], bool(human.get("items_unknown")))
+            m.update(counts)
+            qty_err.extend(qty)
+            if detail:
+                details.append(dict(detail, case_id=r.get("case_id")))
             if human.get("authenticity") in ("original", "falsa"):
                 m["auth_evaluable"] += 1
                 m["auth_ok"] += (out_.get("authenticity") == "original") == (human["authenticity"] == "original")
@@ -656,10 +846,13 @@ def score_rows(rows, cases):
             "model": model, "config": cfg, "simulated": any(r.get("simulated") for r in rs), **dict(m),
             "product_acc": round(m["product_ok"] / m["with_product"], 3) if m["with_product"] else None,
             "product_variant_acc": round(m["product_variant_ok"] / m["with_variant"], 3) if m["with_variant"] else None,
-            "items_precision": round(m["items_matched"] / m["items_pred"], 3) if m["items_pred"] else None,
+            "items_precision": round(m["precision_num"] / m["precision_den"], 3) if m["precision_den"] else None,
             "items_recall": round(m["items_matched"] / m["items_true"], 3) if m["items_true"] else None,
             "qty_mae": round(sum(q for q in qty_err if q is not None) / len([q for q in qty_err if q is not None]), 3)
             if any(q is not None for q in qty_err) else None,
+            "qty_exact": round(sum(q == 0 for q in qty_err) / len(qty_err), 3) if qty_err else None,
+            "doubt_recall": round(m["doubt_flagged"] / m["doubt_expected"], 3) if m["doubt_expected"] else None,
+            "detail": details,
             "auth_acc": round(m["auth_ok"] / m["auth_evaluable"], 3) if m["auth_evaluable"] else None,
             "econ_mae_eur": round(sum(econ) / len(econ), 2) if econ else None,
             "usd_total": round(usd, 6),
@@ -670,23 +863,126 @@ def score_rows(rows, cases):
     return out
 
 
+REFERENCE_BLOCKS = (
+    ("human", "CONTRA REFERENCIAS HUMANAS VERIFICADAS"),
+    ("buyer", "INFORMATIVO: contra lo dicho por el comprador (sin verificar tras la entrega)"),
+    ("assistant_draft", "EXPLORATORIO: contra propuestas de ChatGPT SIN VERIFICAR (no sirve para elegir modelo)"),
+)
+
+
 def score(args):
     info = json.load(open(os.path.join(args.out, "run.json"), encoding="utf-8"))
     rows = list(_read_results(os.path.join(args.out, "results.jsonl")).values())
     cases = load_cases(args.cases_file or info["cases_file"])
-    res = score_rows(rows, cases)
+    res = {ref: score_rows(rows, cases, ref) for ref, _title in REFERENCE_BLOCKS}
     with open(os.path.join(args.out, "score.json"), "w", encoding="utf-8") as fh:
-        json.dump({"run": info, "metrics": res}, fh, ensure_ascii=False, indent=1)
+        json.dump(dict(res, run=info), fh, ensure_ascii=False, indent=1)
     if info["mode"] != "live":
         print("AVISO: ejecución SIMULADA: las cifras solo prueban el circuito, no miden ningún modelo.")
-    print(f"Ejecución {info['run_id']} · {len(rows)} análisis · verdad = referencia humana (sin acuerdo entre modelos)")
-    for r in res:
-        print(f"  {r['model']:26s} {r['config']:14s} ref={r.get('with_reference', 0):3d} prod={r['product_acc']} "
-              f"var={r['product_variant_acc']} inv P/R={r['items_precision']}/{r['items_recall']} "
-              f"cant={r['qty_mae']} auth={r['auth_acc']} €={r['econ_mae_eur']} $/acierto={r['usd_per_correct_id']} "
-              f"p50/p95={r['latency_p50_ms']}/{r['latency_p95_ms']} ms json✗={r['invalid_json']} trunc={r['truncated']} "
-              f"dudas={r.get('uncertain', 0)} sin_ref={r.get('no_reference', 0)}")
+    print(f"Ejecución {info['run_id']} · {len(rows)} análisis · sin acuerdo entre modelos como verdad")
+    for ref, title in REFERENCE_BLOCKS:
+        n = sum(1 for c in cases if c.get(ref))
+        print(f"\n== {title} · {n} casos")
+        if not n:
+            print("  (ningún caso con esta referencia: no hay métricas)")
+            continue
+        for r in res[ref]:
+            print(f"  {r['model']:24s} {r['config']:13s} ref={r.get('with_reference', 0):2d} prod={r['product_acc']} "
+                  f"art P/R={r['items_precision']}/{r['items_recall']} omit={r.get('items_omitted', 0)} "
+                  f"inv={r.get('items_invented', 0)} dup={r.get('items_duplicated', 0)} "
+                  f"saga={r.get('items_title_incomplete', 0)} cant={r['qty_exact']} incl✗={r.get('inclusion_wrong', 0)} "
+                  f"cat✗={r.get('category_confused', 0)} var✗={r.get('variant_wrong', 0)} duda={r['doubt_recall']} "
+                  f"$={r['usd_total']} p50/p95={r['latency_p50_ms']}/{r['latency_p95_ms']} ms "
+                  f"json✗={r['invalid_json']} trunc={r['truncated']}")
     return res
+
+
+# ==================== PILOTO (casos fuera de Git) ====================
+
+def _assistant_reference(draft):
+    """Propuesta del visor → misma forma que una referencia (sin convertirla en humana)."""
+    items = [{"name": i.get("name"), "qty": i.get("qty"), "category": i.get("type")} for i in draft.get("items") or []]
+    out = {k: draft.get(k) for k in ("product", "variant", "variant_unknown", "items_unknown", "authenticity",
+                                     "condition", "confidence", "notes")}
+    out.update(evaluable=draft.get("evaluable") not in (False, "no"), items=items)
+    return out
+
+
+def _copy_photo(src, dst, boxes):
+    """Copia sin metadatos y con las zonas indicadas (fracciones 0-1) tapadas."""
+    from PIL import Image, ImageDraw
+    with Image.open(src) as im:
+        clean = Image.new("RGB", im.size)
+        clean.paste(im.convert("RGB"))
+    for x0, y0, x1, y1 in boxes:
+        w, h = clean.size
+        ImageDraw.Draw(clean).rectangle([int(w * x0), int(h * y0), int(w * x1), int(h * y1)], fill=(0, 0, 0))
+    clean.save(dst, format="JPEG", quality=95)
+    os.chmod(dst, 0o600)
+
+
+def pilot(args):
+    """Casos del piloto a partir de la muestra de 5B.1. `spec`: {"cases": [...], "redact": {caso: {nº foto: [cajas]}},
+    "exclude_photos": {caso: [nº]}, "buyer_cases": [...], "observations": {caso: texto}}."""
+    from text_rules import anonymize_listing_text
+    with open(args.spec, encoding="utf-8") as fh:
+        spec = json.load(fh)
+    sample = {c["case_id"]: c for c in load_cases(os.path.join(args.sample, "casos_vision.jsonl"))}
+    with open(args.drafts, encoding="utf-8") as fh:
+        drafts = json.load(fh)["store"]["vision"]
+    human, unsigned = {}, []
+    if args.human:
+        for c in load_cases(args.human):
+            ref = c.get("human")
+            if ref and str(ref.get("labeler") or "").strip():
+                human[c["case_id"]] = ref
+            elif ref:
+                unsigned.append(c["case_id"])  # sin firma no se puede saber que la puso una persona
+    os.makedirs(os.path.join(args.out, "fotos"), exist_ok=True)
+    os.chmod(args.out, 0o700)
+    os.chmod(os.path.join(args.out, "fotos"), 0o700)
+    cases, manifest = [], []
+    for cid in spec["cases"]:
+        src = sample[cid]
+        case = {k: src.get(k) for k in ("case_id", "stratum", "category", "radar_kind", "radar_id", "platform", "price")}
+        case["title"] = anonymize_listing_text(src.get("title") or "")
+        case["description"] = anonymize_listing_text(src.get("description") or "")
+        redacted, photos = [], []
+        for n, rel in enumerate(src.get("photos") or [], 1):
+            if n in spec.get("exclude_photos", {}).get(cid, []):
+                continue
+            boxes = spec.get("redact", {}).get(cid, {}).get(str(n), [])
+            name = f"fotos/{cid}_{n}.jpg"
+            _copy_photo(os.path.join(args.sample, rel), os.path.join(args.out, name), boxes)
+            photos.append(name)
+            redacted += [n] if boxes else []
+        draft = drafts.get(cid, {}).get("draft")
+        proposal = _assistant_reference(draft) if draft else None
+        from_buyer = cid in spec.get("buyer_cases", [])
+        case.update(photos=photos, human=human.get(cid), buyer=proposal if from_buyer else None,
+                    assistant_draft=None if from_buyer else proposal)
+        status = ("humana" if case["human"] else "comprador_sin_verificar" if case["buyer"]
+                  else "propuesta_sin_verificar" if case["assistant_draft"] else "sin_referencia")
+        cases.append(case)
+        manifest.append({"case_id": cid, "stratum": case["stratum"], "platform": case["platform"], "photos": len(photos),
+                         "redacted_photos": redacted, "reference": status,
+                         "partial_inventory": bool(proposal and proposal["items_unknown"]),
+                         "proposal_items": len(proposal["items"]) if proposal else 0,
+                         "observation": spec.get("observations", {}).get(cid, "")})
+    path = os.path.join(args.out, "casos_piloto.jsonl")
+    with open(path, "w", encoding="utf-8") as fh:
+        for c in cases:
+            fh.write(json.dumps(c, ensure_ascii=False) + "\n")
+    os.chmod(path, 0o600)
+    report = {"cases": len(cases), "photos": sum(m["photos"] for m in manifest),
+              "references": dict(collections.Counter(m["reference"] for m in manifest)),
+              "unsigned_human_ignored": unsigned, "cases_sha256": _file_sha(path), "selection": manifest}
+    with open(os.path.join(args.out, "manifest.json"), "w", encoding="utf-8") as fh:
+        json.dump(report, fh, ensure_ascii=False, indent=1)
+    os.chmod(os.path.join(args.out, "manifest.json"), 0o600)
+    print(f"{report['cases']} casos, {report['photos']} fotos en {args.out} · referencias: {report['references']}"
+          + (f" · referencias sin firma ignoradas: {unsigned}" if unsigned else ""))
+    return report
 
 
 # ==================== INVENTARIO (solo lectura, sin descargas) ====================
@@ -756,11 +1052,12 @@ def inventory(args):
 
 def candidates(_args):
     import ai_accounting as acct
-    print(f"Candidatos (verificados el 11/12/2026) · prompt {EVAL_PROMPT_VERSION}")
+    print(f"Candidatos (verificados el 12/12/2026) · prompt {EVAL_PROMPT_VERSION}")
     for m, c in CANDIDATES.items():
         t = acct.lookup_tariff(c["provider"], m)
         rate = f"{t.input_usd_mtok}/{t.output_usd_mtok} $/M" if t else "SIN TARIFA (cota máxima)"
-        print(f"  {m:24s} {c['provider']:10s} imagen={c['image']} json={c['json']:38s} {rate} · {c['note']}")
+        state = f"EXCLUIDO: {c['excluded']}" if c.get("excluded") else c.get("upstream") or "directo"
+        print(f"  {m:24s} {c['provider']:10s} imagen={c['image']} json={c['json']} · {rate} · {state} · {c['note']}")
 
 
 def plan_cmd(args):
@@ -794,6 +1091,12 @@ def main(argv=None):
     i.add_argument("--kits", nargs="*", default=["kits"])
     i.add_argument("--emit-candidates")
     sub.add_parser("candidates")
+    q = sub.add_parser("pilot")
+    q.add_argument("--sample", required=True, help="carpeta de la muestra (casos_vision.jsonl y fotos/)")
+    q.add_argument("--drafts", required=True, help="progreso del visor con las propuestas")
+    q.add_argument("--spec", required=True, help="selección, tapados y observaciones (fuera de Git)")
+    q.add_argument("--human", default=None, help="referencias_vision.jsonl exportado; solo cuentan las firmadas")
+    q.add_argument("--out", required=True)
     p = sub.add_parser("plan")
     p.add_argument("--round", type=int, choices=(1, 2), default=1)
     p.add_argument("--cases", type=int, default=50)
@@ -819,7 +1122,8 @@ def main(argv=None):
     s.add_argument("--out", required=True)
     s.add_argument("--cases-file", default=None)
     args = ap.parse_args(argv)
-    return {"inventory": inventory, "candidates": candidates, "plan": plan_cmd, "run": run, "score": score}[args.cmd](args)
+    return {"inventory": inventory, "candidates": candidates, "pilot": pilot, "plan": plan_cmd, "run": run,
+            "score": score}[args.cmd](args)
 
 
 if __name__ == "__main__":

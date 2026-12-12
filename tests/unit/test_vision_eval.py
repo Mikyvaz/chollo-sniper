@@ -90,6 +90,7 @@ class _Live(_Run):
         ce.init_db(self.conn)
         self.addCleanup(self.conn.close)
         self.calls = []
+        self.upstream = "Featherless"
         patch = mock.patch.object(ce, "DB_PATH", os.path.join(self.dir, "s.db"))  # registro de gasto del experimento
         patch.start()
         self.addCleanup(patch.stop)
@@ -98,7 +99,7 @@ class _Live(_Run):
         self.calls.append(kw)
         model = (kw["candidate_models"] or kw["openrouter_models"])[0]
         kw["meta"].update(model_used=model, provider_used="openrouter" if "/" in model else "gemini",
-                          model_resolved=model + "-001", upstream_provider="Alibaba" if "/" in model else None)
+                          model_resolved=model + "-001", upstream_provider=self.upstream if "/" in model else None)
         return {"main_product_present": True, "product": "Nintendo Switch Lite", "variant": "turquesa",
                 "items": [{"name": "Nintendo Switch Lite", "qty": 1}], "authenticity": "no_verificable",
                 "condition": "ok", "confidence": "alta", "evaluable": True, "notes": ""}
@@ -138,7 +139,7 @@ class TestLiveGating(_Live):
         return self.live("--max-usd", "0.5", "--approve", run_id, *extra, **kw), run_id
 
     def test_live_uses_strict_gateway_without_cache_or_fallbacks(self):
-        _info, run_id = self._approved("--models", "gemini-3.5-flash-lite", "qwen/qwen3.7-flash")
+        _info, run_id = self._approved("--models", "gemini-3.5-flash-lite", "qwen/qwen3.8-flash")
         self.assertEqual(len(self.calls), 4)
         for kw in self.calls:
             self.assertTrue(kw["strict_models"])
@@ -150,13 +151,18 @@ class TestLiveGating(_Live):
             self.assertEqual(len(kw["candidate_models"]) + len(kw["openrouter_models"]), 1)
             self.assertEqual(len(kw["images_b64"]), 3)
         qwen = [kw for kw in self.calls if kw["openrouter_models"]]
-        self.assertEqual([kw["openrouter_models"] for kw in qwen], [["qwen/qwen3.7-flash"]] * 2)
+        self.assertEqual([kw["openrouter_models"] for kw in qwen], [["qwen/qwen3.8-flash"]] * 2)
+        for kw in qwen:
+            self.assertEqual(kw["openrouter_provider"], {"data_collection": "deny", "zdr": True,
+                                                         "allow_fallbacks": False, "only": ["featherless"]})
+            self.assertEqual(kw["openrouter_reasoning"], {"enabled": False})
+        self.assertTrue(all("openrouter_provider" not in kw for kw in self.calls if kw["candidate_models"]))
         self.assertTrue(all(kw["candidate_models"] == [] for kw in qwen))
         rows = self.results()
         self.assertTrue(all(r["status"] == "ok" and not r["substitution"] and not r["simulated"] for r in rows))
-        self.assertEqual({r["model_resolved"] for r in rows}, {"gemini-3.5-flash-lite-001", "qwen/qwen3.7-flash-001"})
+        self.assertEqual({r["model_resolved"] for r in rows}, {"gemini-3.5-flash-lite-001", "qwen/qwen3.8-flash-001"})
         self.assertEqual({(r["model_used"], r["upstream_provider"]) for r in rows},
-                         {("gemini-3.5-flash-lite", None), ("qwen/qwen3.7-flash", "Alibaba")})
+                         {("gemini-3.5-flash-lite", None), ("qwen/qwen3.8-flash", "Featherless")})
         self.assertEqual(len({r["request_id"] for r in rows}), 4)
         # el mismo prompt e imágenes para los dos modelos
         self.assertEqual(len({(r["case_id"], r["prompt_sha"], tuple(r["image_sha256"])) for r in rows}), 2)
@@ -241,7 +247,7 @@ class TestExperimentCap(_Live):
     def test_real_gateway_with_timeouts_and_retries_never_exceeds_cap(self):
         """Gateway real y HTTP doble: cada intento sin uso se carga por su cota; repetir errores no pasa del tope."""
         self.write_cases([_case(f"c{i:02d}") for i in range(12)])
-        cap, posts = 0.01, []
+        cap, posts = 0.03, []
 
         def post(*a, **k):
             posts.append(1)
@@ -254,7 +260,7 @@ class TestExperimentCap(_Live):
                 mock.patch.object(ce, "GEMINI_API_KEY", "x"), \
                 mock.patch.object(ce._MODEL_BREAKER, "allow", return_value=True), \
                 mock.patch.object(ce._AI_HTTP_SESSION, "post", side_effect=post):
-            base = self.args("--live", "--max-usd", "0.01", "--models", "gemini-3.5-flash-lite", "--retry-errors")
+            base = self.args("--live", "--max-usd", "0.03", "--models", "gemini-3.5-flash-lite", "--retry-errors")
             with self.assertRaises(SystemExit):
                 ve.main(base)
             run_id = json.load(open(os.path.join(self.out, "run.json"), encoding="utf-8"))["run_id"]
@@ -284,11 +290,12 @@ class TestPlanAndSchema(unittest.TestCase):
         for m, c in ve.CANDIDATES.items():
             self.assertIsNotNone(acct.lookup_tariff(c["provider"], m, "2026-12-11"), m)
         p = ve.plan_round(ve.ROUND1_MODELS, ve.ROUND1_CONFIGS, 50)
-        self.assertEqual(p["analyses"], 200)
+        self.assertEqual(ve.ROUND1_MODELS, ["gemini-3.5-flash-lite", "gemini-3.8-flash", "qwen/qwen3.8-flash"])
+        self.assertEqual(p["analyses"], 150)
         self.assertGreater(p["usd_max"], p["usd_typical"])
         per = {r["model"]: r["usd_max_per_call"] for r in p["rows"]}
         self.assertGreater(per["gemini-3.8-flash"], per["gemini-3.5-flash-lite"])
-        self.assertGreater(per["gemini-3.5-flash-lite"], per["qwen/qwen3.7-flash"])
+        self.assertGreater(per["gemini-3.5-flash-lite"], per["qwen/qwen3.8-flash"])
         p2 = ve.plan_round(["qwen/qwen3.8-flash"], ve.ROUND2_CONFIGS, 30, hires_cases=10)
         self.assertEqual(p2["analyses"], 5 * 30 + 10)
         jan = ve.plan_round(["gemini-3.8-flash"], ve.ROUND1_CONFIGS, 10, at="2027-01-02")
@@ -296,12 +303,17 @@ class TestPlanAndSchema(unittest.TestCase):
         self.assertGreater(jan["usd_max"], dec["usd_max"])  # tarifa doble desde el 01/01/2027
 
     def test_validate_output_and_prompt_is_model_independent(self):
-        good = {"main_product_present": True, "product": "PSP", "variant": "3004", "items": [{"name": "PSP", "qty": 1}],
+        good = {"main_product_present": True, "product": "PSP", "variant": "3004",
+                "items": [{"name": "PSP", "category": "consola", "qty": 1, "inclusion": "confirmada", "photos": [1]}],
                 "authenticity": "original", "condition": "ok", "confidence": "media", "evaluable": True, "notes": ""}
         self.assertEqual(ve.validate_output(good), [])
         self.assertIn("valor:authenticity", ve.validate_output(dict(good, authenticity="quizá")))
         self.assertIn("falta:items", ve.validate_output({k: v for k, v in good.items() if k != "items"}))
         self.assertEqual(ve.validate_output("texto"), ["no_es_objeto"])
+        bad = dict(good["items"][0], category="caja", qty=0, box="quizá")
+        bad.pop("photos")
+        self.assertEqual(ve.validate_output(dict(good, items=[bad])),
+                         ["items:falta:photos", "items:tipo:qty", "items:valor:box", "items:valor:category"])
         self.assertNotIn("gemini", ve.build_prompt(_case("x")).lower())
         with self.assertRaises(ValueError):
             ve.parse_config("512px")
@@ -386,6 +398,171 @@ class TestInventory(unittest.TestCase):
         self.assertNotIn("600123123", cand[0]["title"])
         self.assertIsNone(cand[0]["human"])
         self.assertEqual(cand[0]["photos"], [])
+
+
+class TestRestrictions(_Live):
+    def test_excluded_candidate_is_never_run_even_with_allow(self):
+        with self.assertRaises(SystemExit) as cm:
+            ve.main(self.args("--models", "qwen/qwen3.7-flash", "--allow-model"))
+        self.assertIn("zdr", str(cm.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.out, "run.json")))
+
+    def test_unexpected_upstream_provider_stops_the_run(self):
+        self.upstream = "Alibaba"
+        with self.assertRaises(SystemExit):
+            self.live("--max-usd", "0.5", "--models", "qwen/qwen3.8-flash")
+        run_id = json.load(open(os.path.join(self.out, "run.json"), encoding="utf-8"))["run_id"]
+        self.live("--max-usd", "0.5", "--approve", run_id, "--models", "qwen/qwen3.8-flash")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_prompt_never_carries_references_or_buyer_information(self):
+        secret = {"product": "PRODUCTOSECRETO", "items": [{"name": "JUEGOSECRETO", "qty": 1}], "notes": "NOTASECRETA"}
+        case = dict(_case("c1", human=secret), buyer=secret, assistant_draft=secret, price=123456)
+        prompt = ve.build_prompt(case)
+        for word in ("PRODUCTOSECRETO", "JUEGOSECRETO", "NOTASECRETA", "123456"):
+            self.assertNotIn(word, prompt)
+
+
+class TestGatewayEvalOptions(unittest.TestCase):
+    """Cuerpo real de la petición HTTP: las opciones de evaluación no tocan las llamadas de producción."""
+
+    def setUp(self):
+        self.conn = sqlite3.connect(":memory:", check_same_thread=False)
+        ce.init_db(self.conn)
+        self.addCleanup(self.conn.close)
+
+    def payload(self, **kw):
+        sent = []
+
+        def post(url, json=None, **_):
+            sent.append(json)
+            raise ce.std_requests.Timeout("sin red")
+        with mock.patch.object(ce, "GEMINI_API_KEY", "x"), mock.patch.object(ce, "OPENROUTER_API_KEY", "y"), \
+                mock.patch.object(ce._MODEL_BREAKER, "allow", return_value=True), \
+                mock.patch.object(ce._MODEL_BREAKER, "record_failure"), \
+                mock.patch.object(ce._AI_HTTP_SESSION, "post", side_effect=post):
+            ce.ai_gateway_call(prompt="hola", conn=self.conn, strict_models=True, cache_mode="off",
+                               enforce_budget=False, **kw)
+        return sent[0]
+
+    def test_provider_block_and_reasoning_only_when_passed(self):
+        opts = ve.openrouter_options("qwen/qwen3.8-flash")
+        body = self.payload(openrouter_models=["qwen/qwen3.8-flash"], call_type="vision_eval", max_tokens=2000, **opts)
+        self.assertEqual(body["provider"]["only"], ["featherless"])
+        self.assertEqual((body["provider"]["zdr"], body["provider"]["data_collection"],
+                          body["provider"]["allow_fallbacks"]), (True, "deny", False))
+        self.assertEqual((body["reasoning"], body["max_tokens"]), ({"enabled": False}, 2000))
+        plain = self.payload(openrouter_models=["openai/gpt-4o-mini"], call_type="vision", max_tokens=2000)
+        self.assertNotIn("provider", plain)
+        self.assertNotIn("reasoning", plain)
+        self.assertEqual(plain["max_tokens"], 500)
+
+    def test_output_limits_only_grow_for_evaluations(self):
+        def cap(model, call_type):
+            body = self.payload(candidate_models=[model], call_type=call_type, max_tokens=9999)
+            return body["generationConfig"]["maxOutputTokens"]
+        self.assertEqual(cap("gemini-3.5-flash-lite", "vision"), 500)
+        self.assertEqual(cap("gemini-3.5-flash-lite", "vision_eval"), ce.VISION_EVAL_MAX_OUTPUT_TOKENS)
+        self.assertEqual(cap("gemini-3.8-flash", "vision"), ce.GEMINI_NON_LITE_MAX_OUTPUT_TOKENS)
+        self.assertEqual(cap("gemini-3.8-flash", "vision_eval"), ce.VISION_EVAL_THINKING_OUTPUT_TOKENS)
+        self.assertNotIn("thinkingConfig", self.payload(candidate_models=["gemini-3.8-flash"],
+                                                        call_type="vision_eval")["generationConfig"])
+
+
+def _item(name, category="juego", qty=1, inclusion="confirmada", **extra):
+    return dict({"name": name, "category": category, "qty": qty, "inclusion": inclusion, "photos": [1]}, **extra)
+
+
+class TestInventoryMetrics(unittest.TestCase):
+    TRUTH = [{"name": "Nintendo Switch Lite", "category": "consola", "qty": 1},
+             {"name": "Animal Crossing New Leaf", "category": "juego", "qty": 1},
+             {"name": "Splatoon 2", "category": "juego", "qty": 1},
+             {"name": "Funda", "category": "accesorio", "qty": 2},
+             {"name": "Caja de Mario Kart 8", "category": "embalaje", "qty": 1}]
+
+    def test_each_kind_of_error_is_counted_once(self):
+        pred = [_item("Nintendo Switch OLED", "consola"),            # variante incorrecta
+                _item("Animal Crossing"),                            # solo la saga
+                _item("Splatoon 3"),                                 # otro juego: omite el 2 e inventa el 3
+                _item("Funda", "accesorio", qty=1),                  # cantidad
+                _item("Funda", "accesorio", qty=1),                  # duplicado entre fotos
+                _item("Caja de Mario Kart 8", "juego")]              # caja tomada por juego
+        m, qty, detail = ve.score_items(pred, self.TRUTH, partial=False)
+        self.assertEqual(m["variant_wrong"], 1)
+        self.assertEqual(m["items_title_incomplete"], 1)
+        self.assertEqual(m["items_invented"], 1)
+        self.assertEqual(m["items_duplicated"], 1)
+        self.assertEqual(m["category_confused"], 1)
+        self.assertEqual((m["items_true"], m["items_matched"], m["items_omitted"]), (5, 3, 2))
+        self.assertEqual(sorted(qty), [0, 0, 1])
+        self.assertIn("Splatoon 2", detail["omitted"])
+
+    def test_partial_reference_does_not_judge_extras(self):
+        m, _q, _d = ve.score_items([_item("Zelda Skyward Sword")], [], partial=True)
+        self.assertEqual((m["items_invented"], m["items_unjudged"], m["precision_den"]), (0, 1, 0))
+
+    def test_excluded_items(self):
+        truth = [{"name": "Dock", "category": "accesorio", "qty": 1, "inclusion": "excluida"},
+                 {"name": "Cargador", "category": "accesorio", "qty": 1, "inclusion": "confirmada"}]
+        pred = [_item("Dock", "accesorio"), _item("Cargador", "accesorio", inclusion="excluida"),
+                _item("Mario Party", inclusion="excluida")]
+        m, _q, _d = ve.score_items(pred, truth, partial=False)
+        self.assertEqual(m["inclusion_wrong"], 2)
+        self.assertEqual((m["items_true"], m["items_matched"], m["items_invented"]), (1, 0, 0))
+
+    def test_reference_sources_are_never_mixed(self):
+        draft = {"product": "PSP", "evaluable": True, "items_unknown": False,
+                 "items": [{"name": "PSP", "category": "consola", "qty": 1}]}
+        case = dict(_case("c1"), human=None, assistant_draft=draft, buyer=None)
+        row = {"case_id": "c1", "model_requested": "A", "config": "d512-n3-full", "status": "ok", "usd": 0,
+               "output": {"product": "PSP", "confidence": "alta", "items": [_item("PSP", "consola")]}}
+        human = ve.score_rows([row], [case], "human")[0]
+        self.assertEqual((human.get("with_reference", 0), human["no_reference"], human["items_recall"]), (0, 1, None))
+        self.assertEqual(ve.score_rows([row], [case], "assistant_draft")[0]["items_recall"], 1.0)
+        self.assertEqual(ve.score_rows([row], [case], "buyer")[0]["no_reference"], 1)
+
+
+class TestPilot(unittest.TestCase):
+    def test_pilot_keeps_sources_apart_redacts_and_strips_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = os.path.join(tmp, "s")
+            os.makedirs(os.path.join(sample, "fotos"))
+            exif = Image.Exif()
+            exif[0x010F] = "FabricanteSecreto"
+            Image.new("RGB", (200, 100), (250, 250, 250)).save(os.path.join(sample, "fotos", "a.jpg"), exif=exif,
+                                                              comment=b"comentario-secreto")
+            with open(os.path.join(sample, "casos_vision.jsonl"), "w", encoding="utf-8") as fh:
+                for cid in ("V-1", "V-2"):
+                    fh.write(json.dumps({"case_id": cid, "stratum": "lote", "title": "Lote llamar 600123123",
+                                         "description": "", "photos": ["fotos/a.jpg"], "human": None}) + "\n")
+            draft = {"draft": {"evaluable": "si", "product": "PSP", "items_unknown": False, "variant_unknown": False,
+                               "items": [{"name": "PSP", "type": "consola", "qty": 1}]}, "saved": None}
+            paths = {k: os.path.join(tmp, k + ".json") for k in ("drafts", "spec", "human")}
+            with open(paths["drafts"], "w", encoding="utf-8") as fh:
+                json.dump({"store": {"vision": {"V-1": draft, "V-2": draft}}}, fh)
+            with open(paths["spec"], "w", encoding="utf-8") as fh:
+                json.dump({"cases": ["V-1", "V-2"], "buyer_cases": ["V-2"],
+                           "redact": {"V-1": {"1": [[0.0, 0.0, 0.5, 1.0]]}}}, fh)
+            with open(paths["human"], "w", encoding="utf-8") as fh:  # sin firma: no cuenta como humana
+                fh.write(json.dumps({"case_id": "V-1", "human": {"product": "Prueba", "labeler": ""}}) + "\n")
+            out = os.path.join(tmp, "out")
+            rep = ve.main(["pilot", "--sample", sample, "--drafts", paths["drafts"], "--spec", paths["spec"],
+                           "--human", paths["human"], "--out", out])
+            cases = {c["case_id"]: c for c in ve.load_cases(os.path.join(out, "casos_piloto.jsonl"))}
+            self.assertEqual(rep["unsigned_human_ignored"], ["V-1"])
+            self.assertEqual(rep["references"], {"propuesta_sin_verificar": 1, "comprador_sin_verificar": 1})
+            self.assertIsNone(cases["V-1"]["human"])
+            self.assertIsNone(cases["V-2"]["assistant_draft"])
+            self.assertEqual(cases["V-2"]["buyer"]["items"][0]["category"], "consola")
+            self.assertNotIn("600123123", cases["V-1"]["title"])
+            photo = os.path.join(out, cases["V-1"]["photos"][0])
+            with Image.open(photo) as im:
+                self.assertEqual(len(im.getexif()), 0)
+                self.assertNotIn("comment", im.info)
+                self.assertLess(sum(im.getpixel((20, 50))), 40)    # tapado
+                self.assertGreater(sum(im.getpixel((180, 50))), 700)
+            with open(photo, "rb") as fh:
+                self.assertNotIn(b"secreto", fh.read().lower())
 
 
 if __name__ == "__main__":

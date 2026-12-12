@@ -88,7 +88,7 @@ TARIFFS = (
     Tariff("openrouter", "qwen/qwen3.7-flash", "2026-07-27", None, 0.03, 0.13, 0.006, OPENROUTER_MODELS_URL,
            verified_at="2026-12-11", note=_RELEASE_NOTE),
     # qwen3.8-flash: la mayor tarifa entre sus endpoints (Alibaba 0,5071 de salida; el catálogo anuncia 0,47).
-    Tariff("openrouter", "qwen/qwen3.8-flash", "2026-08-26", None, 0.15, 0.5071, 0.0186, OPENROUTER_MODELS_URL,
+    Tariff("openrouter", "qwen/qwen3.8-flash", "2026-08-26", None, 0.15, 0.5071, 0.03, OPENROUTER_MODELS_URL,
            verified_at="2026-12-12", note=_RELEASE_NOTE),
 )
 

@@ -31,7 +31,7 @@ h2{margin:0 0 6px;font-size:18px}
 label{display:block;font-size:13px;color:var(--mut)}
 label>input[type=text],label>select,label>textarea{display:block;width:100%;margin-top:3px;color:var(--fg);font-size:15px}
 .check{display:flex;gap:6px;align-items:center;margin-top:4px}
-.item{display:grid;grid-template-columns:1fr 70px 140px 34px;gap:6px;margin-bottom:6px}
+.item{display:grid;grid-template-columns:1fr 70px 140px 140px 34px;gap:6px;margin-bottom:6px}
 #zoom{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;overflow:auto;z-index:10;text-align:center}
 #zoom img{max-width:100vw;max-height:100vh;cursor:zoom-in}
 #zoom img.full{max-width:none;max-height:none;width:220vw;cursor:zoom-out}
@@ -186,6 +186,8 @@ function renderVision(c) {
         oninput: e => { it.qty = Math.max(1, parseInt(e.target.value, 10) || 1); persist(); }}),
       select([["", "tipo"], ["consola", "consola/aparato"], ["juego", "juego"], ["accesorio", "accesorio"],
         ["embalaje", "caja/manual"], ["otro", "otro"]], it.type, v => { it.type = v; persist(); }),
+      select([["", "¿va incluido?"], ["confirmada", "sí, lo dice"], ["probable", "probable"], ["desconocida", "no se sabe"],
+        ["excluida", "no va"]], it.inclusion, v => { it.inclusion = v; persist(); }),
       el("button", {title: "Quitar", onclick: () => { d.items.splice(i, 1); persist(); drawItems(); }}, "×"))));
     itemsBox.append(el("button", {onclick: () => { d.items.push({name: "", qty: 1, type: ""}); persist(); drawItems(); }},
       "+ Añadir artículo"));
@@ -217,7 +219,8 @@ function renderVision(c) {
     area(d, "notes", "Observaciones e incertidumbres"),
     saveRow(() => {
       const list = s => (s || "").split(",").map(x => x.trim()).filter(Boolean);
-      const items = d.items.filter(i => i.name.trim()).map(i => ({name: i.name.trim(), qty: i.qty, type: i.type || "otro"}));
+      const items = d.items.filter(i => i.name.trim()).map(i => ({name: i.name.trim(), qty: i.qty, type: i.type || "otro",
+        ...(i.inclusion ? {inclusion: i.inclusion} : {})}));
       if (!d.evaluable) return "Indica si las fotos permiten identificar.";
       if (d.evaluable === "si") {
         if (!d.product_unknown && !(d.product || "").trim()) return "Escribe el producto o marca «Desconocido».";
@@ -229,7 +232,7 @@ function renderVision(c) {
         product: d.product_unknown ? "" : (d.product || "").trim(), product_aliases: list(d.product_aliases),
         variant: d.variant_unknown ? "" : (d.variant || "").trim(), variant_unknown: !!d.variant_unknown,
         variant_aliases: list(d.variant_aliases),
-        items: d.items_unknown ? [] : items, items_unknown: !!d.items_unknown,
+        items, items_unknown: !!d.items_unknown,
         authenticity: d.authenticity || "no_verificable", condition: d.condition || "no_evaluable",
         confidence: d.confidence || null, notes: d.notes || "", labeler: store.labeler,
         labeled_at: new Date().toISOString()
