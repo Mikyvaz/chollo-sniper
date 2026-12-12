@@ -14,7 +14,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5A** aceptación dirigida y preparación de Vision Evals | sí | sí, 11/12 (`v2026.12.11-iteracion5a`) | revisión humana de la muestra de 4B; aprobación de la primera ronda real de Vision Evals (presupuesto, descarga de fotos y referencia humana) |
 | **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
-| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto aprobado y referencias firmadas; faltan 3 correcciones antes de ejecutarlo |
+| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto en curso: 10 de 60 análisis (`20261212-442a6d`); falta reanudarlo |
 
 - **Producción:** etiqueta `v2026.12.12-iteracion5b2` (`f653648`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
@@ -24,7 +24,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 ## Hecho
 
-### 12/12/2026 · 5B.2: piloto de Vision Evals para Bundle Intelligence (desplegado, sin llamadas reales)
+### 12/12/2026 · 5B.2: piloto de Vision Evals para Bundle Intelligence (desplegado, piloto en curso)
 
 Integrado en `main` y desplegado como `v2026.12.12-iteracion5b2` (804 pruebas, cuatro contenedores *healthy*, configuración sin diferencias; volver atrás: `tools/deploy.sh v2026.12.12-iteracion6a --skip-tests`). **Cero llamadas facturables**; sin cambios en modelos, topes, radares ni avisos de producción.
 
@@ -34,7 +34,7 @@ Integrado en `main` y desplegado como `v2026.12.12-iteracion5b2` (804 pruebas, c
 - 15 lotes: `V-06d1b3`, `V-208125`, `V-21427f`, `V-271c48`, `V-2ef0ef`, `V-313f22`, `V-33e6f5`, `V-37b84b`, `V-4bc985`, `V-4be80e`, `V-8ed9c9`, `V-976da7`, `V-ade727`, `V-cfb604`, `V-e9fbbc`.
 - 5 controles: `V-ede295` (PS Vita, variante), `V-eb529a` (PSP que anuncia caja sin mostrarla), `V-9b70dc` (dock con juegos ajenos de fondo), `V-fba2a0` (Pokéwalker), `V-976a0f` (ambiguo, muchos artículos en una foto).
 
-**Referencias:** **0 humanas**, 19 propuestas de ChatGPT sin verificar y 1 inventario del comprador (`V-4be80e`, sin verificar tras la entrega); 9 declaran el inventario incompleto. Se guardan en campos distintos (`human`, `assistant_draft`, `buyer`), se puntúan en bloques separados y ninguno entra en el prompt.
+**Referencias (al preparar; ver la revisión más abajo):** **0 humanas**, 19 propuestas de ChatGPT sin verificar y 1 inventario del comprador (`V-4be80e`, sin verificar tras la entrega); 9 declaran el inventario incompleto. Se guardan en campos distintos (`human`, `assistant_draft`, `buyer`), se puntúan en bloques separados y ninguno entra en el prompt.
 - No se encontró `preanalisis_vision_sniper_5b1_actualizado.jsonl`: se usó `progreso_borrador_sniper_5b1_actualizado.json` (SHA-256 `e842ae0c…885aee`), que trae las propuestas de los 50 casos.
 - `referencias_vision.jsonl` y `referencias_texto.jsonl` de `Descargas` (12/12, 12:06) **no son referencias**: las generó la prueba del visor de 5B.1 (producto «Prueba»). El constructor del piloto ignora cualquier referencia sin firma.
 - Contradicción a revisar: en `V-cfb604` la caja de la foto es *Pokkén Tournament DX*; el título y la propuesta dicen *Splatoon 2*. En `V-9b70dc` se ven dos correas de Joy-Con que la propuesta no lista.
@@ -72,19 +72,35 @@ Desde el 01/01/2027: 0,8779 de máximo. Con 0,10 USD de evaluación al día son 
 
 **Simulación:** 60 de 60 análisis, métricas generadas en los tres bloques (cifras sin valor: solo prueban el circuito).
 
-**Revisión de las referencias (12/12, 18:20; sin llamadas, no hay `run_id`):** 20 de 20 firmadas (`MVR`), identificadores, textos y fotos iguales a los de la muestra. Original: `referencias_vision_5b2_firmadas.jsonl`, SHA-256 `afef507a…c930f56`, con copia de solo lectura en `/home/miky/sniper-evals/5b2/referencias/`.
-- `V-4be80e` se queda como **referencia del comprador** (decisión del propietario): exploratorio, fuera del bloque humano.
-- De las 19 restantes, 16 listan los mismos artículos y cantidades que la propuesta de ChatGPT: el bloque humano mide en buena parte acuerdo con esa propuesta revisada.
-- **Por corregir antes de congelar:** `V-cfb604` (la referencia dice «caja de Splatoon 2 visible»; la caja de la foto es *Pokkén Tournament DX*, y *Splatoon 2* solo está en el texto), `V-271c48` (lista *Animal Crossing New Leaf*, de 3DS, en un lote de Switch; la pantalla muestra *New Horizons*) y `V-9b70dc` (no lista las dos correas de Joy-Con visibles en las fotos 1 y 2).
-- Límite de la muestra: máximo 3 fotos por anuncio y descripción recortada a 140 caracteres; en `V-8ed9c9` y `V-4be80e` el propietario indica artículos que salen en fotos no incluidas.
-- Qwen (12/12): Featherless sigue siendo el único endpoint con retención cero (0,15 / 0,50 / 0,03); el modelo declara entrada de imagen, el endpoint no la detalla. Prueba pendiente con `V-06d1b3` (los dos títulos solo se leen en las cajas).
+**Referencias congeladas (12/12):** 20 firmadas (`MVR`), originales en `referencias_vision_5b2_firmadas.jsonl` (SHA-256 `afef507a…c930f56`). Con aprobación del propietario se corrigieron en una copia tres casos: `V-cfb604` (*Pokkén Tournament DX* visible, inclusión desconocida; *Splatoon 2* incluido según el texto), `V-271c48` (*New Leaf* → *New Horizons*) y `V-9b70dc` (dos correas de Joy-Con, probables). `V-4be80e` queda como referencia del comprador. **19 humanas + 1 comprador**; en `/home/miky/sniper-evals/5b2/referencias/`: `humanas_corregidas.jsonl` (`f66356bf…`) y `casos_congelados.jsonl` (`23c87c47…`). De las 19, 16 listaban lo mismo que la propuesta de ChatGPT.
 
-**Para ejecutar el piloto real** (ya aprobado):
-1. Referencias: abrir `Z:\sniper-revision\5b2\visor.html` → «B · Fotos», poner las iniciales, revisar y guardar los casos y «Exportar referencias». «Restaurar copia» con `propuestas_chatgpt_20.json` precarga 19 propuestas para corregirlas contra las fotos. `V-4be80e` no se precarga ni se firma hasta verificar el paquete.
-2. Reconstruir los casos con `vision_eval.py pilot … --human <referencias_vision.jsonl>` (contenedor sin red; guion en `/home/miky/sniper-evals/5b2/simular.sh`).
-3. Desde `/opt/wallapop-sniper` (probado sin `--live` el 12/12): `docker compose run --rm --no-deps -T -v /home/miky/sniper-evals/5b2:/evals vinted-sniper python tools/vision_eval.py run --cases-file /evals/piloto/casos_piloto.jsonl --out /evals/real --live --max-usd 0.55`, y repetir con `--approve <run_id>` (cada día, la misma orden hasta completar los 60).
-4. `score` se lanza en el mismo contenedor: los resultados quedan con propietario `root`.
-5. Tras la primera fila de Qwen, comprobar que sus tokens de entrada incluyen las fotos; si no, excluirlo.
+**Comprobación de Qwen (superada, con reservas):** responde Featherless, sin sustitución, JSON válido y sin truncar; saca de las fotos nombres que no están en el texto (*Star Wars*, *Spider-Man*, *Mario Kart 8*), así que procesa las imágenes. Pero confunde títulos.
+
+**Primera tanda (parcial, `run_id` `20261212-442a6d`):** 10 de 60 análisis sobre los mismos 5 casos (`V-06d1b3`, `V-208125`, `V-21427f`, `V-271c48`, `V-2ef0ef`); Gemini 3.8 Flash, 0 (no cabía en el margen del día). Paró por el margen reservado a producción (hoy 0,1232 de 0,25 USD; mes 1,7372 de 5).
+
+| Contra referencia humana, 5 casos | Flash-Lite | Qwen3.8 Flash |
+|---|---|---|
+| Precisión / exhaustividad (automáticas) | 0,94 / 0,75 | 0,60 / 0,39 |
+| Omitidos / inventados (automáticos) | 7 / 1 | 17 / 6 |
+| Juegos confundidos (revisión a mano) | 0 | 5 |
+| Cantidades mal / duplicados / variantes | 0 / 0 / 0 | 0 / 0 / 0 |
+| Inclusión incorrecta | 1 | 0 |
+| Reconoce la duda | 0,5 | 1,0 |
+| JSON inválido / truncados | 0 / 0 | 0 / 0 |
+| Latencia p50 / p95 | 2,1 / 2,7 s | 11,2 / 16,7 s |
+| Coste | 0,0111 USD | 0,0020 USD |
+
+Revisión de emparejamientos (no decide ganador; 5 casos):
+- Flash-Lite: de 7 omisiones, 3 son otro nombre («Base» = dock, «Adaptador de corriente» = cargador, el pack = su caja), 2 no se podían saber (estuche y lápiz de `V-2ef0ef` no salen en la foto ni en el texto enviado) y 2 son reales (la caja en `V-271c48`, un cartucho suelto). Lista además el pack como un juego junto a sus tres juegos: riesgo de doble cuenta.
+- Qwen: *Happy Home Designer* → *New Leaf – Welcome amiibo*, *Daxter* → *Dragon Ball*, *Spider-Man 3* → *2*, *El Poder de la Fuerza* → *II*, *Minecraft* → *Zelda* (este no cuenta como inventado porque el inventario es parcial); en `V-208125` no lista los tres juegos.
+
+Gasto del piloto: **0,0131 de 0,55 USD** (quedan 0,537; del tope de 1 USD, 0,987). Quedan 50 análisis (15 + 15 + 20 de 3.8 Flash), unos 0,24 USD típicos y 0,48 como máximo: al menos 3 días con 0,10 al día. Conviene lanzar poco después de medianoche, antes de que producción consuma el día.
+
+**Reanudar** (desde `/opt/wallapop-sniper`, misma orden cada día; no repite lo hecho ni reintenta errores):
+
+`docker compose run --rm --no-deps -T -v /home/miky/sniper-evals/5b2:/evals vinted-sniper python tools/vision_eval.py run --cases-file /evals/piloto/casos_piloto.jsonl --out /evals/real --live --approve 20261212-442a6d --max-usd 0.55`
+
+Métricas (mismo contenedor): `… python tools/vision_eval.py score --out /evals/real --cases-file /evals/piloto/casos_piloto.jsonl`. **No reconstruir los casos** (`casos_piloto.jsonl` queda de solo lectura): cambiaría la huella y no se podría reanudar.
 
 **Propuesta 6B** (no implementada). Sobre la copia del 12/12, 6A deja sin valorar 584 de 662 artículos; en las plataformas prioritarias: juegos de 3DS 80, Switch 44, PSP 22, DS 6, GBA y Game Boy 6, PS Vita 5 (PS5, en pausa, 355).
 1. **Adaptador** `salida v2 → bundle_engine.inventory_from_structured` (función pura): `consola/juego/accesorio/embalaje/otro` → categorías del motor; inclusión y confianza tal cual; `box`/`manual` → `packaging`; `model`, `color` → variante y atributos; `photos` → evidencia. Primero en sombra (`outcome_json.bundle`), y solo para los candidatos a lote que ya llegan a la visión: no añade llamadas, pero sí tokens de salida. «La IA identifica; Python calcula.»
