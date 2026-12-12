@@ -92,6 +92,36 @@ class TestVintedDetails(unittest.TestCase):
         self.assertEqual(vs.parse_vinted_item_photos(avatar, url), [])  # quien llama usa las del catálogo
         self.assertEqual(vs.parse_vinted_item_photos("", ""), [])
 
+    def test_item_description_keeps_accents_and_international_characters(self):
+        import json
+        import vinted_sniper as vs
+
+        url = "https://www.vinted.es/items/123-consola"
+        samples = [
+            "Très bon état, boîte d'origine. Envío rápido: añado el cargador (Nº 2) por 5 €",
+            "Funzionante, però è usata; São Paulo MAÇÃ, Grüße, źródło, Ελληνικά, Привет, ゲーム 🎮",
+            'Comillas "dobles", barra \\ y\nsalto de línea; literal \\u00e9 escrito por el vendedor',
+        ]
+        for text in samples:
+            # ensure_ascii=False: UTF-8 ya correcto en la página. True: los mismos caracteres como \uXXXX.
+            for ascii_data, ascii_chunk in ((False, False), (True, False), (False, True), (True, True)):
+                data = json.dumps({"other": {"description": "Otro anuncio parecido, más largo que diez", "item_id": "999"},
+                                   "own": {"description": text, "is_expanded": False, "item_id": "123"}},
+                                  separators=(",", ":"), ensure_ascii=ascii_data)
+                page = "<script>self.__next_f.push([1," + json.dumps(data, ensure_ascii=ascii_chunk) + "])</script>"
+                with self.subTest(text=text[:20], data=ascii_data, chunk=ascii_chunk):
+                    self.assertEqual(vs.parse_vinted_item_description(page, url), text)
+
+        client = vs.VintedClient.__new__(vs.VintedClient)
+        client.health_monitor = vs.AntiBanHealthMonitor("TEST_VINTED_DESC")
+        client.session = FakeSession([FakeHttpResponse(200, '<meta name="description" content="Très bon"/>' + page)])
+        self.assertEqual(client.fetch_item_details(url)[0], samples[-1])
+        # Sin datos embebidos (o solo una referencia) queda la descripción de la cabecera
+        self.assertEqual(vs.parse_vinted_item_description('<meta name="description" content="x"/>', url), "")
+        ref = "<script>self.__next_f.push([1," + json.dumps('{"description":"$2b","item_id":"123"}') + "])</script>"
+        client.session = FakeSession([FakeHttpResponse(200, '<meta name="description" content="Très bon état"/>' + ref)])
+        self.assertEqual(client.fetch_item_details(url)[0], "Très bon état")
+
     def test_fetch_item_details_returns_none_on_403_429_timeout_and_cooldown(self):
         import vinted_sniper
 

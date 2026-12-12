@@ -71,6 +71,31 @@ def _rsc_text(page):
     return "".join(parts)
 
 
+def parse_vinted_item_description(page, item_url=""):
+    """Descripción del anuncio en los datos embebidos de la ficha; "" si no está.
+
+    Se decodifica como cadena JSON: el paso anterior por `unicode_escape` leía el UTF-8 como latin-1
+    («Ã©» en lugar de «é»). Entre varias descripciones gana la del bloque con el id del anuncio.
+    """
+    data = _rsc_text(page or "")
+    m_id = re.search(r"/items/(\d+)", item_url or "")
+    own = re.compile(r'[^{}]*?"item_id":\s*"?%s"?\s*[,}]' % m_id.group(1)) if m_id else None
+    found = ""
+    for match in re.finditer(r'"description":\s*(?=")', data):
+        try:
+            value, end = json.decoder.scanstring(data, match.end() + 1)
+        except ValueError:
+            continue
+        if len(value) < 10:  # incluye las referencias «$2b» a trozos aparte
+            continue
+        if own and own.match(data, end, end + 300):
+            found = value
+            break
+        found = found or value
+    # Un medio par sustituto suelto (emoji cortado) no se puede guardar en la BD
+    return html.unescape(found.encode("utf-8", "ignore").decode("utf-8")).strip()
+
+
 def parse_vinted_item_photos(page, item_url="", limit=4):
     """Fotos de ESTE anuncio, en el orden de la galería.
 
@@ -491,14 +516,9 @@ class VintedClient:
             desc = html.unescape(m_desc.group(1)).strip() if m_desc else ""
 
             # Intentar extraer descripción completa desde el payload RSC de la ficha si existe
-            m_rsc_desc = re.search(r'\\"description\\":\\"((?:\\\\.|[^"\\]){10,2000})\\"', r.text)
-            if m_rsc_desc:
-                try:
-                    rsc_desc = html.unescape(m_rsc_desc.group(1).encode("utf-8").decode("unicode_escape", errors="ignore")).strip()
-                    if len(rsc_desc) > len(desc):
-                        desc = rsc_desc
-                except Exception:
-                    pass
+            rsc_desc = parse_vinted_item_description(r.text, item_url)
+            if len(rsc_desc) > len(desc):
+                desc = rsc_desc
 
             clean_photos = parse_vinted_item_photos(r.text, item_url)
             if not clean_photos:
