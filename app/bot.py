@@ -543,7 +543,7 @@ Devuelve ÚNICAMENTE un JSON válido con estas claves:
         conn = get_db()
         result = ai_gateway_call(
             prompt=prompt,
-            candidate_models=["gemini-3.5-flash-lite", "gemini-flash-lite-latest"],
+            candidate_models=["gemini-3.5-flash-lite"],
             openrouter_models=["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"],
             max_tokens=1400,
             temperature=0.5 if variant else 0.25,
@@ -623,7 +623,7 @@ def call_ai_appraiser(product_query, buy_price, cex_variants):
         conn = get_db()
         result = ai_gateway_call(
             prompt=prompt,
-            candidate_models=["gemini-3.5-flash-lite", "gemini-flash-lite-latest"],
+            candidate_models=["gemini-3.5-flash-lite"],
             openrouter_models=["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"],
             max_tokens=300,
             temperature=0.1,

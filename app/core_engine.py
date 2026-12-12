@@ -89,7 +89,7 @@ PIPELINE_VERSION = "2026.12.11-iter5a"
 # caché guardadas con otra versión dejan de reutilizarse (test_cache_versions vigila el texto del prompt).
 PRESCREEN_PROMPT_VERSION = "p1-2026.12.11"
 VISION_PROMPT_VERSION = "vis-v48-2026.12.11"
-PRESCREEN_GEMINI_CHAIN = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
+PRESCREEN_GEMINI_CHAIN = ("gemini-3.5-flash-lite",)
 PRESCREEN_OPENROUTER_CHAIN = ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini")
 
 AI_DAILY_BUDGET_USD, AI_MONTHLY_BUDGET_USD = _acct.budget_limits_from_env()
@@ -1411,7 +1411,7 @@ def ai_gateway_call(
         if not (candidate_models or openrouter_models):
             raise ValueError("strict_models exige al menos un modelo explícito")
     elif not candidate_models:
-        candidate_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+        candidate_models = ["gemini-3.5-flash-lite"]
         if openrouter_models is None:
             openrouter_models = ["google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"]
     elif openrouter_models is None:
@@ -5237,12 +5237,10 @@ def select_multimodal_model(item_or_price=None, target_or_title=None, desc="", t
     # Escala a gemini-3.5-flash ÚNICAMENTE para lotes complejos combinados con precio alto (>=150€ con lote).
     if is_complex_lot and p >= 150.0 and pro_enabled:
         primary_gemini = pro_model
-        primary_openrouter = "google/gemini-2.5-flash"
     else:
         primary_gemini = fast_model
-        primary_openrouter = "google/gemini-2.5-flash-lite"
 
-    return ModelPair(primary_gemini, primary_openrouter)
+    return ModelPair(primary_gemini, "google/gemini-2.5-flash-lite")
 
 
 def _vision_image_limit(budget_status, is_lite, has_bundle_words, price, call_type="vision"):
@@ -5409,15 +5407,13 @@ def analyze_and_generate_kit(
             f"NO es precio de reventa: no lo uses para fijar 'estimated_resale_price' ni para rechazar.\n"
         )
 
-    if budget_status == "DEGRADED":
-        candidate_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
-    elif "lite" in str(preferred_gemini).lower():
-        candidate_models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+    if budget_status == "DEGRADED" or "lite" in str(preferred_gemini).lower():
+        candidate_models = ["gemini-3.5-flash-lite"]
     else:
-        candidate_models = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+        candidate_models = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
 
     openrouter_models = [preferred_openrouter]
-    for fallback_m in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini", "google/gemini-2.5-flash"):
+    for fallback_m in ("google/gemini-2.5-flash-lite", "openai/gpt-4o-mini"):
         if fallback_m not in openrouter_models:
             openrouter_models.append(fallback_m)
 
