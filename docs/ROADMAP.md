@@ -14,11 +14,11 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5A** aceptación dirigida y preparación de Vision Evals | sí | sí, 11/12 (`v2026.12.11-iteracion5a`) | revisión humana de la muestra de 4B; aprobación de la primera ronda real de Vision Evals (presupuesto, descarga de fotos y referencia humana) |
 | **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
-| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto aprobado; faltan las referencias firmadas antes de ejecutarlo |
+| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto aprobado y referencias firmadas; faltan 3 correcciones antes de ejecutarlo |
 
-- **Producción:** etiqueta `v2026.12.12-iteracion6a` (`83c45f4`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
+- **Producción:** etiqueta `v2026.12.12-iteracion5b2` (`f653648`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` lleva 6A y esta nota. Vuelta atrás: `tools/deploy.sh v2026.12.12-iteracion5b1 --skip-tests`.
+- **Desarrollo:** `main` lleva 5B.2 y notas posteriores. Vuelta atrás: `tools/deploy.sh v2026.12.12-iteracion6a --skip-tests`.
 - **Presupuestos aprobados por el propietario (10/12/2026):** 5 USD/mes, en compose y confirmado por el propietario en `/costes`; 0,25 USD/día, que fija él en `AI_DAILY_BUDGET_USD` de `.env` (no lo lee Claude; mientras no esté, rige 0,10 USD por defecto); límite externo de Gemini sin cambios. Objetivo futuro: 1–2 EUR/mes.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
@@ -71,6 +71,13 @@ Integrado en `main` y desplegado como `v2026.12.12-iteracion5b2` (804 pruebas, c
 Desde el 01/01/2027: 0,8779 de máximo. Con 0,10 USD de evaluación al día son hasta 6 días (típico 3); producción tiene prioridad. Gastado del tope de 1 USD: 0.
 
 **Simulación:** 60 de 60 análisis, métricas generadas en los tres bloques (cifras sin valor: solo prueban el circuito).
+
+**Revisión de las referencias (12/12, 18:20; sin llamadas, no hay `run_id`):** 20 de 20 firmadas (`MVR`), identificadores, textos y fotos iguales a los de la muestra. Original: `referencias_vision_5b2_firmadas.jsonl`, SHA-256 `afef507a…c930f56`, con copia de solo lectura en `/home/miky/sniper-evals/5b2/referencias/`.
+- `V-4be80e` se queda como **referencia del comprador** (decisión del propietario): exploratorio, fuera del bloque humano.
+- De las 19 restantes, 16 listan los mismos artículos y cantidades que la propuesta de ChatGPT: el bloque humano mide en buena parte acuerdo con esa propuesta revisada.
+- **Por corregir antes de congelar:** `V-cfb604` (la referencia dice «caja de Splatoon 2 visible»; la caja de la foto es *Pokkén Tournament DX*, y *Splatoon 2* solo está en el texto), `V-271c48` (lista *Animal Crossing New Leaf*, de 3DS, en un lote de Switch; la pantalla muestra *New Horizons*) y `V-9b70dc` (no lista las dos correas de Joy-Con visibles en las fotos 1 y 2).
+- Límite de la muestra: máximo 3 fotos por anuncio y descripción recortada a 140 caracteres; en `V-8ed9c9` y `V-4be80e` el propietario indica artículos que salen en fotos no incluidas.
+- Qwen (12/12): Featherless sigue siendo el único endpoint con retención cero (0,15 / 0,50 / 0,03); el modelo declara entrada de imagen, el endpoint no la detalla. Prueba pendiente con `V-06d1b3` (los dos títulos solo se leen en las cajas).
 
 **Para ejecutar el piloto real** (ya aprobado):
 1. Referencias: abrir `Z:\sniper-revision\5b2\visor.html` → «B · Fotos», poner las iniciales, revisar y guardar los casos y «Exportar referencias». «Restaurar copia» con `propuestas_chatgpt_20.json` precarga 19 propuestas para corregirlas contra las fotos. `V-4be80e` no se precarga ni se firma hasta verificar el paquete.
