@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass, field, asdict
 
 import product_catalog as _pc
+import catalog_intel as _ci
 from text_rules import norm
 from listing_classifier import (classify, radar_kind, _prepare, _LOT_WORD, _QUANTITY, _GAMES_PLURAL, _GAME_TITLE_RE,
                                 _STRONG_CONSOLE, _ACCESSORY_RE, _PIRATE, _HEAD_LOT, _GAME_WORD, _starts_with_product,
@@ -1283,7 +1284,8 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
         cash, voucher = float(box.get("cash") or 0) or None, float(box.get("voucher") or 0) or None
         # CeX paga siempre menos en efectivo que en vale: si no, la ficha está mal (p. ej. todas las PS5 del espejo
         # el 12/12/2026) y no se usa: valor desconocido mejor que inventado
-        note = "anomala: efectivo >= vale" if cash and voucher and cash >= voucher else ""
+        issue = _ci.price_issue(cash, voucher, box.get("sell"))
+        note = f"anomala: {issue}" if issue else ""
         out.append(PriceQuote(src, "quote", cat, platform=plat, cash=cash, voucher=voucher,
                               sell=float(box.get("sell") or 0) or None,
                               as_of=as_of, ref={"box_id": box.get("box_id"), "box_name": box.get("box_name"),
@@ -1336,7 +1338,8 @@ def _canonical_game_quotes(conn, item, cid, max_age_days=7):
             continue
         seen.add(bid)
         cash, voucher = float(box.get("cash") or 0) or None, float(box.get("voucher") or 0) or None
-        note = "anomala: efectivo >= vale" if cash and voucher and cash >= voucher else ""
+        issue = _ci.price_issue(cash, voucher, box.get("sell"))
+        note = f"anomala: {issue}" if issue else ""
         exact = item.packaging.get("box") is not None and grade.get("box") is not None
         out.append(PriceQuote(src, "quote", "game", platform=plat, cash=cash, voucher=voucher,
                               sell=float(box.get("sell") or 0) or None, as_of=as_of,

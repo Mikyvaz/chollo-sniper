@@ -3901,12 +3901,20 @@ def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None, owner=N
                 fetched[q] = rows
             conn.execute("UPDATE cex_sync_runs SET heartbeat_at = ? WHERE id = ?", (time.time(), run_id))
             conn.commit()
+        expansion_rows = []  # 6B.3: ampliación selectiva del catálogo, solo en completas y apagada por defecto
+        if mode == "full" and master_queries is None:
+            try:
+                import catalog_intel
+                expansion_rows = catalog_intel.run_expansion(conn, load_config(), _fetch_cex_master_query,
+                                                             exclude=queries)
+            except Exception as e:  # nunca afecta a la sincronización maestra
+                print(f"[CEX SYNC] ampliación: {type(e).__name__}: {e}")
         written, purged = 0, 0
         status = "ok" if not failed else ("partial" if (fetched or mode == "retry") else "error")
         # (un reintento solo pide las fallidas: si vuelve a fallar sigue siendo parcial; si acierta, cierra el ciclo)
         now = time.time()
         with _outbox.atomic(conn):
-            for rows in fetched.values():
+            for rows in list(fetched.values()) + [expansion_rows]:
                 for box_id, bname, cat, cash, voucher, sell in rows:
                     conn.execute("INSERT OR REPLACE INTO cex_catalog_mirror (box_id, box_name, category_name, "
                                  "cash_price, voucher_price, sell_price, last_synced) "

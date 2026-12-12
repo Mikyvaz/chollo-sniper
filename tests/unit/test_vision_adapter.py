@@ -250,12 +250,14 @@ class TestApagado(unittest.TestCase):
     def test_integracion_apagada_por_defecto(self):
         self.assertFalse(va.adapter_enabled({}))
         self.assertFalse(va.adapter_enabled({"bundles": {}}))
-        cfg = json.load(open(os.path.join(_harness._ROOT, "config.json"), encoding="utf-8"))
+        with open(os.path.join(_harness._ROOT, "config.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
         self.assertFalse(va.adapter_enabled(cfg))
 
     def test_ningun_modulo_de_produccion_lo_importa(self):
         for mod in ("core_engine", "sniper", "vinted_sniper", "bot", "outcome_tracker"):
-            src = open(os.path.join(_harness._APP, mod + ".py"), encoding="utf-8").read()
+            with open(os.path.join(_harness._APP, mod + ".py"), encoding="utf-8") as f:
+                src = f.read()
             self.assertNotIn("vision_adapter", src, mod)
 
 

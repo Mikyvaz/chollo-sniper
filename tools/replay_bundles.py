@@ -133,7 +133,7 @@ def _jl(s):
         return []
 
 
-def replay_deals(conn, targets, save=False):
+def replay_deals(conn, targets, save=False, evals_out=None):
     """Alertas guardadas: inventario (texto + extras de la visión existente), valoración local y comparación."""
     deals = conn.execute("SELECT * FROM deals WHERE platform IN ('WALLAPOP', 'VINTED') ORDER BY created_at").fetchall()
     out = collections.Counter()
@@ -171,6 +171,8 @@ def replay_deals(conn, targets, save=False):
         lat.append((time.perf_counter() - t0) * 1000)
         if save:
             be.save_evaluation(conn, ev, source="replay", deal_id=d["deal_id"])
+        if evals_out is not None:
+            evals_out.append(ev)
         summ = ev["summary"]
         out["items_total"] += summ["items_total"]
         out["items_countable"] += summ["items_countable"]
