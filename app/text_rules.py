@@ -143,6 +143,7 @@ REJECT_REASONS = {
     "submodel_cap": "Por encima del tope del submodelo",
     "accessory": "Accesorio",
     "loose_game": "Juego suelto",
+    "not_main_product": "El título no es el producto del radar",
     "empty_box": "Embalaje vacío",
     "defective": "Averiado, para piezas o bloqueado",
     "wanted_ad": "Anuncio de demanda (compro, busco, cambio)",

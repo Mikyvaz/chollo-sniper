@@ -142,6 +142,35 @@ class TestRevision5A(unittest.TestCase):
         self.assertFalse(g["reject"] or g["bypass"])
 
 
+class TestRevision5B1(unittest.TestCase):
+    def test_leggere_descrizione_no_rechaza_por_si_sola(self):
+        for radar, title in (("psp_consoles", "PSP 3004 leggere descrizione"),
+                             ("switch_std_lite", "Nintendo Switch leggere bene la descrizione"),
+                             ("psp_consoles", "PSP 3004 leggere info"),
+                             ("switch_std_lite", "Nintendo Switch lire l'annonce")):
+            self.assertEqual(act(radar, title), ("ask_ai", "description_signal"), title)
+        # una descripción que lo pide tampoco rechaza: solo impide saltarse la Puerta 1
+        self.assertEqual(act("psp_consoles", "PSP 3004", "Leggere descrizione."), ("ask_ai", "description_signal"))
+        # la frase no cuenta como palabras de otro producto
+        self.assertNotEqual(act("switch_std_lite", "Bellissima Nintendo Switch leggere descrizione")[0], "reject")
+
+    def test_averia_o_accesorio_explicitos_siguen_rechazandose(self):
+        self.assertEqual(act("psp_consoles", "PSP rotta leggere descrizione"), ("reject", "defective"))
+        self.assertEqual(act("switch_std_lite", "Cover Nintendo Switch leggere descrizione"), ("reject", "accessory"))
+
+    def test_motivos_precisos_de_manuales_bolsas_y_categorias_ajenas(self):
+        self.assertEqual(act("psp_consoles", "Libretto istruzioni psp fat"), ("reject", "accessory"))
+        self.assertEqual(act("switch_std_lite", "Originele Nintendo DS Pokémon Diamant & Perle Opbergtas (2007) • "
+                                                "Switch N Carry + Doekje"), ("reject", "accessory"))
+        self.assertEqual(act("psp_consoles", "Llanta Mavic M 231 Profil PSP"), ("reject", "not_main_product"))
+        # el manual como extra de una consola no la convierte en accesorio
+        self.assertNotEqual(act("psp_consoles", "PSP 3004 completa di libretto")[0], "reject")
+
+    def test_inclusion_en_la_descripcion_sigue_derivando(self):
+        c = lc.classify("Llanta Mavic M 231 Profil PSP", "Incluye consola PSP 3000.", T["psp_consoles"])
+        self.assertEqual(c.action, "ask_ai")
+
+
 class TestContract(unittest.TestCase):
     def test_determinista_con_version_y_evidencia_sin_puntuacion(self):
         a = lc.classify("Funda Nintendo Switch Lite", "", T["switch_std_lite"]).as_dict()

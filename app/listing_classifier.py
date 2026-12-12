@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from text_rules import (norm, has_token, first_token, NEG_CUE, CONSOLE_RADAR_IDS, VIDEO_GAME_TITLES_AND_TOKENS,
                         is_game_radar, is_pc_component_radar)
 
-RULES_VERSION = "clf-2026.12.11.4"
+RULES_VERSION = "clf-2026.12.12.1"
 
 ACTIONS = ("reject", "advance", "lot", "ask_ai")
 
@@ -49,7 +49,14 @@ _DEFECT = re.compile(r"\b(para piezas|para repuestos?|para reparar|pour pieces?|
                      r"for parts|hs|h s|ne s allume pas|en panne|no funciona|no enciende|averiad[oa]s?|"
                      r"rot[oa]s?|rott[oa]|cass[oa]|kaputt|broken|faulty|not working|non funzionante|"
                      r"non si accende|guast[oa]|bloquead[oa]|bloccat[oa]|bloque[e]?|pantalla rota|ecran casse|"
-                     r"despiece|leggere (bene )?(info|descrizione)|lire (bien )?l annonce)\b")
+                     r"despiece)\b")
+# 5B.1: «leggere descrizione», «lire l'annonce»: pide leer, no afirma una avería («Funzionante Leggere Descrizione»).
+# No rechaza por sí sola; impide saltarse la Puerta 1 y no cuenta como palabra de un juego u otro producto.
+_READ_DESC = re.compile(r"\b(leggere (bene )?(info|(la )?descrizione)|lire (bien )?l annonce)\b")
+# 5B.1: motivos precisos (solo cambian la etiqueta de un rechazo ya decidido, nunca la acción)
+_MANUAL_HEAD = re.compile(r"^(libretto|libretti|manuale|manuali|manuel|manual|notice|istruzioni|instrucciones|"
+                          r"handleiding|anleitung|bedienungsanleitung|instruction (manual|booklet))\b")
+_STORAGE_BAG = re.compile(r"\b(opbergtas|draagtas|draagkoffer|tragetasche|aufbewahrungstasche)\b")
 # Conectores de lote (con algo detrás): "+", "con", "y", "avec", "with", "pack", "lote", "bundle", cantidades
 # «y / e / et / and» no cuentan: unen colores o adjetivos («viola e arancione») más que productos.
 _LOT_WORD = re.compile(r"(\+|&|\b(con|avec|with|mit|met|com|mas|incluye|incluyendo|inclus|incluso|include[sd]?|"
@@ -300,6 +307,9 @@ def _desc_signals(d):
         m = _EMPTY_BOX.search(d)
         if m and has_token(d, m.group(0)):
             sig.append(("description", "empty_box:" + m.group(0)))
+        m = _READ_DESC.search(d)
+        if m:
+            sig.append(("description", "read_description:" + m.group(0)))
     return sig
 
 
@@ -320,7 +330,7 @@ _GAME_NOUN = re.compile(r"\b(juegos?|videojuegos?|cartuchos?|cartouches?|jeux?|g
                         r"cartridges?|jogos?|spiele)\b")
 # Rechazos por el título que la inclusión explícita del producto en la descripción puede contradecir. No: defectuoso,
 # pirata ni anuncio de búsqueda (la descripción no los desmiente).
-_OVERRIDABLE = frozenset({"accessory", "empty_box", "loose_game", "category_mismatch"})
+_OVERRIDABLE = frozenset({"accessory", "empty_box", "loose_game", "category_mismatch", "not_main_product"})
 
 
 def _main_noun_matches(clause, kind, ids):
@@ -372,6 +382,14 @@ def classify(title, description="", target=None) -> Classification:
     5A: si el título llevaría a un rechazo (accesorio, embalaje, juego, categoría) pero la descripción dice
     explícitamente que el producto principal va incluido, la evidencia es contradictoria y decide la IA."""
     c = _classify_text(title, description, target)
+    t = _prepare(title)
+    if c.action == "advance" and _READ_DESC.search(t):
+        c = Classification("ask_ai", c.kind, "description_signal", c.radar_kind,
+                           c.evidence + (("title", "pide leer la descripción"),))
+    elif c.action == "reject" and c.reason in ("loose_game", "not_main_product") and c.radar_kind == "console":
+        m = _MANUAL_HEAD.match(_strip_lead(t)) or _STORAGE_BAG.search(t)
+        if m:
+            c = Classification("reject", "accessory", "accessory", c.radar_kind, (("title", m.group(0)),))
     if c.action == "reject" and c.reason in _OVERRIDABLE and description:
         inc = main_product_included(description, c.radar_kind, _identity_tokens(target))
         if inc:
@@ -382,7 +400,7 @@ def classify(title, description="", target=None) -> Classification:
 
 def _classify_text(title, description="", target=None) -> Classification:
     kind = radar_kind(target)
-    t = _prepare(title)
+    t = _READ_DESC.sub(" ", _prepare(title)).strip()
     d = _prepare(description or "")[:1500]
     ids = _identity_tokens(target)
 
@@ -472,7 +490,8 @@ def _classify_text(title, description="", target=None) -> Classification:
         if acc and not starts:
             return out("reject", "accessory", "accessory", ("title", acc))
         if len(residue) >= 2 and not starts:
-            return out("reject", "loose_game", "loose_game", ("title", "residue:" + " ".join(residue[:4])))
+            # 5B.1: sin ninguna señal de juego no se puede afirmar que lo sea (una llanta, una bolsa, un manual…)
+            return out("reject", "other_category", "not_main_product", ("title", "residue:" + " ".join(residue[:4])))
         if not residue and id_tok and not game_hit and not acc:
             # Solo la plataforma ("Nintendo Switch", "Sony PSP"): consola sin adjetivos
             if desc_sig:
