@@ -83,13 +83,16 @@ class TestSimulated(_Run):
             ve.main(self.args("--models", "google/gemini-2.5-flash"))
 
 
-class TestLiveGating(_Run):
+class _Live(_Run):
     def setUp(self):
         super().setUp()
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)
         ce.init_db(self.conn)
         self.addCleanup(self.conn.close)
         self.calls = []
+        patch = mock.patch.object(ce, "DB_PATH", os.path.join(self.dir, "s.db"))  # registro de gasto del experimento
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def fake_gateway(self, **kw):
         self.calls.append(kw)
@@ -108,6 +111,8 @@ class TestLiveGating(_Run):
                 mock.patch.object(ce, "ai_gateway_call", side_effect=self.fake_gateway):
             return ve.main(self.args("--live", *extra))
 
+
+class TestLiveGating(_Live):
     def test_live_needs_max_usd_not_isolated_and_approval(self):
         with self.assertRaises(SystemExit):
             self.live("--approve", "x")  # sin --max-usd
@@ -173,6 +178,91 @@ class TestLiveGating(_Run):
         _info, _rid = self._approved("--models", "gemini-3.5-flash-lite")
         rows = self.results()
         self.assertEqual([r["status"] for r in rows], ["budget"])
+
+
+class TestExperimentCap(_Live):
+    """5B.1: el tope conjunto de 1 $ no lo amplía ningún argumento, cuenta reintentos y reservas, y sobrevive a la
+    retención de ai_cost_log."""
+
+    def spend(self, usd, request_id="veaaaa-00001", created="2026-01-05 10:00:00"):
+        self.conn.execute("INSERT INTO ai_cost_log (platform, model, call_type, usd, request_id, created_at, cost_status)"
+                          " VALUES ('EVAL', 'm', 'vision_eval', ?, ?, ?, 'estimated')", (usd, request_id, created))
+        self.conn.commit()
+
+    def approved_id(self, *extra):
+        with self.assertRaises(SystemExit):
+            self.live("--max-usd", "1", *extra)
+        return json.load(open(os.path.join(self.out, "run.json"), encoding="utf-8"))["run_id"]
+
+    def test_max_usd_above_experiment_cap_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            self.live("--max-usd", "1.01")
+
+    def test_spend_of_previous_runs_and_pending_reservations_count(self):
+        run_id = self.approved_id("--models", "gemini-3.5-flash-lite")
+        self.spend(0.9999)
+        self.live("--max-usd", "1", "--approve", run_id, "--models", "gemini-3.5-flash-lite")
+        self.assertEqual(self.calls, [])
+        self.conn.execute("DELETE FROM ai_cost_log")
+        self.conn.execute("INSERT INTO ai_budget_reservations (reservation_id, created_at, expires_at, usd_reserved,"
+                          " status, call_type) VALUES ('r', '2026-01-05 10:00:00', 0, 0.9999, 'pending', 'vision_eval')")
+        self.conn.commit()
+        self.live("--max-usd", "1", "--approve", run_id, "--models", "gemini-3.5-flash-lite")
+        self.assertEqual(self.calls, [])
+
+    def test_ledger_survives_cost_log_pruning(self):
+        with open(ve._ledger_path(ce.DB_PATH), "w", encoding="utf-8") as fh:
+            json.dump({"veold": 0.9999}, fh)
+        run_id = self.approved_id("--models", "gemini-3.5-flash-lite")
+        self.live("--max-usd", "1", "--approve", run_id, "--models", "gemini-3.5-flash-lite")
+        self.assertEqual(self.calls, [])
+
+    def test_damaged_ledger_stops(self):
+        run_id = self.approved_id()
+        with open(ve._ledger_path(ce.DB_PATH), "w", encoding="utf-8") as fh:
+            fh.write("{")
+        with self.assertRaises(SystemExit):
+            self.live("--max-usd", "1", "--approve", run_id)
+        self.assertEqual(self.calls, [])
+
+    def test_daily_cap_and_margins_cannot_be_lowered(self):
+        run_id = self.approved_id("--models", "gemini-3.5-flash-lite")
+        args = ("--max-usd", "1", "--approve", run_id, "--models", "gemini-3.5-flash-lite",
+                "--keep-daily-usd", "0", "--keep-monthly-usd", "0")
+        self.live(*args, snapshot={"today": 0.129, "month": 0.0, "daily_limit": 0.25, "monthly_limit": 5.0})
+        self.live(*args, snapshot={"today": 0.0, "month": 3.999, "daily_limit": 0.25, "monthly_limit": 5.0})
+        now = ce._ai_budget_now().strftime("%Y-%m-%d %H:%M:%S")
+        self.spend(0.0999, created=now)
+        self.live(*args)
+        self.assertEqual(self.calls, [])
+
+    def test_real_gateway_with_timeouts_and_retries_never_exceeds_cap(self):
+        """Gateway real y HTTP doble: cada intento sin uso se carga por su cota; repetir errores no pasa del tope."""
+        self.write_cases([_case(f"c{i:02d}") for i in range(12)])
+        cap, posts = 0.01, []
+
+        def post(*a, **k):
+            posts.append(1)
+            raise ce.std_requests.Timeout("sin respuesta")
+        snap = {"today": 0.0, "month": 0.0, "daily_limit": 0.25, "monthly_limit": 5.0}
+        with mock.patch.object(ve, "EXPERIMENT_CAP_USD", cap), \
+                mock.patch.dict(os.environ, {"SNIPER_ISOLATED": "0"}), \
+                mock.patch.object(ce, "get_db", return_value=_NoClose(self.conn)), \
+                mock.patch.object(ce, "ai_budget_snapshot", return_value=snap), \
+                mock.patch.object(ce, "GEMINI_API_KEY", "x"), \
+                mock.patch.object(ce._MODEL_BREAKER, "allow", return_value=True), \
+                mock.patch.object(ce._AI_HTTP_SESSION, "post", side_effect=post):
+            base = self.args("--live", "--max-usd", "0.01", "--models", "gemini-3.5-flash-lite", "--retry-errors")
+            with self.assertRaises(SystemExit):
+                ve.main(base)
+            run_id = json.load(open(os.path.join(self.out, "run.json"), encoding="utf-8"))["run_id"]
+            for _ in range(4):
+                ve.main(base + ["--approve", run_id])
+            total = ve.experiment_spent(self.conn, ve._read_ledger(ve._ledger_path(ce.DB_PATH)))
+        self.assertGreater(len(posts), 1)
+        self.assertLess(len(posts), 12)
+        self.assertGreater(total, 0)
+        self.assertLessEqual(total, cap)
 
 
 class _NoClose:
@@ -248,6 +338,28 @@ class TestScore(unittest.TestCase):
         self.assertEqual(res["A"]["econ_not_evaluable"], 1)
         self.assertEqual(res["C"]["usd_per_correct_id"], 0.002)
         self.assertEqual(res["C"]["latency_p50_ms"], 900)
+
+
+class TestPlanSample(unittest.TestCase):
+    def test_sample_plan_uses_real_photo_count_and_is_not_below_gateway_bound(self):
+        three, one = _case("a"), _case("b", photos=("a.jpg",))
+        p = ve.plan_sample([three, one, _case("c", photos=())], ["qwen/qwen3.7-flash"], ["d512-n3-full"])
+        self.assertEqual(p["analyses"], 2)
+        floor = sum(ve.gateway_bound_usd("qwen/qwen3.7-flash", len(ve.build_prompt(dict(c, _n_images=n))), n)
+                    for c, n in ((three, 3), (one, 1)))
+        self.assertGreaterEqual(p["rows"][0]["usd_max"] + 1e-4, floor)
+
+
+class TestScoreUnknown(unittest.TestCase):
+    def test_unknown_fields_are_not_scored(self):
+        human = {"product": "PSP", "variant": "", "variant_unknown": True, "items_unknown": True, "items": [],
+                 "evaluable": True}
+        row = {"case_id": "c1", "model_requested": "A", "config": "d512-n3-full", "status": "ok", "usd": 0,
+               "output": {"product": "PSP", "variant": "3004", "items": [{"name": "PSP", "qty": 1}]}}
+        res = ve.score_rows([row], [_case("c1", human=human)])[0]
+        self.assertEqual((res["product_acc"], res["product_variant_acc"], res["items_precision"]), (1.0, None, None))
+        res = ve.score_rows([row], [_case("c1", human=dict(human, product=""))])[0]
+        self.assertIsNone(res["product_acc"])
 
 
 class TestInventory(unittest.TestCase):

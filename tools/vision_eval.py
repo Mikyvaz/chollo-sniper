@@ -7,7 +7,7 @@ modelo y proveedor explícitos, sin cadena por defecto, sin respaldos ni sustitu
 
     python3 -I tools/vision_eval.py inventory [--db RUTA] [--kits DIR ...] [--emit-candidates F]   solo lectura
     tools/run_isolated.sh tools/vision_eval.py candidates                                           tabla de modelos
-    tools/run_isolated.sh tools/vision_eval.py plan --round 1 --cases 50                           análisis y coste máx.
+    tools/run_isolated.sh tools/vision_eval.py plan --round 1 --cases 50 | --cases-file C          análisis y coste máx.
     tools/run_isolated.sh tools/vision_eval.py run --cases-file C --out DIR [--round 1|2 ...]     SIMULADO
     ... run ... --live --approve <run_id> --max-usd 0.30                                           real (autorizado)
     tools/run_isolated.sh tools/vision_eval.py score --out DIR                                      métricas
@@ -20,6 +20,9 @@ modelo y proveedor explícitos, sin cadena por defecto, sin respaldos ni sustitu
   temperatura 0, mismo prompt, mismas fotos (huella SHA-256 de cada imagen enviada).
 - Resultados fuera de Git y fuera de las tablas comerciales: solo el coste queda en ai_cost_log (platform «EVAL»,
   call_type «vision_eval», request_id «ve<run>-<n>») porque cuenta en los topes globales.
+- 5B.1: tope conjunto de EXPERIMENT_CAP_USD para todas las ejecuciones (coste anotado + reservas pendientes + cota
+  del siguiente intento, con holgura; registro `vision_eval_gasto.json` junto a la BD), tope diario de evaluación,
+  margen mínimo para producción y una sola evaluación real a la vez.
 - Verdad: SOLO la referencia humana de cada caso (`human`). El acuerdo entre modelos nunca se usa como verdad; un
   caso sin referencia cuenta como «sin referencia» y no entra en el acierto.
 """
@@ -47,6 +50,13 @@ CALL_TYPE = "vision_eval"
 PLATFORM = "EVAL"
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 CATEGORIES = ("consola", "juego", "componente", "lote", "accesorio", "ambiguo")
+
+# 5B.1: límites del experimento, en código para que ningún argumento los amplíe.
+EXPERIMENT_CAP_USD = 1.00        # autorizado para las DOS rondas juntas (todas las ejecuciones, para siempre)
+EVAL_DAILY_CAP_USD = 0.10        # gasto de evaluación por día de Madrid: la producción tiene prioridad
+MIN_KEEP_DAILY_USD = 0.12        # margen diario que se deja a producción (--keep-daily-usd solo puede subirlo)
+MIN_KEEP_MONTHLY_USD = 1.0       # margen mensual que se deja a producción (--keep-monthly-usd solo puede subirlo)
+BOUND_SAFETY = 1.25              # holgura sobre la cota del siguiente intento, por si el proveedor cuenta de más
 
 # Candidatos (identificadores exactos verificados el 11/12/2026: documentación de Gemini y catálogo de OpenRouter).
 CANDIDATES = {
@@ -200,6 +210,40 @@ def call_bound_usd(model, cfg, prompt_chars=2200, at=None, typical=False):
     return usd, tariff is not None
 
 
+def gateway_bound_usd(model, prompt_chars, n_images, at=None):
+    """Cota que reserva el gateway para un intento (misma función y mismos argumentos que ai_gateway_call)."""
+    import ai_accounting as acct
+    provider = CANDIDATES.get(model, {}).get("provider") or acct.provider_of(model)
+    return acct.unknown_usage_bound(provider, model, prompt_chars, n_images, _output_cap(model), at).usd
+
+
+def attempt_bound_usd(model, cfg, prompt, n_images, at=None):
+    """La mayor de las dos cotas (la de imagen de este fichero y la de la reserva del gateway) para UN intento."""
+    own, _ = call_bound_usd(model, dict(cfg, photos=n_images), prompt_chars=len(prompt), at=at)
+    return max(own, gateway_bound_usd(model, len(prompt), n_images, at))
+
+
+def plan_sample(cases, models, configs, at=None):
+    """Coste máximo con la muestra real: fotos y longitud del prompt de cada caso."""
+    rows = []
+    for m in models:
+        for name in configs:
+            cfg = parse_config(name)
+            calls, mx, ty = 0, 0.0, 0.0
+            for c in cases:
+                n = min(cfg["photos"], len(c.get("photos") or []))
+                if not n:
+                    continue
+                prompt = build_prompt(dict(c, _n_images=n))
+                calls += 1
+                mx += attempt_bound_usd(m, cfg, prompt, n, at)
+                ty += call_bound_usd(m, dict(cfg, photos=n), prompt_chars=len(prompt), at=at, typical=True)[0]
+            rows.append({"model": m, "config": name, "analyses": calls, "usd_max": round(mx, 4),
+                         "usd_typical": round(ty, 4)})
+    return {"analyses": sum(r["analyses"] for r in rows), "usd_max": round(sum(r["usd_max"] for r in rows), 4),
+            "usd_typical": round(sum(r["usd_typical"] for r in rows), 4), "rows": rows}
+
+
 def plan_round(models, configs, n_cases, hires_cases=0, at=None):
     rows, total_max, total_typ = [], 0.0, 0.0
     for m in models:
@@ -214,6 +258,82 @@ def plan_round(models, configs, n_cases, hires_cases=0, at=None):
             total_typ += ty * n
     return {"analyses": sum(r["analyses"] for r in rows), "usd_max": round(total_max, 4),
             "usd_typical": round(total_typ, 4), "rows": rows}
+
+
+# ==================== GASTO ACUMULADO DEL EXPERIMENTO ====================
+
+def _ledger_path(db_path):
+    return os.path.join(os.path.dirname(os.path.abspath(db_path)), "vision_eval_gasto.json")
+
+
+def _lock_experiment(ledger):
+    """Un solo proceso de evaluación a la vez: así comprobar el tope y gastar no compiten entre sí."""
+    import fcntl
+    fh = open(ledger + ".lock", "a")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        raise SystemExit("Ya hay otra evaluación real en marcha: espera a que termine.")
+    return fh
+
+
+def _read_ledger(ledger):
+    if not os.path.exists(ledger):
+        return {}
+    try:
+        with open(ledger, encoding="utf-8") as fh:
+            return {str(k): float(v) for k, v in json.load(fh).items()}
+    except (ValueError, TypeError, AttributeError):
+        raise SystemExit(f"{ledger} está dañado: no se puede saber lo ya gastado. Revísalo antes de continuar.")
+
+
+def experiment_spent(conn, ledger, since_utc=None, until_utc=None):
+    """USD de TODAS las evaluaciones (call_type «vision_eval»): coste anotado y reservas pendientes. Con `ledger`
+    (fuera de la retención de 60 días de ai_cost_log) se toma, por ejecución, la cifra mayor."""
+    window = " AND created_at >= ? AND created_at < ?" if since_utc else ""
+    args = (since_utc, until_utc) if since_utc else ()
+    by_run = collections.defaultdict(float)
+    for rid, usd in conn.execute("SELECT COALESCE(request_id, ''), usd FROM ai_cost_log WHERE call_type = ?" + window,
+                                 (CALL_TYPE, *args)):
+        by_run[rid.split("-")[0]] += float(usd or 0)
+    if ledger is not None:
+        for run_short, usd in ledger.items():
+            by_run[run_short] = max(by_run[run_short], usd)
+    pending = conn.execute("SELECT COALESCE(SUM(usd_reserved), 0) FROM ai_budget_reservations WHERE call_type = ? "
+                           "AND status = 'pending'" + window, (CALL_TYPE, *args)).fetchone()
+    return sum(by_run.values()) + float(pending[0] or 0)
+
+
+def _save_ledger(ledger_path, ledger, conn, run_short):
+    ledger[run_short] = max(ledger.get(run_short, 0.0), _run_spent(conn, run_short))
+    tmp = ledger_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(ledger, fh, indent=1)
+    os.replace(tmp, ledger_path)
+
+
+def cap_reason(conn, ledger, bound, args, snap, run_short):
+    """Motivo para no hacer el siguiente intento (None = cabe). `bound` es la cota de ese intento."""
+    import ai_accounting as acct
+    import core_engine as ce
+    need = bound * BOUND_SAFETY
+    spent_run = _run_spent(conn, run_short)
+    if spent_run + need > args.max_usd:
+        return f"presupuesto de la ejecución: {spent_run:.4f} $ + cota {need:.4f} $ > {args.max_usd} $"
+    total = experiment_spent(conn, ledger)
+    if total + need > EXPERIMENT_CAP_USD:
+        return f"tope conjunto del experimento: {total:.4f} $ + cota {need:.4f} $ > {EXPERIMENT_CAP_USD:.2f} $"
+    day = acct.local_day_bounds_utc(ce._ai_budget_now().astimezone(ce.ZoneInfo("Europe/Madrid")))[1]
+    today_eval = experiment_spent(conn, None, *day)
+    if today_eval + need > EVAL_DAILY_CAP_USD:
+        return f"tope diario de evaluación: {today_eval:.4f} $ + cota {need:.4f} $ > {EVAL_DAILY_CAP_USD:.2f} $"
+    keep_day = max(args.keep_daily_usd, MIN_KEEP_DAILY_USD)
+    keep_month = max(args.keep_monthly_usd, MIN_KEEP_MONTHLY_USD)
+    if snap["today"] + need > snap["daily_limit"] - keep_day or snap["month"] + need > snap["monthly_limit"] - keep_month:
+        return (f"margen para producción: hoy {snap['today']:.4f}/{snap['daily_limit']} $, mes "
+                f"{snap['month']:.4f}/{snap['monthly_limit']} $ (se reservan {keep_day} $ diarios y {keep_month} $ mensuales)")
+    return None
 
 
 # ==================== EJECUCIÓN ====================
@@ -283,8 +403,8 @@ def run(args):
     if live:
         if os.environ.get("SNIPER_ISOLATED") == "1":
             raise SystemExit("--live no se ejecuta en el contenedor aislado (sin red ni claves).")
-        if not args.max_usd or args.max_usd <= 0:
-            raise SystemExit("--live exige --max-usd > 0 (presupuesto máximo de la ejecución).")
+        if not args.max_usd or not 0 < args.max_usd <= EXPERIMENT_CAP_USD:
+            raise SystemExit(f"--live exige 0 < --max-usd ≤ {EXPERIMENT_CAP_USD:.2f} (presupuesto de la ejecución).")
     cases = load_cases(args.cases_file)
     base_dir = os.path.dirname(os.path.abspath(args.cases_file))
     models = args.models or (ROUND1_MODELS if args.round == 1 else [])
@@ -321,6 +441,11 @@ def run(args):
 
     import core_engine as ce
     conn = ce.get_db() if live else None
+    lock, ledger_path, ledger = None, None, {}
+    if live:
+        ledger_path = _ledger_path(ce.DB_PATH)
+        lock = _lock_experiment(ledger_path)
+        ledger = _read_ledger(ledger_path)
     done = _read_results(res_path)
     seq = len(done)
     plan = [(c, m, cfg) for c in cases for m in models for cfg in cfgs]
@@ -346,7 +471,7 @@ def run(args):
             prompt = build_prompt(dict(case, _n_images=len(images)))
             provider = CANDIDATES.get(model, {}).get("provider") or ("openrouter" if "/" in model else "gemini")
             seq += 1
-            rid = f"ve{run_short}-{seq:05d}"
+            rid = f"ve{run_short}-{seq:05d}-{uuid.uuid4().hex[:4]}"  # único aunque se repita un error
             row = {"key": key, "run_id": run_id, "case_id": case["case_id"], "category": case.get("category"),
                    "model_requested": model, "provider_requested": provider, "config": cfg["name"],
                    "image_sha256": shas, "image_sizes": sizes, "prompt_sha": hashlib.sha256(prompt.encode()).hexdigest(),
@@ -357,17 +482,9 @@ def run(args):
                            provider_used=provider, model_resolved=None, usd=0.0, wall_ms=0, attempts=[])
                 _append(res_path, row)
                 continue
-            bound, _ = call_bound_usd(model, cfg, prompt_chars=len(prompt))
-            spent = _run_spent(conn, run_short)
-            if spent + bound > args.max_usd:
-                stop_reason = f"presupuesto de la ejecución: {spent:.4f} $ + cota {bound:.4f} $ > {args.max_usd} $"
-                break
-            snap = ce.ai_budget_snapshot(conn)
-            if (snap["today"] + bound > snap["daily_limit"] - args.keep_daily_usd
-                    or snap["month"] + bound > snap["monthly_limit"] - args.keep_monthly_usd):
-                stop_reason = (f"margen para producción: hoy {snap['today']:.4f}/{snap['daily_limit']} $, mes "
-                               f"{snap['month']:.4f}/{snap['monthly_limit']} $ (se reservan {args.keep_daily_usd} $ "
-                               f"diarios y {args.keep_monthly_usd} $ mensuales)")
+            bound = attempt_bound_usd(model, cfg, prompt, len(images))  # un modelo, un proveedor: un intento
+            stop_reason = cap_reason(conn, ledger, bound, args, ce.ai_budget_snapshot(conn), run_short)
+            if stop_reason:
                 break
             meta, t0, out, status = {}, time.monotonic(), None, "error"
             try:
@@ -382,6 +499,7 @@ def run(args):
             except ce.BudgetExceededError as e:
                 status, meta["errors"] = "budget", (meta.get("errors") or []) + [str(e)[:160]]
             attempts = _cost_rows(conn, rid)
+            _save_ledger(ledger_path, ledger, conn, run_short)
             outcomes = [a["outcome"] for a in attempts]
             if out is not None:
                 status = "ok"
@@ -402,6 +520,8 @@ def run(args):
     finally:
         if conn is not None:
             conn.close()
+        if lock is not None:
+            lock.close()
     final = _read_results(res_path)
     print(f"Ejecución {run_id} ({info['mode']}): {len(final)} de {len(plan)} análisis en {res_path}")
     if stop_reason:
@@ -490,17 +610,28 @@ def score_rows(rows, cases):
                 m["human_not_evaluable"] += 1
                 continue
             m["with_reference"] += 1
-            if out_ is None:
+            if out_ is None:  # sin respuesta cuenta como fallo de lo que la referencia sí sabe
+                m["with_product"] += bool(human.get("product"))
+                m["with_variant"] += bool(human.get("product")) and not human.get("variant_unknown")
                 continue
-            prod_ok = _same(out_.get("product"), human.get("product"), human.get("product_aliases") or ())
-            var_ok = prod_ok and (not human.get("variant") or
-                                  _same(out_.get("variant"), human.get("variant"), human.get("variant_aliases") or ()))
+            known_product = bool(human.get("product"))
+            prod_ok = known_product and _same(out_.get("product"), human.get("product"),
+                                              human.get("product_aliases") or ())
+            known_variant = known_product and not human.get("variant_unknown")
+            var_ok = known_variant and prod_ok and (not human.get("variant") or
+                                                    _same(out_.get("variant"), human.get("variant"),
+                                                          human.get("variant_aliases") or ()))
+            m["with_product"] += known_product
+            m["with_variant"] += known_variant
             m["product_ok"] += prod_ok
             m["product_variant_ok"] += var_ok
             pred_items = [i for i in (out_.get("items") or []) if isinstance(i, dict)]
-            pairs, invented, omitted = match_items(pred_items, human.get("items") or [])
+            if human.get("items_unknown"):
+                pred_items = []
+            pairs, invented, omitted = match_items(pred_items, [] if human.get("items_unknown")
+                                                   else human.get("items") or [])
             m["items_pred"] += len(pred_items)
-            m["items_true"] += len(human.get("items") or [])
+            m["items_true"] += 0 if human.get("items_unknown") else len(human.get("items") or [])
             m["items_matched"] += len(pairs)
             m["items_invented"] += len(invented)
             m["items_omitted"] += len(omitted)
@@ -520,11 +651,10 @@ def score_rows(rows, cases):
                     m["econ_not_evaluable"] += 1
                 else:
                     econ.append(abs(v - float(human["ref_value_eur"])))
-        n_ref = m["with_reference"] or 0
         out.append({
             "model": model, "config": cfg, "simulated": any(r.get("simulated") for r in rs), **dict(m),
-            "product_acc": round(m["product_ok"] / n_ref, 3) if n_ref else None,
-            "product_variant_acc": round(m["product_variant_ok"] / n_ref, 3) if n_ref else None,
+            "product_acc": round(m["product_ok"] / m["with_product"], 3) if m["with_product"] else None,
+            "product_variant_acc": round(m["product_variant_ok"] / m["with_variant"], 3) if m["with_variant"] else None,
             "items_precision": round(m["items_matched"] / m["items_pred"], 3) if m["items_pred"] else None,
             "items_recall": round(m["items_matched"] / m["items_true"], 3) if m["items_true"] else None,
             "qty_mae": round(sum(q for q in qty_err if q is not None) / len([q for q in qty_err if q is not None]), 3)
@@ -635,6 +765,16 @@ def candidates(_args):
 def plan_cmd(args):
     models = args.models or ROUND1_MODELS
     configs = args.configs or (ROUND1_CONFIGS if args.round == 1 else ROUND2_CONFIGS)
+    if args.cases_file:
+        cases = load_cases(args.cases_file)
+        p = plan_sample(cases, models, configs, at=args.at)
+        print(f"Ronda {args.round} con la muestra real ({len(cases)} casos, "
+              f"{sum(len(c.get('photos') or []) for c in cases)} fotos) = {p['analyses']} análisis · coste MÁXIMO "
+              f"{p['usd_max']} $ (típico {p['usd_typical']} $) · tope conjunto autorizado {EXPERIMENT_CAP_USD:.2f} $")
+        for r in p["rows"]:
+            print(f"  {r['model']:24s} {r['config']:14s} {r['analyses']:4d} análisis · ≤{r['usd_max']:.4f} $ "
+                  f"(típico {r['usd_typical']:.4f} $)")
+        return p
     p = plan_round(models, configs, args.cases, hires_cases=args.hires_cases if args.round == 2 else 0, at=args.at)
     print(f"Ronda {args.round}: {args.cases} casos × {len(models)} modelos × {len(configs)} configuraciones"
           + (f" + {args.hires_cases} casos a 1024 px" if args.round == 2 and args.hires_cases else "")
@@ -656,6 +796,7 @@ def main(argv=None):
     p = sub.add_parser("plan")
     p.add_argument("--round", type=int, choices=(1, 2), default=1)
     p.add_argument("--cases", type=int, default=50)
+    p.add_argument("--cases-file", default=None, help="calcula con las fotos y textos de la muestra real")
     p.add_argument("--models", nargs="*")
     p.add_argument("--configs", nargs="*")
     p.add_argument("--hires-cases", type=int, default=10)
