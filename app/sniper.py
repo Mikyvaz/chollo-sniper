@@ -24,6 +24,7 @@ from http_client import wallapop_client
 from logger import setup_logger, log_metric, compute_pipeline_ms
 import evaluation_state as evs
 import listing_classifier as _clf
+import bundle_engine as _bundles
 from text_rules import ai_mode_off
 import service_health as _svc
 from core_engine import (
@@ -614,6 +615,11 @@ def main():
                         if _age_s is not None and _age_s <= 3600.0:
                             fresh_ages.append(_age_s)
 
+                    # 6A: detector de lotes en sombra ANTES de filtros y topes individuales (título y descripción ya
+                    # en memoria: cero peticiones, cero IA). Solo anota outcome_json.bundle; no decide nada.
+                    _bshadow = _bundles.scanner_shadow(title, desc, price, target, config)
+                    if _bshadow:
+                        ev.outcome["bundle"] = _bshadow
                     # FASE 1: Pre-Filtro Determinista (0 tokens, 0 descargas de fotos)
                     t["filters"] = time.perf_counter()
                     _why = {}

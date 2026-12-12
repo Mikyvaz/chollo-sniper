@@ -27,6 +27,7 @@ from antiban import (
 from logger import setup_logger, log_metric, compute_pipeline_ms
 import evaluation_state as evs
 import listing_classifier as _clf
+import bundle_engine as _bundles
 from text_rules import ai_mode_off
 import service_health as _svc
 from core_engine import (
@@ -1003,6 +1004,11 @@ def main():
                     round_new += 1
 
                     extra_meta_str = f"{brand} {status_cond}"
+                    # 6A: detector de lotes en sombra ANTES de filtros y topes individuales (solo el título, que ya
+                    # está en memoria: cero peticiones). Solo anota outcome_json.bundle; no decide nada.
+                    _bshadow = _bundles.scanner_shadow(title, "", base_price, target, config)
+                    if _bshadow:
+                        ev.outcome["bundle"] = _bshadow
                     # FASE 1A: Pre-Filtro sobre título/marca antes de abrir la ficha
                     t["filters"] = time.perf_counter()
                     _why = {}
@@ -1067,6 +1073,10 @@ def main():
 
                     if ev.sample:  # la ficha ya está en memoria: descripción y fotos completas, sin peticiones
                         ev.sample.update(description=desc, urls=list(extra_photos or ev.sample["urls"]))
+                    # 6A: la ficha ya trajo la descripción: el detector de lotes se repite con ella (sombra)
+                    _bshadow = _bundles.scanner_shadow(title, desc, base_price, target, config)
+                    if _bshadow:
+                        ev.outcome["bundle"] = _bshadow
                     # FASE 1B: Pre-Filtro sobre descripción completa desescapada
                     _why = {}
                     if not passes_filters(title, desc, base_price, target, global_blacklist, extra_text=extra_meta_str,
