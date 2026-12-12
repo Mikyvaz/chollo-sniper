@@ -95,8 +95,9 @@ GEMINI_IMAGE_TOKENS = 1120
 PROMPT_CHARS_PER_TOKEN = 3
 TYPICAL_OUTPUT_TOKENS = {"lite": 600, "thinking": 1800}
 
-ITEM_CATEGORIES = ("consola", "juego", "accesorio", "embalaje", "otro")
-INCLUSIONS = ("confirmada", "probable", "desconocida", "excluida")
+# Esquema v2: fuente única en app/vision_adapter.py (6B.1); mismos valores, el prompt no cambia (test de huella).
+from vision_adapter import (ITEM_CATEGORIES, INCLUSIONS, SCHEMA_TYPES, ENUMS, ITEM_REQUIRED,  # noqa: E402
+                            ITEM_OPTIONAL, ITEM_ENUMS, validate_output, item_errors as _item_errors)
 SCHEMA = {
     "main_product_present": "bool: ¿se ve o se describe el producto principal del radar?",
     "product": "producto principal identificado (p. ej. «Nintendo Switch Lite»)",
@@ -108,16 +109,6 @@ SCHEMA = {
     "evaluable": "bool: false si las fotos no permiten identificar",
     "notes": "≤ 25 palabras",
 }
-SCHEMA_TYPES = {"main_product_present": bool, "product": str, "variant": str, "items": list, "authenticity": str,
-                "condition": str, "confidence": str, "evaluable": bool, "notes": str}
-ENUMS = {"authenticity": {"original", "dudosa", "falsa", "no_verificable"},
-         "condition": {"ok", "defecto", "no_evaluable"}, "confidence": {"alta", "media", "baja"}}
-# Por artículo: obligatorios (tipo) y opcionales, que se omiten cuando no hay evidencia.
-ITEM_REQUIRED = {"name": str, "category": str, "qty": int, "inclusion": str, "photos": list}
-ITEM_OPTIONAL = {"platform": str, "variant": str, "edition": str, "region": str, "format": str, "box": str,
-                 "manual": str, "accessories": list, "model": str, "revision": str, "color": str, "uncertainty": str}
-ITEM_ENUMS = {"category": set(ITEM_CATEGORIES), "inclusion": set(INCLUSIONS), "format": {"fisico", "digital"},
-              "box": {"si", "no"}, "manual": {"si", "no"}}
 ITEM_FORMAT = """Cada elemento de «items» es un objeto. Obligatorios:
 - "name": título comercial COMPLETO (nunca solo la saga: «Animal Crossing: New Leaf», no «Animal Crossing»). Accesorios en español.
 - "category": consola | juego | accesorio | embalaje | otro
@@ -152,41 +143,6 @@ def build_prompt(case):
 
 def prompt_sha(prompt_template_case=None):
     return hashlib.sha256(build_prompt(prompt_template_case or {"title": "", "description": ""}).encode()).hexdigest()
-
-
-def _item_errors(it):
-    if not isinstance(it, dict):
-        return ["items:formato"]
-    errs = []
-    for k, typ in ITEM_REQUIRED.items():
-        if k not in it:
-            errs.append(f"items:falta:{k}")
-        elif not isinstance(it[k], typ) or (typ is int and (isinstance(it[k], bool) or it[k] < 1)):
-            errs.append(f"items:tipo:{k}")
-    for k, typ in ITEM_OPTIONAL.items():
-        if k in it and not isinstance(it[k], typ):
-            errs.append(f"items:tipo:{k}")
-    for k, allowed in ITEM_ENUMS.items():
-        if isinstance(it.get(k), str) and it[k] not in allowed:
-            errs.append(f"items:valor:{k}")
-    return errs
-
-
-def validate_output(out):
-    """Errores de esquema de una salida (lista vacía = válida)."""
-    if not isinstance(out, dict):
-        return ["no_es_objeto"]
-    errs = []
-    for k, typ in SCHEMA_TYPES.items():
-        if k not in out:
-            errs.append(f"falta:{k}")
-        elif not isinstance(out[k], typ):
-            errs.append(f"tipo:{k}")
-        elif k in ENUMS and out[k] not in ENUMS[k]:
-            errs.append(f"valor:{k}")
-    if isinstance(out.get("items"), list):
-        errs.extend(sorted({e for it in out["items"] for e in _item_errors(it)}))
-    return errs
 
 
 # ==================== CONFIGURACIONES DE IMAGEN ====================
