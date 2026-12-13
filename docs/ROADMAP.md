@@ -15,17 +15,17 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
 | **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto en curso: 10 de 60 análisis (`20261212-442a6d`); falta reanudarlo |
-| **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado** (rama `iteracion-6b-bundle-intel`) | **no** (sin integrar en `main`) | revisión del propietario; decisiones de la lista de 6B |
+| **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado**, en `main` (13/12) | **no**: etiqueta `v2026.12.13-iteracion6b` lista, ensayo OK (910 tests) | aprobar el despliegue; decisiones de la lista de 6B |
 
 - **Producción:** etiqueta `v2026.12.12-iteracion5b2` (`f653648`), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` lleva 5B.2 y notas posteriores. Vuelta atrás: `tools/deploy.sh v2026.12.12-iteracion6a --skip-tests`. 6B está en la rama `iteracion-6b-bundle-intel` (worktree `/home/miky/wallapop-sniper-6b`, desde `eae6f87`), sin integrar ni desplegar.
+- **Desarrollo:** `main` lleva 5B.2 y notas posteriores. Vuelta atrás: `tools/deploy.sh v2026.12.12-iteracion6a --skip-tests`. 6B (rama `iteracion-6b-bundle-intel`) está integrada en `main` por avance rápido el 13/12 y etiquetada `v2026.12.13-iteracion6b` (`c310ff0`); ensayo de despliegue correcto, sin desplegar.
 - **Presupuestos aprobados por el propietario (10/12/2026):** 5 USD/mes, en compose y confirmado por el propietario en `/costes`; 0,25 USD/día, que fija él en `AI_DAILY_BUDGET_USD` de `.env` (no lo lee Claude; mientras no esté, rige 0,10 USD por defecto); límite externo de Gemini sin cambios. Objetivo futuro: 1–2 EUR/mes.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
 
-### 13/12/2026 · 6B: Bundle Intelligence, catálogo, visión v2, CeX, P2P y preparación de 6C (rama, sin desplegar)
+### 13/12/2026 · 6B: Bundle Intelligence, catálogo, visión v2, CeX, P2P y preparación de 6C (integrada en main, sin desplegar)
 
 Rama `iteracion-6b-bundle-intel` desde `eae6f87` (5B.2). Sin llamadas facturables ni peticiones nuevas a CeX, Wallapop o Vinted, sin cambios en modelos, frecuencias, radares, topes ni avisos; todo lo nuevo está apagado o solo lo usan herramientas y pruebas. «La IA identifica; Python calcula.» Pruebas: 804 → **910**, todas OK en el contenedor aislado (63 s).
 
