@@ -15,7 +15,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
 | **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto en curso: 10 de 60 análisis (`20261212-442a6d`); falta reanudarlo |
-| **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado** | sí, 13/12 (`v2026.12.13-iteracion6b`) | primera sincronización CeX completa con el gancho de ampliación (apagado); decisiones de la lista de 6B |
+| **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado** | sí, 13/12 (`v2026.12.13-iteracion6b`) | decisiones de la lista de 6B (sincronización CeX con el gancho apagado validada el 13/12) |
 
 - **Producción:** etiqueta `v2026.12.13-iteracion6b` (`c310ff0`, 13/12 03:46), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
@@ -27,7 +27,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 ### 13/12/2026 · 6B: Bundle Intelligence, catálogo, visión v2, CeX, P2P y preparación de 6C (desplegada, todo apagado)
 
-**Despliegue:** `v2026.12.13-iteracion6b` el 13/12 a las 03:46 (Madrid), con aprobación del propietario: 910 tests sobre la etiqueta, copia de la BD, cuatro servicios *healthy*, configuración en vivo sin diferencias. **Primeros minutos** (solo lectura): sin *tracebacks* ni errores de importación; rondas de Wallapop y Vinted normales; avisos 0 pendientes, inciertos o fallidos; CeX 15/15 hace 8,4 h (594/651 vigentes); ninguna tabla de 6B creada (todo apagado). Pendiente: la primera sincronización completa con el gancho de ampliación (apagado, no debe pedir nada más que las 15 maestras).
+**Despliegue:** `v2026.12.13-iteracion6b` el 13/12 a las 03:46 (Madrid), con aprobación del propietario: 910 tests sobre la etiqueta, copia de la BD, cuatro servicios *healthy*, configuración en vivo sin diferencias. **Primeros minutos** (solo lectura): sin *tracebacks* ni errores de importación; rondas de Wallapop y Vinted normales; avisos 0 pendientes, inciertos o fallidos; CeX 15/15 hace 8,4 h (594/651 vigentes); ninguna tabla de 6B creada (todo apagado). **Primera completa con el gancho (13/12 07:28): validada**: 15/15 consultas, 591 fichas escritas (igual que las anteriores), 0 purgadas, espejo 655, 1,3 s; sin consultas de ampliación ni tablas de 6B. En 8 h, sin *tracebacks* salvo un corte de red de `relister-bot` con Discord (04:36, reconectado a los 43 s).
 
 Rama `iteracion-6b-bundle-intel` desde `eae6f87` (5B.2). Sin llamadas facturables ni peticiones nuevas a CeX, Wallapop o Vinted, sin cambios en modelos, frecuencias, radares, topes ni avisos; todo lo nuevo está apagado o solo lo usan herramientas y pruebas. «La IA identifica; Python calcula.» Pruebas: 804 → **910**, todas OK en el contenedor aislado (63 s).
 
