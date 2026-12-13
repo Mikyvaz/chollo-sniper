@@ -14,7 +14,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5A** aceptación dirigida y preparación de Vision Evals | sí | sí, 11/12 (`v2026.12.11-iteracion5a`) | revisión humana de la muestra de 4B; aprobación de la primera ronda real de Vision Evals (presupuesto, descarga de fotos y referencia humana) |
 | **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
-| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto en curso: 10 de 60 análisis (`20261212-442a6d`); falta reanudarlo |
+| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto en curso: 32 de 60 análisis (`20261212-442a6d`); faltan 28 |
 | **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado** | sí, 13/12 (`v2026.12.13-iteracion6b`) | decisiones de la lista de 6B (sincronización CeX con el gancho apagado validada el 13/12) |
 
 - **Producción:** etiqueta `v2026.12.13-iteracion6b` (`c310ff0`, 13/12 03:46), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
@@ -111,25 +111,28 @@ Desde el 01/01/2027: 0,8779 de máximo. Con 0,10 USD de evaluación al día son 
 
 **Comprobación de Qwen (superada, con reservas):** responde Featherless, sin sustitución, JSON válido y sin truncar; saca de las fotos nombres que no están en el texto (*Star Wars*, *Spider-Man*, *Mario Kart 8*), así que procesa las imágenes. Pero confunde títulos.
 
-**Primera tanda (parcial, `run_id` `20261212-442a6d`):** 10 de 60 análisis sobre los mismos 5 casos (`V-06d1b3`, `V-208125`, `V-21427f`, `V-271c48`, `V-2ef0ef`); Gemini 3.8 Flash, 0 (no cabía en el margen del día). Paró por el margen reservado a producción (hoy 0,1232 de 0,25 USD; mes 1,7372 de 5).
+**Resultados parciales al 13/12 (`run_id` `20261212-442a6d`, 32 de 60):** Flash-Lite 13, Qwen3.8 13, Gemini 3.8 Flash 6. Sin JSON inválido, truncados, sustituciones ni cantidades mal. Qwen siempre por Featherless (procesa las imágenes, pero confunde títulos). El despliegue de 6B no cambió el prompt (huellas iguales en todas las filas) ni los topes o las métricas.
 
-| Contra referencia humana, 5 casos | Flash-Lite | Qwen3.8 Flash |
-|---|---|---|
-| Precisión / exhaustividad (automáticas) | 0,94 / 0,75 | 0,60 / 0,39 |
-| Omitidos / inventados (automáticos) | 7 / 1 | 17 / 6 |
-| Juegos confundidos (revisión a mano) | 0 | 5 |
-| Cantidades mal / duplicados / variantes | 0 / 0 / 0 | 0 / 0 / 0 |
-| Inclusión incorrecta | 1 | 0 |
-| Reconoce la duda | 0,5 | 1,0 |
-| JSON inválido / truncados | 0 / 0 | 0 / 0 |
-| Latencia p50 / p95 | 2,1 / 2,7 s | 11,2 / 16,7 s |
-| Coste | 0,0111 USD | 0,0020 USD |
+Comparación justa: **los 6 casos que tienen los tres modelos** (`V-06d1b3`, `V-208125`, `V-21427f`, `V-271c48`, `V-2ef0ef`, `V-313f22`), contra referencia humana:
 
-Revisión de emparejamientos (no decide ganador; 5 casos):
-- Flash-Lite: de 7 omisiones, 3 son otro nombre («Base» = dock, «Adaptador de corriente» = cargador, el pack = su caja), 2 no se podían saber (estuche y lápiz de `V-2ef0ef` no salen en la foto ni en el texto enviado) y 2 son reales (la caja en `V-271c48`, un cartucho suelto). Lista además el pack como un juego junto a sus tres juegos: riesgo de doble cuenta.
-- Qwen: *Happy Home Designer* → *New Leaf – Welcome amiibo*, *Daxter* → *Dragon Ball*, *Spider-Man 3* → *2*, *El Poder de la Fuerza* → *II*, *Minecraft* → *Zelda* (este no cuenta como inventado porque el inventario es parcial); en `V-208125` no lista los tres juegos.
+| | Flash-Lite | Gemini 3.8 Flash | Qwen3.8 |
+|---|---|---|---|
+| Precisión / exhaustividad automáticas | 0,94 / 0,62 | 0,72 / 0,54 | 0,60 / 0,33 |
+| Omitidos / inventados automáticos | 15 / 1 | 18 / 5 | 26 / 6 |
+| Exhaustividad revisada a mano (30 artículos que se podían saber) | 28 (0,93) | 28 (0,93) | 16 (0,53) |
+| Juegos confundidos | 0 | 0 | 5 |
+| Reconoce la duda | 0,33 | 1,0 | 1,0 |
+| Latencia p50 | 2,1 s | 15,4 s | 10,2 s |
+| Coste por caso | 0,0023 USD | 0,0103 USD | 0,0004 USD |
 
-Gasto del piloto: **0,0131 de 0,55 USD** (quedan 0,537; del tope de 1 USD, 0,987). Quedan 50 análisis (15 + 15 + 20 de 3.8 Flash), unos 0,24 USD típicos y 0,48 como máximo: al menos 3 días con 0,10 al día. Conviene lanzar poco después de medianoche, antes de que producción consuma el día.
+- **9 de los 39 artículos de referencia no se podían saber** con lo enviado: los 6 títulos y la microSD de `V-313f22` (el anuncio se corta a 140 caracteres y los cartuchos no se leen) y el estuche y el lápiz de `V-2ef0ef`. Afecta por igual a todos; en una próxima muestra hay que guardar la descripción completa y más fotos.
+- Gemini 3.8: sus 5 «inventados» son 4 nombres alternativos y una cámara de PSP que se ve en la foto y falta en la referencia.
+- En todos los casos humanos disponibles (no comparables entre columnas de distinta cobertura): Flash-Lite, 12 casos, P/R 0,93/0,64; Qwen, 12, 0,66/0,43 y 8 juegos confundidos.
+- `V-4be80e` (exploratorio): Flash-Lite lee *Super Mario 3D World*, el comprador dijo *Super Mario Party*; la caja de la foto no se distingue. Comprobar al recibirlo.
+
+**Todavía sin ganador:** con 6 casos comunes, Flash-Lite y 3.8 Flash empatan en inventario; 3.8 marca mejor la duda y cuesta 4,5 veces más.
+
+Gasto del piloto: **0,0954 de 0,55 USD** (quedan 0,455; del tope de 1 USD, 0,905). El 13/12 paró por el margen de producción (hoy 0,1246 de 0,25; mes 1,9023 de 5). Quedan 28 análisis (7 Flash-Lite, 7 Qwen, 14 de 3.8 Flash): unos 0,16 USD típicos y 0,31 como máximo; dos días si se lanza temprano.
 
 **Reanudar** (desde `/opt/wallapop-sniper`, misma orden cada día; no repite lo hecho ni reintenta errores):
 
