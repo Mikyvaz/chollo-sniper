@@ -14,7 +14,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5A** aceptación dirigida y preparación de Vision Evals | sí | sí, 11/12 (`v2026.12.11-iteracion5a`) | revisión humana de la muestra de 4B; aprobación de la primera ronda real de Vision Evals (presupuesto, descarga de fotos y referencia humana) |
 | **5B.1** preparación de la evaluación visual | sí | sí, 12/12 (`v2026.12.12-iteracion5b1`) | una alerta o visión de Vinted con las fotos y la descripción nuevas; referencias humanas |
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
-| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto en curso: 32 de 60 análisis (`20261212-442a6d`); faltan 28 |
+| **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | piloto completo: 60 de 60 análisis (`20261212-442a6d`, 17/12); resultados abajo; sin decisión de modelo ni despliegue |
 | **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado** | sí, 13/12 (`v2026.12.13-iteracion6b`) | decisiones de la lista de 6B (sincronización CeX con el gancho apagado validada el 13/12) |
 
 - **Producción:** etiqueta `v2026.12.13-iteracion6b` (`c310ff0`, 13/12 03:46), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
@@ -132,7 +132,23 @@ Comparación justa: **los 6 casos que tienen los tres modelos** (`V-06d1b3`, `V-
 
 **Todavía sin ganador:** con 6 casos comunes, Flash-Lite y 3.8 Flash empatan en inventario; 3.8 marca mejor la duda y cuesta 4,5 veces más.
 
-Gasto del piloto: **0,0954 de 0,55 USD** (quedan 0,455; del tope de 1 USD, 0,905). El 13/12 paró por el margen de producción (hoy 0,1246 de 0,25; mes 1,9023 de 5). Quedan 28 análisis (7 Flash-Lite, 7 Qwen, 14 de 3.8 Flash): unos 0,16 USD típicos y 0,31 como máximo; dos días si se lanza temprano.
+**Resultado final del piloto (17/12/2026, 60 de 60).** El 17/12 el margen diario paró el run en 58; con autorización expresa del propietario se completó con una copia parcheada de `vision_eval.py` (umbral diario 0,05 USD en lugar de 0,12) montada solo en ese contenedor; producción y código intactos. Cuadre: `results.jsonl` y `vision_eval_gasto.json` = 0,223707 USD; 0 duplicados, sustituciones, errores de esquema ni errores; todos `STOP`. **Pendiente:** cuadrar la banda `ai_cost_log` (`vision_eval`) y confirmar 0 reservas (no se pudo leer desde la sesión). Máximo de salida de 3.8 Flash: 3574 tokens (6556 si se suma el razonamiento, probablemente doble conteo).
+
+| `human`, 19 casos | P / R artículos | Omitidos | Inventados (scorer) | Coste | p50 / p95 |
+|---|---|---|---|---|---|
+| gemini-3.5-flash-lite | 0,872 / 0,644 | 32 | 5 | 0,0414 USD (0,0021/análisis) | 2,1 / 2,8 s |
+| gemini-3.8-flash | 0,682 / 0,556 | 40 | 14 | 0,1746 USD (0,0087; 0,0175 desde 01/01/2027) | 11,1 / 20,9 s |
+| qwen/qwen3.8-flash | 0,658 / 0,478 | 47 | 13 | 0,0077 USD (0,0004) | 8,6 / 17,7 s |
+
+`V-4be80e` (comprador, informativo y aparte): ningún modelo acierta los juegos; Flash-Lite y 3.8 dan un título equivocado como «confirmada», Qwen dice «sin identificar».
+
+**Auditoría manual** (solo texto, sin fotos): `product_variant_acc` = 0 en los tres (scorer demasiado literal; no usar). Falsos fallos: sinónimos de accesorios (adaptador/cargador, base/dock) y títulos equivalentes (Fantastic 4, Pokémon Esmeralda, Mundo Misterioso). Errores reales: Qwen y 3.8 inventan ~9 títulos o artículos cada uno (3.8 cuenta 6 juegos inexistentes en `V-976a0f`; Qwen inventa títulos en `V-21427f`, `V-33e6f5`, `V-271c48`); Qwen cuenta un pack como un solo juego (`V-208125`); 3.8 toma una base por consola (`V-9b70dc`); Flash-Lite casi no inventa, pero omite juegos declarados en el título (`V-313f22`, `V-cfb604`). 3.8 y Qwen afirman «original» con más frecuencia.
+
+**Coste mensual** (a partir de 215 visiones en 4 días ≈ 54/día; cota superior, porque los 20 casos son lotes de 3 fotos y la producción actual cuesta ~0,001 USD por visión): Flash-Lite 3,3 USD/mes, 3.8 Flash 14,1 USD ahora y 28,2 desde 01/01/2027, Qwen 0,6. No se obtuvo el desglose de candidatos a lote ni los 7 días (la BD no era accesible).
+
+**Conclusión provisional:** Flash-Lite domina en precisión, cobertura, coste y latencia; 3.8 Flash no compensa (4 veces más caro, 8 desde enero, 5 veces más lento, inventa más). Mantener Flash-Lite para el inventario de lotes y vigilar sus omisiones; Ronda 2 solo si se quiere probar mayor resolución o un prompt que fuerce listar los juegos del título, con Flash-Lite.
+
+Gasto del piloto antes de la reanudación: **0,0954 de 0,55 USD** (quedan 0,455; del tope de 1 USD, 0,905). El 13/12 paró por el margen de producción (hoy 0,1246 de 0,25; mes 1,9023 de 5). Quedan 28 análisis (7 Flash-Lite, 7 Qwen, 14 de 3.8 Flash): unos 0,16 USD típicos y 0,31 como máximo; dos días si se lanza temprano.
 
 **Reanudar** (desde `/opt/wallapop-sniper`, misma orden cada día; no repite lo hecho ni reintenta errores):
 
