@@ -16,17 +16,17 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **6A** Bundle Intelligence (núcleo de lotes) | sí, **en sombra** | sí, 12/12 (`v2026.12.12-iteracion6a`) | contrastar el caso V-4be80e con la venta real; revisar la sombra de lotes con más tráfico |
 | **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | **cerrada** (60 de 60, `20261212-442a6d`, 17/12): decisión del propietario, `gemini-3.5-flash-lite` como modelo único de producción y de inventario de lotes; Ronda 2 pospuesta |
 | **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado** | sí, 13/12 (`v2026.12.13-iteracion6b`) | decisiones de la lista de 6B (sincronización CeX con el gancho apagado validada el 13/12) |
-| **6C, Fase 1** lotes con visión v2 en sombra, cola CeX y origen de los precios | sí, en la rama `iteracion-6c-fase1` | **no** | auditoría del propietario; integrar, desplegar y aplicar `config.json` |
+| **6C, Fase 1** lotes con visión v2 en sombra, cola CeX y origen de los precios | sí, en `main` (etiqueta `v2026.12.17-iteracion6c1`) | **no** | desplegar y después aplicar `config.json`; primeras evaluaciones `vision_shadow` |
 
 - **Producción:** etiqueta `v2026.12.13-iteracion6b` (`c310ff0`, 13/12 03:46), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` lleva 6B (rama `iteracion-6b-bundle-intel`, integrada por avance rápido el 13/12). Vuelta atrás: `tools/deploy.sh v2026.12.12-iteracion5b2 --skip-tests`.
+- **Desarrollo:** `main` lleva 6C Fase 1 (rama `iteracion-6c-fase1`, integrada por avance rápido el 17/12 con aprobación del propietario), sin desplegar. Vuelta atrás: `tools/deploy.sh v2026.12.13-iteracion6b --skip-tests`.
 - **Presupuestos aprobados por el propietario (10/12/2026):** 5 USD/mes, en compose y confirmado por el propietario en `/costes`; 0,25 USD/día, que fija él en `AI_DAILY_BUDGET_USD` de `.env` (no lo lee Claude; mientras no esté, rige 0,10 USD por defecto); límite externo de Gemini sin cambios. Objetivo futuro: 1–2 EUR/mes.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
 
-### 17/12/2026 · 6C, Fase 1: visión v2 en sombra, cola del catálogo y origen de los precios CeX (en rama, **sin desplegar**)
+### 17/12/2026 · 6C, Fase 1: visión v2 en sombra, cola del catálogo y origen de los precios CeX (integrada en `main`, **sin desplegar**)
 
 Rama `iteracion-6c-fase1` desde `main` (`afde06c`). Sin llamadas de IA, sin peticiones a CeX, Wallapop o Vinted, sin tocar producción. `lot_search` sigue apagado. Pruebas: 910 → **942**, todas OK en el contenedor aislado (60 s; 1 omitida, igual que antes).
 
@@ -500,7 +500,7 @@ Orden del plan V2 (por iteraciones). Las decisiones de radares, topes y presupue
 | **1** | en curso | **Validación y activación controlada de 4B:** ~~desplegar en sombra~~, ~~primera alerta por la bandeja~~, ~~reproducción dirigida~~ (5A); falta revisar la muestra humana exportada (visor de 5B.1) y `enforce_reject` por radar; la cadena de respaldos está limpia y desplegada | Menos llamadas sin perder alertas |
 | **5A** | desplegada 11/12 | ~~Clasificador `.4`~~, ~~caché por modelo~~, ~~`vision_eval.py`~~, ~~inventario visual~~, ~~despliegue~~ | Base para evaluar modelos sin mezclar respuestas |
 | **2** | **completada 17/12** | **Sniper Vision Evals**: ~~presupuesto~~, ~~fotos~~, ~~visor~~ (5B.1), ~~piloto de 20 casos para lotes~~ (5B.2, 60/60). Decisión: `gemini-3.5-flash-lite` como modelo único; **Ronda 2 pospuesta** | Modelo elegido con datos |
-| **3** | 6A desplegada en sombra 12/12; **6B desplegada 13/12** (`v2026.12.13-iteracion6b`, todo apagado) | **Bundle Intelligence:** ~~6A núcleo determinista~~; ~~6B catálogo, adaptador visual v2, cuarentena y cola del espejo CeX, valor P2P local, preparación de 6C~~. **6C Fase 1 en la rama `iteracion-6c-fase1`, pendiente de auditoría** (visión v2 en sombra, cola y ampliación CeX, origen de precios). **Siguiente: Fase 2** (búsquedas dedicadas a lotes con aprobación de familias, topes y consultas; ventas P2P con `bundle_item_sales`), con los datos de la sombra | Lotes rentables medidos |
+| **3** | 6A desplegada en sombra 12/12; **6B desplegada 13/12** (`v2026.12.13-iteracion6b`, todo apagado) | **Bundle Intelligence:** ~~6A núcleo determinista~~; ~~6B catálogo, adaptador visual v2, cuarentena y cola del espejo CeX, valor P2P local, preparación de 6C~~. **6C Fase 1 en `main` (`v2026.12.17-iteracion6c1`), pendiente de desplegar** (visión v2 en sombra, cola y ampliación CeX, origen de precios). **Siguiente: Fase 2** (búsquedas dedicadas a lotes con aprobación de familias, topes y consultas; ventas P2P con `bundle_item_sales`), con los datos de la sombra | Lotes rentables medidos |
 | **4** | pendiente | **Radares 2.0** (F6 radares nuevos con los datos de calificación y `ai_mode: off` para observar; Kindle, mini PC, calculadoras); **F5** partir `core_engine.py` | Según las métricas |
 | **5** | **bloqueada** | **Web privada** (F4: alertas, costes, veredictos y estados de evaluación de solo lectura). Dirección estética aprobada por el propietario con un prototipo HTML externo. Bloqueada hasta completar Vision Evals, Bundle Intelligence y Radares 2.0 y aprobar los requisitos técnicos definitivos; entonces Claude preparará las skills y los MCP de diseño aprobados (no se instala nada antes) | Requisitos técnicos aprobados |
 | **6** | pendiente | **Implementación de la web**, solo tras aprobar los requisitos | Revisión sin abrir la BD |
