@@ -204,7 +204,7 @@ class TestAssistedBuyPush(unittest.TestCase):
         cfg = ce.load_raw_config()
         notif = cfg.get("notifications", {})
         self.assertTrue(notif.get("push_top_deals_always"))
-        self.assertEqual(notif.get("push_top_deal_min_profit_eur"), 25)
+        self.assertEqual(notif.get("push_top_deal_min_profit_eur"), 20)
 
 
 class TestTopDealsReport(unittest.TestCase):

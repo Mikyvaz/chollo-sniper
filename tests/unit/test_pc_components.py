@@ -270,7 +270,7 @@ class TestAvisoSonoro(unittest.TestCase):
         self.assertFalse(push)
 
     def test_reventa_por_tope_con_poco_margen_va_en_silencio(self):
-        push, why = ce.decide_alert_push(self.conn, "WALLAPOP", "direct_chollo", 25, mode="resale",
+        push, why = ce.decide_alert_push(self.conn, "WALLAPOP", "direct_chollo", 20, mode="resale",
                                          seller=self.seller, score=8, price_cap_hit=True)
         self.assertFalse(push)
         self.assertIn("margen", why)

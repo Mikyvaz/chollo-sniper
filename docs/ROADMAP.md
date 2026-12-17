@@ -26,6 +26,10 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 ## Hecho
 
+### 17/12/2026 · Mínimos de aviso sonoro: 40/25 € → 25/20 € (solo configuración)
+
+`notifications.push_min_profit_eur` 40 → **25** y `push_top_deal_min_profit_eur` 25 → **20**, con aprobación del propietario. Motivo: el nivel 2 ya exige 25 € de beneficio P2P, así que las alertas de 25 a 40 € se aceptaban como chollo pero llegaban calladas. Simulación con los radares activos (18/11–17/12): de 2,5 a 3,1 avisos al día, 18 más en el mes, 15 de ellos ya no disponibles. Con valoración de confianza baja el mínimo es 37,5 € (×1,5). Sin cambios en regateo (80 €), vendedores sin valoraciones ni alto riesgo. **Vuelta atrás:** revertir el commit (incluye dos tests) y `config_diff.py --apply`.
+
 ### 17/12/2026 · 6C, Fase 1: visión v2 en sombra, cola del catálogo y origen de los precios CeX (desplegada el 17/12 con todo apagado)
 
 Rama `iteracion-6c-fase1` desde `main` (`afde06c`). Sin llamadas de IA, sin peticiones a CeX, Wallapop o Vinted, sin tocar producción. `lot_search` sigue apagado. Pruebas: 910 → **942**, todas OK en el contenedor aislado (60 s; 1 omitida, igual que antes).
