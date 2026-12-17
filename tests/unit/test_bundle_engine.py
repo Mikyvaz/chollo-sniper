@@ -69,7 +69,7 @@ V4_TITLE = "Nintendo Switch Azul y Roja"
 V4_DESC = ("Consola Nintendo Switch con mandos Joy-Con en colores azul y rojo, de diseño compacto y versátil.\n\n"
            "- Incluye caja original.\n- Juego físico incluido.")
 V4_LISTING = {"platform": "WALLAPOP", "item_id": "p618x15vm7z5", "radar_id": "switch_std_lite", "price": 70.0,
-              "landed_cost": 80.0, "title": V4_TITLE}
+              "landed_cost": 81.0, "title": V4_TITLE}  # coste real pagado, confirmado el 17/12/2026
 # HECHOS aportados por el propietario (identificación de lo recibido). La variante V1/V2 y la edición de Little
 # Nightmares están pendientes: identificación probable, no confirmada.
 V4_OWNER = [
@@ -149,7 +149,7 @@ class V4be80eTest(unittest.TestCase):
         self.assertAlmostEqual(a["conservative"]["income"], 83 * 0.9 + 22 * 0.9, places=2)
         # Esperado: la oferta sin verificar (81) sustituye al publicado (83) por ser menor
         self.assertAlmostEqual(a["expected"]["income"], 81 + 22, places=2)
-        self.assertEqual(a["conservative"]["investment"], 80.0)
+        self.assertEqual(a["conservative"]["investment"], 81.0)
         self.assertIn("aceptación", a["conservative"]["capital_recovery_note"])
         self.assertEqual(a["conservative"]["voucher_total_alternative"], 118 + 29)  # aparte, nunca sumado
         # Sin P2P contrastable: B no tiene ingresos y todo queda pendiente
@@ -174,7 +174,7 @@ class V4be80eTest(unittest.TestCase):
         self.assertEqual(d["channels"][uid_smp], "kept")
         self.assertAlmostEqual(d["income"], 81.0, places=2)               # solo lo vendido
         self.assertAlmostEqual(d["inventory_value_kept"], 22.0, places=2)  # valor de inventario, no ingreso
-        self.assertAlmostEqual(d["effective_cost_of_kept"], 80.0 - 81.0, places=2)
+        self.assertAlmostEqual(d["effective_cost_of_kept"], 81.0 - 81.0, places=2)  # coste − oferta de CeX
 
     def test_legacy_comparison(self):
         old = be.legacy_view(V4_LEGACY_DEAL, V4_LEGACY_VISION)

@@ -8,7 +8,7 @@ catálogo). Solo se sustituyen los servicios externos:
 - Mercado P2P: observaciones sintéticas (FIXTURE).
 
 Ningún número de este archivo es una cotización real ni un resultado comercial. El caso V-4be80e usa solo los
-hechos que aportó el propietario (contenido y coste comunicado de 80 €; la BD dice 81 €, pendiente de conciliar).
+hechos que aportó el propietario (contenido y coste real de 81 €, conciliado con `deals.bought_price` el 17/12/2026).
 """
 import _harness  # noqa: F401
 
@@ -125,7 +125,7 @@ class TestCasosReales(E2EBase):
             {"category": "game", "product": "Little Nightmares", "platform": "switch", "identification": "probable",
              "uncertainty": ["edición pendiente"]}]
         r = run("Nintendo Switch con caja y juegos", "Con Super Mario Party, Little Nightmares, dock, cargador y "
-                "cable HDMI.", "switch_std_lite", 80, owner=owner, cex=[SW_V1, SW_V2, SMP])
+                "cable HDMI.", "switch_std_lite", 70, landed=81, owner=owner, cex=[SW_V1, SW_V2, SMP])
         con = r.val("Nintendo Switch")
         self.assertEqual(con["cex_range"]["n"], 2)                 # V1 o V2: rango, sin elegir variante
         self.assertFalse(con["cex_range"]["variant_identified"])
@@ -135,12 +135,11 @@ class TestCasosReales(E2EBase):
         self.assertNotEqual(ln["identification"], be.CONFIRMED)    # edición pendiente: fuera del conservador
         for acc in ("Dock original", "Cargador", "Cable HDMI"):
             self.assertNotEqual(r.items[acc]["counts_as"], be.COUNTS_STANDALONE, acc)   # van con la consola
-        # coste: 80 € comunicado frente a 81 € en la BD: la diferencia es exactamente 1 € y no se oculta
-        r81 = run("Nintendo Switch con caja y juegos", "Con Super Mario Party, Little Nightmares, dock, cargador y "
-                  "cable HDMI.", "switch_std_lite", 81, owner=owner, cex=[SW_V1, SW_V2, SMP])
+        # la inversión es lo pagado de verdad (81 €), no el precio del anuncio (70 €)
         for sc in ("conservative", "expected"):
-            self.assertAlmostEqual(r.strat["A_cex_cash"][sc]["net_profit"] - r81.strat["A_cex_cash"][sc]["net_profit"],
-                                   1.0, places=2)
+            a = r.strat["A_cex_cash"][sc]
+            self.assertEqual(a["investment"], 81.0)
+            self.assertAlmostEqual(a["net_profit"], a["income"] - a["sale_costs"] - 81.0, places=2)
         self.assertNoAlert(r)
 
     def test_02_switch_oled_seis_juegos_sobre_el_tope_individual(self):

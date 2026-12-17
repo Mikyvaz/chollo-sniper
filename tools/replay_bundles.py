@@ -261,7 +261,7 @@ def replay_case(conn, targets, save=True):
                                     verified=False, note="oferta en tienda indicada por el propietario, sin verificar"))
         return qs
     listing = {"platform": "WALLAPOP", "item_id": "p618x15vm7z5", "radar_id": t["id"], "price": 70.0,
-               "landed_cost": 80.0}
+               "landed_cost": 81.0}  # coste real pagado (= deals.bought_price)
     ev = be.evaluate(listing, inv, quotes, detection=det.as_dict(compact=True))
     eid = be.save_evaluation(conn, ev, source="replay", deal_id=d["deal_id"]) if save else None
     st = ev["strategies"]

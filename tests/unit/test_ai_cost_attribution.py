@@ -181,6 +181,25 @@ class ItemAttributionTest(GatewayAccountingBase):
                                         conn=self.conn, raw_images=[], item_key="VINTED:777")
         self.assertEqual(gw.call_args.kwargs["item_key"], "VINTED:777")
 
+    def test_vision_rows_have_item_key_and_join_with_evaluations(self):
+        """6C.4: las filas «vision» y «vision_retry» llevan `item_key`. Es «PLATAFORMA:id»: cruzarlo con
+        `radar_evaluations.item_id` (sin plataforma) da 0 filas y parece que falta."""
+        target = {"id": "switch_oled", "name": "Switch OLED"}
+        with mock.patch.object(ce, "GEMINI_API_KEY", "k"), mock.patch.object(ce, "OPENROUTER_API_KEY", ""), \
+                mock.patch("core_engine._AI_HTTP_SESSION.post", side_effect=lambda *a, **k: resp(gemini_ok())), \
+                redirect_stdout(io.StringIO()):
+            for i, call_type in enumerate(("vision", "vision_retry")):
+                ce.analyze_and_generate_kit("WALLAPOP", "Switch OLED", f"desc {i}", 150.0, 160.0, False, target,
+                                            conn=self.conn, raw_images=[b"x" * (i + 1)], call_type=call_type,
+                                            item_key="WALLAPOP:777")
+        rows = self.conn.execute("SELECT call_type, item_key FROM ai_cost_log ORDER BY id").fetchall()
+        self.assertEqual(set(rows), {("vision", "WALLAPOP:777"), ("vision_retry", "WALLAPOP:777")})
+        self.conn.execute("CREATE TEMP TABLE ev (platform TEXT, item_id TEXT)")
+        self.conn.execute("INSERT INTO ev VALUES ('WALLAPOP', '777')")
+        join = "SELECT COUNT(*) FROM ai_cost_log l JOIN ev e ON l.item_key = "
+        self.assertEqual(self.conn.execute(join + "e.item_id").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute(join + "e.platform || ':' || e.item_id").fetchone()[0], len(rows))
+
     def test_cost_per_item_sums_all_attempts(self):
         self.call({"gemini-3.5-flash-lite": resp(gemini_ok(prompt=1000))}, ["gemini-3.5-flash-lite"], item_key="A:1")
         self.call({"gemini-3.5-flash-lite": [resp({}, status=503), resp(gemini_ok(prompt=2000))],
