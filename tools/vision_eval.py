@@ -50,7 +50,6 @@ import uuid
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_ROOT, "app") if os.path.isdir(os.path.join(_ROOT, "app")) else _ROOT)
 
-EVAL_PROMPT_VERSION = "veval-v2-inventario-2026.12.12"
 CALL_TYPE = "vision_eval"
 PLATFORM = "EVAL"
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
@@ -95,51 +94,14 @@ GEMINI_IMAGE_TOKENS = 1120
 PROMPT_CHARS_PER_TOKEN = 3
 TYPICAL_OUTPUT_TOKENS = {"lite": 600, "thinking": 1800}
 
-# Esquema v2: fuente única en app/vision_adapter.py (6B.1); mismos valores, el prompt no cambia (test de huella).
-from vision_adapter import (ITEM_CATEGORIES, INCLUSIONS, SCHEMA_TYPES, ENUMS, ITEM_REQUIRED,  # noqa: E402
-                            ITEM_OPTIONAL, ITEM_ENUMS, validate_output, item_errors as _item_errors)
-SCHEMA = {
-    "main_product_present": "bool: ¿se ve o se describe el producto principal del radar?",
-    "product": "producto principal identificado (p. ej. «Nintendo Switch Lite»)",
-    "variant": "modelo/variante exactos (p. ej. «HDH-001 turquesa», «PSP-3004»), o «»",
-    "items": "lista de artículos (formato abajo), producto principal incluido",
-    "authenticity": "original | dudosa | falsa | no_verificable",
-    "condition": "ok | defecto | no_evaluable",
-    "confidence": "alta | media | baja",
-    "evaluable": "bool: false si las fotos no permiten identificar",
-    "notes": "≤ 25 palabras",
-}
-ITEM_FORMAT = """Cada elemento de «items» es un objeto. Obligatorios:
-- "name": título comercial COMPLETO (nunca solo la saga: «Animal Crossing: New Leaf», no «Animal Crossing»). Accesorios en español.
-- "category": consola | juego | accesorio | embalaje | otro
-- "qty": número de unidades
-- "inclusion": confirmada (el anuncio lo ofrece) | probable (aparece junto al producto sin afirmarse) | desconocida | excluida (se dice que no va o no forma parte de la venta)
-- "photos": números (1, 2, 3) de las fotos donde se ve; [] si solo consta en el texto
-Opcionales, SOLO con evidencia (si no la hay, omite la clave): "platform", "variant", "edition" (incluida edición especial), "region", "format" (fisico | digital), "box" (si | no), "manual" (si | no), "accessories" (lista de lo que trae ese artículo dentro de su caja), "model" (código de consola, p. ej. HAC-001-01), "revision", "color", "uncertainty" (qué no se puede saber)."""
+# Esquema (6B.1) y prompt v2 (6C.1): fuente única en app/vision_adapter.py; el prompt no cambia (test de huella).
+from vision_adapter import (ITEM_CATEGORIES, INCLUSIONS, SCHEMA_TYPES, ENUMS, ITEM_REQUIRED,  # noqa: E402,F401
+                            ITEM_OPTIONAL, ITEM_ENUMS, SCHEMA, ITEM_FORMAT, INVENTORY_PROMPT_VERSION,
+                            validate_output, build_prompt, item_errors as _item_errors)
+EVAL_PROMPT_VERSION = INVENTORY_PROMPT_VERSION
 
 
 # ==================== PROMPT Y ESQUEMA ====================
-
-def build_prompt(case):
-    """Mismo prompt y mismos criterios para todos los modelos y configuraciones (solo cambian las fotos). Del caso solo
-    salen el tipo de radar, el título y la descripción: nunca las referencias, propuestas ni datos del comprador."""
-    keys = ", ".join(f'"{k}": {v}' for k, v in SCHEMA.items())
-    return (
-        "Inventario visual de un anuncio de segunda mano (España/UE).\n"
-        f"Tipo de radar: {case.get('radar_kind') or case.get('category') or 'desconocido'}\n"
-        f"Título: {case.get('title') or ''}\nDescripción: {(case.get('description') or 'Sin descripción')[:1500]}\n"
-        f"Fotos adjuntas: {case.get('_n_images', 0)}\n\n"
-        "INSTRUCCIONES: identifica con las FOTOS como prueba principal qué se vende exactamente. Un elemento por producto "
-        "distinto; el mismo objeto visto en varias fotos cuenta UNA sola vez. Una caja vacía es «embalaje», no el juego ni "
-        "la consola. Los mandos acoplados a la consola son parte de ella. Juegos de la pantalla o instalados son "
-        "«digital»; lo que es fondo o no forma parte de la venta es «excluida». Si el texto contradice las fotos, describe "
-        "lo que se ve y anótalo en «uncertainty». No inventes artículos, títulos, códigos ni regiones que no consten. "
-        "Autenticidad solo si se puede verificar en las fotos; si no, «no_verificable». Si las fotos no permiten "
-        "identificar, evaluable=false y confidence=«baja».\n"
-        f"{ITEM_FORMAT}\n"
-        f"Responde SOLO un JSON válido con estas claves exactas: {{{keys}}}"
-    )
-
 
 def prompt_sha(prompt_template_case=None):
     return hashlib.sha256(build_prompt(prompt_template_case or {"title": "", "description": ""}).encode()).hexdigest()

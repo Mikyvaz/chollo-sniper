@@ -84,7 +84,7 @@ CONFIG_PATH = os.getenv("CONFIG_PATH", "/app/config.json" if os.path.exists("/ap
 KITS_DIR = os.getenv("KITS_DIR", "/app/kits" if os.path.exists("/app") else "./kits")
 
 # Marca de versión del pipeline: se guarda en cada alerta (alert_context_json). Incrementar en cada despliegue.
-PIPELINE_VERSION = "2026.12.12-iter6a"
+PIPELINE_VERSION = "2026.12.17-iter6c1"
 # 4B: versión de los prompts de IA. Súbela al cambiar el texto del prompt de la Puerta 1 o de la visión: las entradas de
 # caché guardadas con otra versión dejan de reutilizarse (test_cache_versions vigila el texto del prompt).
 PRESCREEN_PROMPT_VERSION = "p1-2026.12.11"
@@ -475,6 +475,7 @@ def run_db_maintenance(conn=None):
         deleted["ai_budget_reservations"] = _acct.purge_old_reservations(conn.cursor())
         deleted.update(_evs.run_maintenance(conn.cursor()))  # 4A.1: aplazados caducados y purga a 45 días
         deleted.update(_outbox.run_maintenance(conn.cursor()))  # 4A.2: avisos caducados y purga a 30 días
+        deleted.update(purge_shadow_evaluations(conn.cursor()))  # 6C.1: lotes en sombra a 60 días
         preserved["reservations_swept"] = swept
         conn.commit()
         return {"preserved": preserved, "deleted": deleted}
@@ -1157,6 +1158,9 @@ GEMINI_NON_LITE_MAX_OUTPUT_TOKENS = 2048
 VISION_EVAL_MAX_OUTPUT_TOKENS = 2000
 VISION_EVAL_THINKING_OUTPUT_TOKENS = 4096
 VISION_EVAL_ATTEMPT_TIMEOUT_S = 45
+# 6C.1, solo la sombra de lotes (bundle_shadow): salida para un inventario (máximo del piloto con flash-lite: 747)
+LOT_SHADOW_CALL_TYPE = "lot_shadow"
+LOT_SHADOW_MAX_OUTPUT_TOKENS = 1500
 
 
 class ModelBreaker:
@@ -1210,6 +1214,21 @@ class _AIHTTPClient:
 
 
 _MODEL_BREAKER = ModelBreaker()
+
+
+class _ReadOnlyBreaker:
+    """6C.1: la sombra respeta el cortacircuitos de producción, pero ni sus fallos lo abren ni sus aciertos lo cierran."""
+
+    def __init__(self, breaker):
+        self.allow = breaker.allow
+
+    def record_success(self, model):
+        pass
+
+    def record_failure(self, model, retry_after=None):
+        pass
+
+
 _AI_HTTP_SESSION = _AIHTTPClient()
 
 
@@ -1409,6 +1428,7 @@ def ai_gateway_call(
     10. 5B.2: `openrouter_provider` (p. ej. `only`, `zdr`, `data_collection`, `allow_fallbacks`) y
         `openrouter_reasoning` se envían tal cual a OpenRouter y solo si se pasan. Con call_type «vision_eval» la
         salida y el plazo por intento admiten un inventario completo (VISION_EVAL_*).
+    11. 6C.1: call_type «lot_shadow» (bundle_shadow) tiene su propio límite de salida y no altera el cortacircuitos.
     """
     meta = meta if isinstance(meta, dict) else {}
     if cache_mode not in ("default", "off"):
@@ -1437,6 +1457,7 @@ def ai_gateway_call(
                                        (10 if call_type == "prescreen" else 20))
     attempt_cap = {"prescreen": 6, "vision_eval": VISION_EVAL_ATTEMPT_TIMEOUT_S}.get(call_type, 12)
     attempt_limit = min(float(timeout or 15), attempt_cap)
+    breaker = _ReadOnlyBreaker(_MODEL_BREAKER) if call_type == LOT_SHADOW_CALL_TYPE else _MODEL_BREAKER
     non_lite_output = (VISION_EVAL_THINKING_OUTPUT_TOKENS if call_type == "vision_eval"
                        else GEMINI_NON_LITE_MAX_OUTPUT_TOKENS)
 
@@ -1513,6 +1534,8 @@ def ai_gateway_call(
                 max_tokens = min(max_tokens, 1500)
             elif call_type == "vision_eval":
                 max_tokens = min(max_tokens, VISION_EVAL_MAX_OUTPUT_TOKENS)
+            elif call_type == LOT_SHADOW_CALL_TYPE:
+                max_tokens = min(max_tokens, LOT_SHADOW_MAX_OUTPUT_TOKENS)
             else:
                 max_tokens = min(max_tokens, 500)
 
@@ -1592,7 +1615,7 @@ def ai_gateway_call(
                 for model in candidate_models:
                     if "3.8" in model and not strict_models:
                         continue  # producción no enruta a 3.8; las evaluaciones explícitas sí pueden pedirlo
-                    if not _MODEL_BREAKER.allow(model):
+                    if not breaker.allow(model):
                         if strict_models:
                             meta["errors"].append(f"gemini:{model}:breaker_open")
                         continue
@@ -1630,7 +1653,7 @@ def ai_gateway_call(
                                          finish_reason=finish, model_resolved=resp_json.get("modelVersion"))
                                 print(f"[AI_GATEWAY] MAX_TOKENS {model} out={usage.output_tokens} "
                                       f"thoughts={usage.reasoning_tokens}")
-                                _MODEL_BREAKER.record_failure(model)
+                                breaker.record_failure(model)
                                 continue
 
                             if candidates:
@@ -1646,7 +1669,7 @@ def ai_gateway_call(
                                      started, usage=usage, finish_reason=finish,
                                      model_resolved=resp_json.get("modelVersion"))
                             if parsed_result is not None:
-                                _MODEL_BREAKER.record_success(model)
+                                breaker.record_success(model)
                                 break
                         elif resp.status_code == 404:
                             accounted = True
@@ -1657,21 +1680,21 @@ def ai_gateway_call(
                             _account(model, "gemini", f"http_{resp.status_code}", resp.status_code, started)
                             if resp.status_code == 429 or 500 <= resp.status_code < 600:
                                 retry_after = resp.headers.get("Retry-After") if resp.status_code == 429 else None
-                                _MODEL_BREAKER.record_failure(model, retry_after=retry_after)
+                                breaker.record_failure(model, retry_after=retry_after)
                             print(f"[WARN AI_GATEWAY] HTTP {resp.status_code} en {model}: {_redact(resp.text[:120])}")
                     except Exception as e:
                         is_timeout = isinstance(e, (TimeoutError, std_requests.Timeout, requests.exceptions.Timeout))
                         if not accounted:
                             _account(model, "gemini", "timeout" if is_timeout else "exception", None, started)
                         if is_timeout:
-                            _MODEL_BREAKER.record_failure(model)
+                            breaker.record_failure(model)
                         print(f"[WARN AI_GATEWAY] Excepción Gemini ({model}): {_redact(e)}")
                         continue
 
             # 7. Intento con OpenRouter Fallback
             if parsed_result is None and OPENROUTER_API_KEY:
                 for fallback_model in openrouter_models:
-                    if not _MODEL_BREAKER.allow(fallback_model):
+                    if not breaker.allow(fallback_model):
                         if strict_models:
                             meta["errors"].append(f"openrouter:{fallback_model}:breaker_open")
                         continue
@@ -1716,7 +1739,7 @@ def ai_gateway_call(
                                 _account(fallback_model, "openrouter", "provider_error", 200, started,
                                          price=_acct.unbilled_price("error de OpenRouter en el cuerpo"))
                                 print(f"[WARN AI_GATEWAY] OpenRouter error ({fallback_model}): {_redact(str(message)[:200])}")
-                                _MODEL_BREAKER.record_failure(fallback_model, retry_after=resp.headers.get("Retry-After"))
+                                breaker.record_failure(fallback_model, retry_after=resp.headers.get("Retry-After"))
                                 continue
                             # Quién sirvió de verdad la petición dentro de OpenRouter (evaluaciones)
                             meta["upstream_provider"] = str(resp_json.get("provider") or "")[:60] or None
@@ -1731,7 +1754,7 @@ def ai_gateway_call(
                                 _account(fallback_model, "openrouter", "max_tokens", 200, started,
                                          finish_reason=finish, **or_kw)
                                 print(f"[AI_GATEWAY] MAX_TOKENS {fallback_model} out={usage.billed_output_tokens}")
-                                _MODEL_BREAKER.record_failure(fallback_model)
+                                breaker.record_failure(fallback_model)
                                 continue
                             raw_text = resp_json["choices"][0]["message"].get("content", "")
                             raw_parsed = repair_and_parse_json(raw_text, schema_defaults=None)
@@ -1741,21 +1764,21 @@ def ai_gateway_call(
                             if raw_parsed is not None:
                                 parsed_result = repair_and_parse_json(raw_text, schema_defaults=schema_defaults)
                                 used_model, used_provider = fallback_model, "openrouter"
-                                _MODEL_BREAKER.record_success(fallback_model)
+                                breaker.record_success(fallback_model)
                                 break
                         else:
                             accounted = True
                             _account(fallback_model, "openrouter", f"http_{resp.status_code}", resp.status_code, started)
                             if resp.status_code == 429 or 500 <= resp.status_code < 600:
                                 retry_after = resp.headers.get("Retry-After") if resp.status_code == 429 else None
-                                _MODEL_BREAKER.record_failure(fallback_model, retry_after=retry_after)
+                                breaker.record_failure(fallback_model, retry_after=retry_after)
                             print(f"[WARN AI_GATEWAY] HTTP {resp.status_code} en {fallback_model}: {_redact(resp.text[:120])}")
                     except Exception as e:
                         is_timeout = isinstance(e, (TimeoutError, std_requests.Timeout, requests.exceptions.Timeout))
                         if not accounted:
                             _account(fallback_model, "openrouter", "timeout" if is_timeout else "exception", None, started)
                         if is_timeout:
-                            _MODEL_BREAKER.record_failure(fallback_model)
+                            breaker.record_failure(fallback_model)
                         print(f"[WARN AI_GATEWAY] Excepción OpenRouter ({fallback_model}): {_redact(e)}")
                         continue
 
@@ -4295,6 +4318,7 @@ BUNDLE_MAX_EXTRAS = 4  # mismo límite en el prompt de visión, en su parser y a
 
 # 6A: plataformas, compatibilidades y accesorios incluidos viven en bundle_engine (fuente única, mismos valores).
 from bundle_engine import (RADAR_EXTRAS_PLATFORM, EXTRAS_COMPATIBLE_PLATFORMS, EXTRAS_INCLUDED_WITH_CONSOLE,  # noqa: E402
+                           purge_shadow_evaluations,
                            PLATFORM_PATTERNS as _EXTRAS_PLATFORM_PATTERNS)
 _EXTRAS_PLATFORM_WORDS = re.compile(
     r"\b(?:new|nintendo|switch ?2|switch|[23]ds|n?dsi?|ds lite|lite|xl|ll|game ?boy|gba|gbc|advance|colou?r|"

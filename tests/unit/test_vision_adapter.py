@@ -257,11 +257,10 @@ class TestApagado(unittest.TestCase):
     def test_integracion_apagada_por_defecto(self):
         self.assertFalse(va.adapter_enabled({}))
         self.assertFalse(va.adapter_enabled({"bundles": {}}))
-        with open(os.path.join(_harness._ROOT, "config.json"), encoding="utf-8") as f:
-            cfg = json.load(f)
-        self.assertFalse(va.adapter_enabled(cfg))
+        self.assertFalse(va.adapter_enabled({"bundles": {"vision_adapter": "true"}}))   # solo el booleano
 
-    def test_ningun_modulo_de_produccion_lo_importa(self):
+    def test_solo_lo_usa_la_sombra(self):
+        """6C.1: en producción solo lo importa `bundle_shadow`; los servicios no lo tocan directamente."""
         for mod in ("core_engine", "sniper", "vinted_sniper", "bot", "outcome_tracker"):
             with open(os.path.join(_harness._APP, mod + ".py"), encoding="utf-8") as f:
                 src = f.read()

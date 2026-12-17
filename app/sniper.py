@@ -25,6 +25,7 @@ from logger import setup_logger, log_metric, compute_pipeline_ms
 import evaluation_state as evs
 import listing_classifier as _clf
 import bundle_engine as _bundles
+import bundle_shadow as _lots
 from text_rules import ai_mode_off
 import service_health as _svc
 from core_engine import (
@@ -878,7 +879,11 @@ def main():
                                 )
                                 if ai_data_retry:
                                     ai_data = ai_data_retry
+                                raw_photos = more_photos
                         t["vision_end"] = time.perf_counter()
+                        # 6C.1: candidato a lote con veredicto real: evaluación visual v2 en sombra, en otro hilo
+                        _lots.after_gate2(ev.outcome, "WALLAPOP", item_id, title, desc, price, landed_cost, target,
+                                          config, raw_photos, ai_data)
 
                         if ai_data and not ai_data.get("_api_error"):
                             save_item_embedding(

@@ -48,6 +48,10 @@
     "push_top_deals_always": true,
     "push_top_deal_min_profit_eur": 25
   },
+  "bundles": {
+    "vision_adapter": true,
+    "catalog_queue": true
+  },
   "cex_catalog_expansion": {
     "enabled": true,
     "max_queries_per_run": 5,

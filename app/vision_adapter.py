@@ -11,10 +11,10 @@ Reglas:
 - Salida no válida, truncada o incompleta: se rescata lo que esté completo y el inventario queda incompleto; nunca se
   inventa nada para completarla.
 - El texto del anuncio es contenido NO FIABLE: se detectan instrucciones dirigidas a la IA y, si un artículo solo
-  se apoya en ese texto, no se da por confirmado. `untrusted_block` prepara ese texto para un prompt (6B, futuro).
+  se apoya en ese texto, no se da por confirmado. `untrusted_block` prepara ese texto para un prompt futuro.
 
-La integración con la IA está APAGADA (`config.json → bundles.vision_adapter`, por defecto false): este módulo
-solo se usa en tests, en el replay y en la herramienta de evaluación.
+La llamada al modelo la hace `bundle_shadow` (6C.1), solo en sombra y solo con `config.json → bundles.vision_adapter:
+true` (ausente = apagada). Aquí vive también el prompt v2, el mismo que usó el piloto 5B.2 (`tools/vision_eval.py`).
 """
 import json
 import re
@@ -37,6 +37,49 @@ ITEM_OPTIONAL = {"platform": str, "variant": str, "edition": str, "region": str,
                  "manual": str, "accessories": list, "model": str, "revision": str, "color": str, "uncertainty": str}
 ITEM_ENUMS = {"category": set(ITEM_CATEGORIES), "inclusion": set(INCLUSIONS), "format": {"fisico", "digital"},
               "box": {"si", "no"}, "manual": {"si", "no"}}
+
+# --- Prompt v2 (6C.1: aquí, porque lo usan la sombra de producción y tools/vision_eval.py) ------------------------
+INVENTORY_PROMPT_VERSION = "veval-v2-inventario-2026.12.12"
+SCHEMA = {
+    "main_product_present": "bool: ¿se ve o se describe el producto principal del radar?",
+    "product": "producto principal identificado (p. ej. «Nintendo Switch Lite»)",
+    "variant": "modelo/variante exactos (p. ej. «HDH-001 turquesa», «PSP-3004»), o «»",
+    "items": "lista de artículos (formato abajo), producto principal incluido",
+    "authenticity": "original | dudosa | falsa | no_verificable",
+    "condition": "ok | defecto | no_evaluable",
+    "confidence": "alta | media | baja",
+    "evaluable": "bool: false si las fotos no permiten identificar",
+    "notes": "≤ 25 palabras",
+}
+ITEM_FORMAT = """Cada elemento de «items» es un objeto. Obligatorios:
+- "name": título comercial COMPLETO (nunca solo la saga: «Animal Crossing: New Leaf», no «Animal Crossing»). Accesorios en español.
+- "category": consola | juego | accesorio | embalaje | otro
+- "qty": número de unidades
+- "inclusion": confirmada (el anuncio lo ofrece) | probable (aparece junto al producto sin afirmarse) | desconocida | excluida (se dice que no va o no forma parte de la venta)
+- "photos": números (1, 2, 3) de las fotos donde se ve; [] si solo consta en el texto
+Opcionales, SOLO con evidencia (si no la hay, omite la clave): "platform", "variant", "edition" (incluida edición especial), "region", "format" (fisico | digital), "box" (si | no), "manual" (si | no), "accessories" (lista de lo que trae ese artículo dentro de su caja), "model" (código de consola, p. ej. HAC-001-01), "revision", "color", "uncertainty" (qué no se puede saber)."""
+
+
+def build_prompt(case):
+    """Mismo prompt y mismos criterios para todos los modelos y configuraciones (solo cambian las fotos). Del caso solo
+    salen el tipo de radar, el título y la descripción: nunca las referencias, propuestas ni datos del comprador."""
+    keys = ", ".join(f'"{k}": {v}' for k, v in SCHEMA.items())
+    return (
+        "Inventario visual de un anuncio de segunda mano (España/UE).\n"
+        f"Tipo de radar: {case.get('radar_kind') or case.get('category') or 'desconocido'}\n"
+        f"Título: {case.get('title') or ''}\nDescripción: {(case.get('description') or 'Sin descripción')[:1500]}\n"
+        f"Fotos adjuntas: {case.get('_n_images', 0)}\n\n"
+        "INSTRUCCIONES: identifica con las FOTOS como prueba principal qué se vende exactamente. Un elemento por producto "
+        "distinto; el mismo objeto visto en varias fotos cuenta UNA sola vez. Una caja vacía es «embalaje», no el juego ni "
+        "la consola. Los mandos acoplados a la consola son parte de ella. Juegos de la pantalla o instalados son "
+        "«digital»; lo que es fondo o no forma parte de la venta es «excluida». Si el texto contradice las fotos, describe "
+        "lo que se ve y anótalo en «uncertainty». No inventes artículos, títulos, códigos ni regiones que no consten. "
+        "Autenticidad solo si se puede verificar en las fotos; si no, «no_verificable». Si las fotos no permiten "
+        "identificar, evaluable=false y confidence=«baja».\n"
+        f"{ITEM_FORMAT}\n"
+        f"Responde SOLO un JSON válido con estas claves exactas: {{{keys}}}"
+    )
+
 
 CATEGORY_MAP = {"consola": "console", "juego": "game", "accesorio": "accessory", "embalaje": "packaging",
                 "otro": "other"}
@@ -302,8 +345,8 @@ class AdapterResult:
 
 
 def adapter_enabled(config):
-    """La integración efectiva (escáneres, avisos) exige `bundles.vision_adapter: true`. Apagada por defecto."""
-    return bool(be.policy(config).get("vision_adapter"))
+    """La sombra (`bundle_shadow`) exige el booleano `bundles.vision_adapter: true`. Apagada por defecto."""
+    return be.policy(config).get("vision_adapter") is True
 
 
 def adapt_v2(listing_ref, raw, *, title="", description="", main_platform=None, provider="unknown", model=None):

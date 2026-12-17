@@ -379,7 +379,8 @@ POLICY_DEFAULTS = {
     "radar_caps": {},         # {"switch_std_lite": 160}: tope de lote por radar (lo fija el propietario)
     "min_items": 2,           # un lote necesita al menos 2 artículos respaldados para usar su tope
     "lot_types": ["console_with_extras", "multi_console", "games_only", "description_extras", "visual_extras"],
-    "vision_adapter": False,  # 6B.1: inventario visual v2 -> motor de lotes. APAGADO (sin integración con la IA)
+    "vision_adapter": False,  # 6C.1: inventario visual v2 en sombra tras la Puerta 2 (bundle_shadow)
+    "catalog_queue": False,   # 6C.2: los artículos sin ficha CeX de esos lotes entran en catalog_queue
 }
 
 
@@ -1806,6 +1807,24 @@ def save_evaluation(conn, ev, source="shadow", deal_id=None, status="shadow"):
                  json.dumps(it.get("uncertainty"), ensure_ascii=False),
                  json.dumps(it.get("provenance") or {}, ensure_ascii=False)))
     return eid
+
+
+SHADOW_SOURCES = ("vision_shadow", "text_shadow")
+SHADOW_RETENTION_DAYS = 60
+
+
+def purge_shadow_evaluations(c):
+    """Mantenimiento (6C.1): borra las evaluaciones en sombra de más de SHADOW_RETENTION_DAYS días, salvo las que tengan
+    ventas registradas. No crea las tablas si no existen. Va en la transacción de quien llama."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bundle_evaluations'").fetchone():
+        return {}
+    old = ("SELECT id FROM bundle_evaluations WHERE source IN (?, ?) AND created_at < datetime('now', ?) AND id NOT IN "
+           "(SELECT evaluation_id FROM bundle_item_sales WHERE evaluation_id IS NOT NULL)")
+    args = SHADOW_SOURCES + (f"-{SHADOW_RETENTION_DAYS} days",)
+    c.execute(f"DELETE FROM bundle_items WHERE evaluation_id IN ({old})", args)
+    items = c.rowcount
+    c.execute(f"DELETE FROM bundle_evaluations WHERE id IN ({old})", args)
+    return {"bundle_items": items, "bundle_evaluations": c.rowcount}
 
 
 def load_evaluation(conn, platform, item_id, source=None):
