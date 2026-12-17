@@ -6,8 +6,8 @@
    procedencia y duplicados.
 2. Cola persistente y deduplicada de productos por catalogar (`catalog_queue`), alimentada con las valoraciones del
    motor de lotes (artículos sin ficha o con variante sin ficha) y ordenada por una prioridad explicable.
-3. Ampliación selectiva del espejo, integrada en la sincronización CeX existente y APAGADA
-   (`cex_catalog_expansion.enabled=false`): con cuota por ejecución y por día, solo en sincronizaciones completas,
+3. Ampliación selectiva del espejo, integrada en la sincronización CeX existente y apagada si falta
+   `cex_catalog_expansion.enabled: true`: con cuota por ejecución y por día, solo en sincronizaciones completas,
    caché negativa con reintentos espaciados, registro de consultas y control de edad. Apagada no pide nada.
 
 Sin dependencias de core_engine (lo importa core_engine): solo sqlite3, json y product_catalog.
@@ -336,17 +336,32 @@ def collect_missing(evaluations):
 
 def enqueue(conn, entries, active_radars, now=None):
     """Suma las entradas a la cola (deduplicada por clave) y recalcula su prioridad. Devuelve (nuevas, actualizadas).
-    Nunca reabre lo resuelto ni acorta una espera de la caché negativa."""
+    Nunca reabre lo resuelto ni acorta una espera de la caché negativa. 6C.2: un lote que ya contó para un producto no
+    vuelve a sumar (una rebaja u otro radar lo evalúan otra vez), y la lectura y la escritura van en una transacción
+    inmediata porque los dos escáneres llenan la misma cola."""
     now = now or time.time()
     ensure_queue(conn)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        counts = _enqueue_rows(conn, entries, active_radars, now)
+        conn.commit()
+        return counts
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+def _enqueue_rows(conn, entries, active_radars, now):
     new = upd = 0
     for e in entries:
         row = conn.execute("SELECT occurrences, lots_json, radars_json, status FROM catalog_queue WHERE key=?",
                            (e["key"],)).fetchone()
         if row:
-            lots = list(dict.fromkeys(json.loads(row[1] or "[]") + e["lots"]))[-MAX_LOTS_KEPT:]
+            known = json.loads(row[1] or "[]")
+            lots = list(dict.fromkeys(known + e["lots"]))[-MAX_LOTS_KEPT:]
             radars = sorted(set(json.loads(row[2] or "[]")) | set(e["radars"]))
-            merged = dict(e, occurrences=int(row[0]) + e["occurrences"], lots=lots, radars=radars)
+            repeated = bool(e["lots"]) and set(e["lots"]) <= set(known)
+            merged = dict(e, occurrences=int(row[0]) + (0 if repeated else e["occurrences"]), lots=lots, radars=radars)
         else:
             merged = dict(e, lots=e["lots"][-MAX_LOTS_KEPT:], radars=sorted(set(e["radars"])))
         score, comp = priority_of(merged, active_radars)
@@ -367,11 +382,10 @@ def enqueue(conn, entries, active_radars, now=None):
                           json.dumps(merged["radars"]), score, json.dumps(comp, ensure_ascii=False), status, now,
                           now))
             new += 1
-    conn.commit()
     return new, upd
 
 
-# --- 3. Ampliación selectiva (apagada) --------------------------------------------------------------------------------
+# --- 3. Ampliación selectiva (apagada si falta en la configuración) ------------------------------------------------
 EXPANSION_DEFAULTS = {
     "enabled": False,
     "max_queries_per_run": 5,        # solo en sincronizaciones completas (cada 12 h): como mucho +10 consultas al día

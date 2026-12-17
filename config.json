@@ -48,6 +48,18 @@
     "push_top_deals_always": true,
     "push_top_deal_min_profit_eur": 25
   },
+  "cex_catalog_expansion": {
+    "enabled": true,
+    "max_queries_per_run": 5,
+    "max_queries_per_day": 10,
+    "min_priority": 8.0,
+    "retry_backoff_hours": [24, 72, 168],
+    "refresh_after_days": 6,
+    "refresh_only_if_seen_days": 14
+  },
+  "lot_search": {
+    "enabled": false
+  },
   "global_blacklist": [
     "busco",
     "compro",

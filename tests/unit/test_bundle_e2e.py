@@ -365,7 +365,7 @@ class TestRegresiones(E2EBase):
     def test_23_ninguna_peticion_ni_alerta(self):
         r = run("Lote New 3DS XL juegos", "Pokemon X y Pokemon Y", "new_3ds_family", 20, cex=PKMN)
         self.assertFalse(ls.policy(CFG)["enabled"])
-        self.assertFalse(ca_enabled := ci.expansion_policy(CFG)["enabled"])   # noqa: F841
+        self.assertFalse(ci.expansion_policy({})["enabled"])      # ampliación CeX: apagada si falta en la configuración
         self.assertNoAlert(r)
 
 

@@ -130,13 +130,26 @@ class TestCola(unittest.TestCase):
                           .fetchone()[0])
         self.assertIn("radares_activos", comp)
 
-    def test_reencolar_suma_y_no_reabre_lo_resuelto(self):
+    def test_reencolar_suma_lotes_nuevos_y_no_reabre_lo_resuelto(self):
         ci.enqueue(self.conn, ci.collect_missing(self.evals()), ACTIVE)
         self.conn.execute("UPDATE catalog_queue SET status='resolved' WHERE key='game:mk7-3ds'")
+        self.conn.commit()
+        again = ci.collect_missing(self.evals()[:1])
+        sql = "SELECT occurrences, status FROM catalog_queue WHERE key='game:mk7-3ds'"
+        ci.enqueue(self.conn, again, ACTIVE)                    # el mismo lote, evaluado otra vez: no suma
+        self.assertEqual(self.conn.execute(sql).fetchone(), (2, "resolved"))
+        new = self.evals()[0]
+        new["listing"]["item_id"] = "99"
+        ci.enqueue(self.conn, ci.collect_missing([new]), ACTIVE)
+        self.assertEqual(self.conn.execute(sql).fetchone(), (3, "resolved"))
+
+    def test_un_error_no_deja_la_cola_a_medias(self):
         ci.enqueue(self.conn, ci.collect_missing(self.evals()[:1]), ACTIVE)
-        occ, status = self.conn.execute("SELECT occurrences, status FROM catalog_queue WHERE key='game:mk7-3ds'"
-                                        ).fetchone()
-        self.assertEqual((occ, status), (3, "resolved"))
+        before = self.conn.execute("SELECT * FROM catalog_queue").fetchall()
+        with self.assertRaises(KeyError):
+            ci.enqueue(self.conn, ci.collect_missing(self.evals()[1:2]) + [{"key": "x"}], ACTIVE)
+        self.assertEqual(self.conn.execute("SELECT * FROM catalog_queue").fetchall(), before)
+        self.assertFalse(self.conn.in_transaction)
 
 
 class TestAmpliacion(unittest.TestCase):
@@ -149,12 +162,33 @@ class TestAmpliacion(unittest.TestCase):
         self.assertFalse(ci.expansion_policy({})["enabled"])
         self.assertFalse(ci.expansion_policy({"cex_catalog_expansion": {"enabled": "true"}})["enabled"])
         self.assertEqual(ci.plan_expansion(self.conn, {}), [])
+        fetch = mock.Mock()
+        self.assertEqual(ci.run_expansion(self.conn, {}, fetch), [])
+        fetch.assert_not_called()
+
+    def test_config_del_repositorio_respeta_las_cuotas(self):
+        """6C.2: preparada en config.json; producción no la ve hasta `config_diff.py --apply`."""
         with open(os.path.join(_harness._ROOT, "config.json"), encoding="utf-8") as f:
             cfg = json.load(f)
-        self.assertEqual(ci.plan_expansion(self.conn, cfg), [])
-        fetch = mock.Mock()
-        self.assertEqual(ci.run_expansion(self.conn, cfg, fetch), [])
-        fetch.assert_not_called()
+        pol = ci.expansion_policy(cfg)
+        self.assertEqual(pol, dict(ci.EXPANSION_DEFAULTS, enabled=True))
+        for i in range(30):
+            e = {"key": f"game:x{i}", "kind": "game", "platform": "3ds", "canonical_id": None, "variant": None,
+                 "display": f"X{i}", "query": f"Juego {i} 3DS", "reason": "sin_ficha", "occurrences": 9,
+                 "lots": [f"W:{i}"], "radars": ["new_3ds_family"]}
+            ci.enqueue(self.conn, [e], ACTIVE)
+        now, asked = time.time(), []
+
+        def fetch(q):
+            asked.append(q)
+            return [], ""
+        for _ in range(4):                                     # cuatro completas el mismo día
+            ci.run_expansion(self.conn, cfg, fetch, exclude=["Juego 0 3DS"])
+            self.conn.commit()
+        self.assertEqual(len(asked), 10)                       # 5 + 5 y nada más
+        self.assertEqual(len(set(asked)), 10)                  # caché negativa: ninguna repetida
+        self.assertNotIn("Juego 0 3DS", asked)                 # ya es consulta maestra
+        self.assertGreater(time.time(), now)
 
     def test_plan_con_cuota_sin_pausados_ni_maestras(self):
         plan = ci.plan_expansion(self.conn, ON, exclude=["Mario Kart 7 3DS"])
