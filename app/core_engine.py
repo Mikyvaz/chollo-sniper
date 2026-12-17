@@ -765,6 +765,8 @@ def init_db(conn=None):
         except sqlite3.OperationalError:
             pass  # columna ya existente (o añadida a la vez por otro contenedor)
 
+        ensure_cex_price_sources(conn)  # 6C.3
+
         # 4A.1: observación global + evaluación por radar + reclamación de avisos (aditivo, sin reevaluar el histórico)
         _evs.ensure_schema(conn)
         # 4A.2: bandeja de salida de avisos (vacía al migrar: el histórico no se reenvía)
@@ -3785,6 +3787,32 @@ def ensure_cex_sync_table(conn):
     conn.commit()
 
 
+def ensure_cex_price_sources(conn):
+    """6C.3, aditiva e idempotente: de qué campo de Algolia salió cada precio del espejo. El código anterior escribe por
+    nombre de columna y las ignora (quedan a NULL hasta la siguiente sincronización con este código)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(cex_catalog_mirror)")}
+    for col in ("cash_src", "voucher_src"):
+        if cols and col not in cols:
+            try:
+                conn.execute(f"ALTER TABLE cex_catalog_mirror ADD COLUMN {col} TEXT")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e):  # otro contenedor la añadió a la vez
+                    raise
+
+
+# Campos de Algolia por orden de preferencia: vale el primero con valor (0 y ausente pasan al siguiente)
+CEX_CASH_FIELDS = ("cashPriceCalculated", "cashBuyPrice", "cashPrice")
+CEX_VOUCHER_FIELDS = ("exchangePriceCalculated", "exchangePrice")
+
+
+def _cex_price_and_source(h, fields):
+    """(precio, campo de Algolia del que sale) o (0.0, None) si ningún campo trae valor."""
+    for f in fields:
+        if h.get(f):
+            return float(h[f]), f
+    return 0.0, None
+
+
 def _last_cex_ok(conn):
     """Fin de la última sincronización correcta (epoch). Sin registro (primer arranque con 4A.2): la ficha más
     reciente del espejo si hay al menos 100, para no repetir la sincronización que ya hizo 4A.1."""
@@ -3841,7 +3869,8 @@ def _begin_cex_sync(conn, owner, mode, n_queries, now):
 
 
 def _fetch_cex_master_query(q):
-    """Una consulta maestra a Algolia (red, sin BD). Devuelve (hits normalizados, error o '')."""
+    """Una consulta maestra a Algolia (red, sin BD). Devuelve (filas, error o ''); fila: box_id, nombre, categoría,
+    efectivo, vale, venta, campo del efectivo y campo del vale (6C.3)."""
     url = "https://search.webuy.io/1/indexes/prod_cex_es/query"
     headers = {"Content-Type": "application/json", "Accept": "application/json",
                "Origin": "https://es.webuy.com", "Referer": "https://es.webuy.com/"}
@@ -3861,13 +3890,13 @@ def _fetch_cex_master_query(q):
         box_id = str(h.get("boxId") or "").strip()
         if not box_id:
             continue
-        cash = float(h.get("cashPriceCalculated") or h.get("cashBuyPrice") or h.get("cashPrice") or 0.0)
-        voucher = float(h.get("exchangePriceCalculated") or h.get("exchangePrice") or 0.0)
+        cash, cash_src = _cex_price_and_source(h, CEX_CASH_FIELDS)
+        voucher, voucher_src = _cex_price_and_source(h, CEX_VOUCHER_FIELDS)
         sell = float(h.get("sellPrice") or 0.0)
         if cash <= 0 and sell <= 0:
             continue
         rows.append((box_id, str(h.get("boxName") or "").strip(), str(h.get("categoryFriendlyName") or "").strip(),
-                     cash, voucher, sell))
+                     cash, voucher, sell, cash_src, voucher_src))
     return rows, ""
 
 
@@ -3883,6 +3912,7 @@ def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None, owner=N
     owner = owner or f"cex:{socket.gethostname()}:{os.getpid()}"
     try:
         ensure_cex_sync_table(conn)
+        ensure_cex_price_sources(conn)
         all_queries = list(master_queries if master_queries is not None else CEX_MASTER_QUERIES)
         mode, queries = ("full", all_queries) if force else cex_sync_plan(conn, master_queries=all_queries)
         if not mode:
@@ -3915,11 +3945,10 @@ def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None, owner=N
         now = time.time()
         with _outbox.atomic(conn):
             for rows in list(fetched.values()) + [expansion_rows]:
-                for box_id, bname, cat, cash, voucher, sell in rows:
+                for row in rows:
                     conn.execute("INSERT OR REPLACE INTO cex_catalog_mirror (box_id, box_name, category_name, "
-                                 "cash_price, voucher_price, sell_price, last_synced) "
-                                 "VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
-                                 (box_id, bname, cat, cash, voucher, sell))
+                                 "cash_price, voucher_price, sell_price, cash_src, voucher_src, last_synced) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)", row)
                     written += 1
             if status == "ok" and mode == "full":
                 purged = conn.execute("DELETE FROM cex_catalog_mirror WHERE last_synced < datetime('now', ?)",
@@ -4063,11 +4092,15 @@ def _mirror_candidates(conn, clean_q):
 
 
 def _normalize_algolia_hit(h):
+    cash, cash_src = _cex_price_and_source(h, CEX_CASH_FIELDS)
+    voucher, voucher_src = _cex_price_and_source(h, CEX_VOUCHER_FIELDS)
     return {
         "box_name": str(h.get("boxName") or ""),
         "category": str(h.get("categoryFriendlyName") or ""),
-        "cash": float(h.get("cashPriceCalculated") or h.get("cashBuyPrice") or h.get("cashPrice") or 0),
-        "voucher": float(h.get("exchangePriceCalculated") or h.get("exchangePrice") or 0),
+        "cash": cash,
+        "voucher": voucher,
+        "cash_src": cash_src,
+        "voucher_src": voucher_src,
         "sell": float(h.get("sellPrice") or 0),
         "box_id": str(h.get("boxId") or ""),
         "in_stock_online": bool(h.get("inStockOnline")),

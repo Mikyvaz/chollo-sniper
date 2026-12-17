@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""6B.3 · Catálogo CeX: cuarentena de precios, cola de productos por catalogar y ampliación apagada (sin red).
+"""6B.3, 6C.2 y 6C.3 · Catálogo CeX: cuarentena, origen de los precios, cola y ampliación selectiva (sin red).
 Las fichas y evaluaciones de este archivo son FIXTURES SINTÉTICAS."""
 import _harness  # noqa: F401
 
@@ -211,8 +211,9 @@ class TestEngancheSincronizacion(unittest.TestCase):
     def fetch(self, q):
         self.calls.append(q)
         if q == "New 3DS XL Consola":
-            return [("N1", "New Nintendo 3DS XL Negra, B", "3DS Consolas", 70.0, 99.0, 160.0)], ""
-        return [("M-" + q, q, "Otros", 5.0, 7.0, 10.0)], ""
+            return [("N1", "New Nintendo 3DS XL Negra, B", "3DS Consolas", 70.0, 99.0, 160.0, "cashPriceCalculated",
+                     "exchangePriceCalculated")], ""
+        return [("M-" + q, q, "Otros", 5.0, 7.0, 10.0, "cashPrice", None)], ""
 
     def sync(self, cfg):
         with mock.patch.object(ce, "CEX_MASTER_QUERIES", ["Nintendo 3DS Consola"]), \
@@ -231,11 +232,72 @@ class TestEngancheSincronizacion(unittest.TestCase):
         self.assertEqual(len(self.calls), 3)
         self.assertIn("New 3DS XL Consola", self.calls)
         self.assertEqual(written, 3)
-        self.assertIsNotNone(self.conn.execute("SELECT 1 FROM cex_catalog_mirror WHERE box_id='N1'").fetchone())
+        self.assertEqual(self.conn.execute("SELECT cash_src, voucher_src FROM cex_catalog_mirror WHERE box_id='N1'")
+                         .fetchone(), ("cashPriceCalculated", "exchangePriceCalculated"))
         run = self.conn.execute("SELECT status, queries_ok, queries_total FROM cex_sync_runs").fetchone()
         self.assertEqual(run, ("ok", 1, 1))   # la ampliación no cuenta como consulta maestra
         self.assertEqual(self.conn.execute("SELECT status FROM catalog_queue WHERE key='console:3ds:new 3ds xl'")
                          .fetchone()[0], "resolved")
+
+
+class TestOrigenDePrecios(unittest.TestCase):
+    """6C.3: de qué campo de Algolia sale cada precio. Los `hits` son FIXTURES."""
+
+    OLD_SCHEMA = ("CREATE TABLE cex_catalog_mirror (box_id TEXT PRIMARY KEY, box_name TEXT, category_name TEXT, "
+                  "cash_price REAL, voucher_price REAL, sell_price REAL, last_synced DATETIME)")
+    OLD_INSERT = ("INSERT OR REPLACE INTO cex_catalog_mirror (box_id, box_name, category_name, cash_price, voucher_price, "
+                  "sell_price, last_synced) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)")
+
+    CASES = (
+        ({"cashPriceCalculated": 50, "cashBuyPrice": 40, "cashPrice": 30, "exchangePriceCalculated": 70,
+          "exchangePrice": 60}, (50.0, "cashPriceCalculated", 70.0, "exchangePriceCalculated")),
+        ({"cashPriceCalculated": 0, "cashBuyPrice": 40, "exchangePriceCalculated": None, "exchangePrice": 60},
+         (40.0, "cashBuyPrice", 60.0, "exchangePrice")),
+        ({"cashPrice": "30"}, (30.0, "cashPrice", 0.0, None)),
+        ({}, (0.0, None, 0.0, None)),
+    )
+
+    def test_consulta_maestra_y_busqueda_en_vivo(self):
+        hits = [dict(h, boxId=f"B{i}", boxName="X", categoryFriendlyName="PS5 Consolas", sellPrice=100)
+                for i, (h, _e) in enumerate(self.CASES)]
+        resp = mock.Mock(status_code=200, json=mock.Mock(return_value={"hits": hits}))
+        with mock.patch.object(ce.cex_client, "post", return_value=resp) as post:
+            rows, err = ce._fetch_cex_master_query("PS5")
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(err, "")
+        for (_h, exp), row_, hit in zip(self.CASES, rows, hits):
+            self.assertEqual((row_[3], row_[6], row_[4], row_[7]), exp)
+            self.assertEqual(len(row_), 8)
+            n = ce._normalize_algolia_hit(hit)
+            self.assertEqual((n["cash"], n["cash_src"], n["voucher"], n["voucher_src"]), exp)
+
+    def test_migracion_aditiva_idempotente_y_vuelta_atras(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute(self.OLD_SCHEMA)
+        conn.execute(self.OLD_INSERT, ("A", "PS5 Slim", "PS5 Consolas", 528, 528, 660))
+        self.assertEqual(ci.price_sources(conn), {})                          # antes de migrar no falla
+        for _ in range(2):
+            ce.ensure_cex_price_sources(conn)
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(cex_catalog_mirror)")]
+        self.assertEqual(cols[-2:], ["cash_src", "voucher_src"])
+        self.assertEqual(conn.execute("SELECT cash_price, cash_src FROM cex_catalog_mirror").fetchone(), (528, None))
+        conn.execute("UPDATE cex_catalog_mirror SET cash_src='cashPrice', voucher_src='exchangePrice'")
+        self.assertEqual(ci.price_sources(conn), {"PS5 Consolas": {"cashPrice / exchangePrice": 1}})
+        conn.execute(self.OLD_INSERT, ("A", "PS5 Slim", "PS5 Consolas", 520, 520, 650))   # escribe el código anterior
+        self.assertEqual(conn.execute("SELECT cash_price, cash_src FROM cex_catalog_mirror").fetchone(), (520, None))
+        self.assertEqual(ci.price_sources(conn), {"PS5 Consolas": {"? / ?": 1}})
+
+    def test_bd_nueva_y_tabla_ausente(self):
+        conn = sqlite3.connect(":memory:")
+        ce.ensure_cex_price_sources(conn)                                      # sin tabla: no hace nada
+        with mock.patch("core_engine.threading.Thread"), redirect_stdout(io.StringIO()):
+            ce.init_db(conn)
+        self.assertLessEqual({"cash_src", "voucher_src"},
+                             {r[1] for r in conn.execute("PRAGMA table_info(cex_catalog_mirror)")})
+
+    def test_la_cuarentena_no_cambia(self):
+        self.assertIn("efectivo_igual_o_mayor_que_vale",
+                      ci.classify_row(row("PS5 Consolas", "PlayStation 5 Slim, B", 528, 528, 660))["issues"])
 
 
 if __name__ == "__main__":

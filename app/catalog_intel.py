@@ -24,9 +24,9 @@ INTEL_VERSION = "cintel-2026.12.13.1"
 
 # --- 1. Clasificación de fichas ------------------------------------------------------------------------------------
 # CeX paga siempre menos en efectivo que en vale. En el espejo del 12/12/2026 la proporción vale/efectivo va de 1,06 a
-# 1,80 en todas las categorías salvo «PS5 Consolas» (vale = efectivo = 0,8 × venta en las 50 fichas). El analizador
-# (`_fetch_cex_master_query`) no guarda qué campo de Algolia dio el efectivo, así que la causa no se puede comprobar:
-# esas fichas quedan en cuarentena (no se usan para valorar) sin borrarse.
+# 1,80 en todas las categorías salvo «PS5 Consolas» (vale = efectivo = 0,8 × venta en las 50 fichas). Desde 6C.3 el
+# espejo guarda de qué campo de Algolia salió cada precio (`cash_src`, `voucher_src`); hasta entender la causa, esas
+# fichas siguen en cuarentena (no se usan para valorar) sin borrarse.
 MIN_VOUCHER_OVER_CASH = 1.03
 CATEGORY_KINDS = ("consolas", "juegos", "accesorios")
 
@@ -143,8 +143,20 @@ def audit_mirror(conn, now=None):
         "duplicates_same_grade": [v for v in cores.values() if len(v) > 1][:20],
         "not_refreshed_by_last_full_sync": not_refreshed,
         "query_cache": {"queries": cache[0], "oldest": cache[1], "newest": cache[2]},
-        "categories": categories,
+        "categories": categories, "price_sources": price_sources(conn),
     }
+
+
+def price_sources(conn):
+    """6C.3: {categoría: {«campo del efectivo / campo del vale»: fichas}}. «?»: sin origen guardado (fichas anteriores)."""
+    if "cash_src" not in {r[1] for r in conn.execute("PRAGMA table_info(cex_catalog_mirror)")}:
+        return {}
+    out = {}
+    for cat, cash_src, voucher_src, n in conn.execute(
+            "SELECT category_name, COALESCE(cash_src, '?'), COALESCE(voucher_src, '?'), COUNT(*) FROM cex_catalog_mirror "
+            "GROUP BY 1, 2, 3 ORDER BY 1, 4 DESC"):
+        out.setdefault(cat or "?", {})[f"{cash_src} / {voucher_src}"] = n
+    return out
 
 
 def _table_exists(conn, name):
@@ -422,7 +434,7 @@ def _hit_matches(entry, box):
 
 
 def record_expansion(conn, key, query, rows, error="", now=None, config=None):
-    """Resultado de una consulta de ampliación: filas del analizador (box_id, name, category, cash, voucher, sell)
+    """Resultado de una consulta de ampliación: filas del analizador (box_id, name, category, cash, voucher, sell, …)
     o None si falló. Actualiza la cola (resuelto / caché negativa / error con espera) y el registro. Devuelve las
     filas que encajan con el producto (las demás también se guardan en el espejo: son fichas reales de CeX)."""
     now = now or time.time()
