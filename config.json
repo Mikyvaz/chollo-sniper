@@ -61,6 +61,11 @@
     "refresh_after_days": 6,
     "refresh_only_if_seen_days": 14
   },
+  "cex_raw_sample": {
+    "enabled": true,
+    "queries": ["PlayStation 5 Consola", "Nintendo Switch Consola"],
+    "max_hits": 3
+  },
   "lot_search": {
     "enabled": false
   },

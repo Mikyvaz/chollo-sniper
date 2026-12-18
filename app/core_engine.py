@@ -3891,7 +3891,60 @@ def _begin_cex_sync(conn, owner, mode, n_queries, now):
         return cur.lastrowid
 
 
-def _fetch_cex_master_query(q):
+# 6C.5: muestra cruda de los resultados de CeX (apagada por defecto). `_normalize_algolia_hit` y la sincronización solo
+# guardan el campo elegido de cada precio; para entender las 50 fichas de PS5 con efectivo = vale = 0,8 × venta hace
+# falta ver qué campos de precio trae de verdad el resultado. `config.json -> cex_raw_sample.enabled: true` guarda, en
+# cada sincronización completa y sin peticiones nuevas, los campos de precio de los primeros resultados de unas pocas
+# consultas maestras (una fila por consulta, que se sustituye en cada sincronización).
+CEX_RAW_SAMPLE_DEFAULT_QUERIES = ("PlayStation 5 Consola", "Nintendo Switch Consola")
+_CEX_RAW_KEY_RE = re.compile(r"cash|exchange|sell|buy|price|calc|stock|boxid|boxname|categor", re.I)
+
+
+def cex_raw_sample_settings(config):
+    """None si está apagada (solo `enabled: true` la enciende); si no, {'queries': [...], 'max_hits': 1..5}."""
+    raw = (config or {}).get("cex_raw_sample")
+    if not isinstance(raw, dict) or raw.get("enabled") is not True:
+        return None
+    queries = raw.get("queries")
+    if not (isinstance(queries, list) and queries and all(isinstance(q, str) and q.strip() for q in queries)):
+        queries = list(CEX_RAW_SAMPLE_DEFAULT_QUERIES)
+    try:
+        max_hits = int(raw.get("max_hits", 3))
+    except (TypeError, ValueError):
+        max_hits = 3
+    return {"queries": [q.strip() for q in queries][:5], "max_hits": max(1, min(5, max_hits))}
+
+
+def _cex_raw_sample(hits, max_hits):
+    """Solo los campos de precio, existencias y nombre de los primeros resultados; valores escalares o recortados."""
+    kept = []
+    for h in hits[:max_hits]:
+        if not isinstance(h, dict):
+            continue
+        row = {}
+        for k, v in h.items():
+            if not (isinstance(k, str) and _CEX_RAW_KEY_RE.search(k)):
+                continue
+            row[k] = v if v is None or isinstance(v, (bool, int, float)) else (
+                str(v)[:120] if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)[:200])
+        kept.append(row)
+    names = sorted({k for h in hits[:max_hits] if isinstance(h, dict) for k in h if isinstance(k, str)})
+    return {"total": len(hits), "keys": names, "hits": kept}
+
+
+def _save_cex_raw_samples(conn, sink):
+    conn.execute("CREATE TABLE IF NOT EXISTS cex_raw_samples (query TEXT PRIMARY KEY, fetched_at REAL, "
+                 "total_hits INTEGER, keys_json TEXT, hits_json TEXT)")
+    now = time.time()
+    for q, sample in sink.items():
+        conn.execute("INSERT OR REPLACE INTO cex_raw_samples (query, fetched_at, total_hits, keys_json, hits_json) "
+                     "VALUES (?, ?, ?, ?, ?)",
+                     (q, now, int(sample.get("total") or 0), json.dumps(sample.get("keys") or [], ensure_ascii=False),
+                      json.dumps(sample.get("hits") or [], ensure_ascii=False)))
+    conn.commit()
+
+
+def _fetch_cex_master_query(q, raw_sink=None, raw_max=3):
     """Una consulta maestra a Algolia (red, sin BD). Devuelve (filas, error o ''); fila: box_id, nombre, categoría,
     efectivo, vale, venta, campo del efectivo y campo del vale (6C.3)."""
     url = "https://search.webuy.io/1/indexes/prod_cex_es/query"
@@ -3908,6 +3961,11 @@ def _fetch_cex_master_query(q):
         hits = r.json().get("hits", [])
     except Exception as e:
         return None, f"JSON {type(e).__name__}"
+    if raw_sink is not None:
+        try:
+            raw_sink[q] = _cex_raw_sample(hits, raw_max)
+        except Exception:  # la muestra nunca afecta a la consulta
+            pass
     rows = []
     for h in hits:
         box_id = str(h.get("boxId") or "").strip()
@@ -3945,8 +4003,17 @@ def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None, owner=N
         if run_id is None:
             return 0
         fetched, failed = {}, {}
+        raw_cfg, raw_sink = None, {}
+        if master_queries is None:
+            try:
+                raw_cfg = cex_raw_sample_settings(load_config())
+            except Exception:
+                raw_cfg = None
         for q in queries:  # red, sin transacción abierta
-            rows, err = _fetch_cex_master_query(q)
+            if raw_cfg and q in raw_cfg["queries"]:
+                rows, err = _fetch_cex_master_query(q, raw_sink, raw_cfg["max_hits"])
+            else:
+                rows, err = _fetch_cex_master_query(q)
             if rows is None:
                 failed[q] = err
                 print(f"[CEX SYNC] '{q}': fallo ({err}); se conserva lo anterior")
@@ -3954,6 +4021,11 @@ def sync_cex_catalog_mirror(conn=None, force=False, master_queries=None, owner=N
                 fetched[q] = rows
             conn.execute("UPDATE cex_sync_runs SET heartbeat_at = ? WHERE id = ?", (time.time(), run_id))
             conn.commit()
+        if raw_sink:
+            try:
+                _save_cex_raw_samples(conn, raw_sink)
+            except Exception as e:  # nunca afecta a la sincronización
+                print(f"[CEX SYNC] muestra cruda: {type(e).__name__}: {e}")
         expansion_rows = []  # 6B.3: ampliación selectiva del catálogo, solo en completas y apagada por defecto
         if mode == "full" and master_queries is None:
             try:

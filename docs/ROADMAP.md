@@ -26,6 +26,16 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 
 ## Hecho
 
+### 18/12/2026 · 6C.5: muestra cruda de CeX para el diagnóstico de las PS5 (preparada en la rama `iteracion-6c-ps5-muestra`, sin desplegar)
+
+**Por qué:** la auditoría de 6C Fase 1 (18/12) mostró que las 50 fichas de PS5 en cuarentena (efectivo = vale = 0,8 × venta) salen de los mismos campos de Algolia que las 591 normales (`cashPriceCalculated` / `exchangePriceCalculated`), así que el origen no explica la anomalía. El código elige `cashPriceCalculated` y solo pasa a `cashBuyPrice` o `cashPrice` si viene vacío, y el resultado crudo se descarta al normalizarlo. Una consulta manual desde el servidor recibió 403 de CeX (cliente HTTP distinto del del bot), así que se guarda la muestra dentro de la propia sincronización.
+
+**Qué hace:** con `cex_raw_sample.enabled: true` (ausente o distinto de `true` = apagado), la sincronización completa guarda en `cex_raw_samples` (tabla nueva, una fila por consulta, se sustituye en cada completa) los nombres de todos los campos y los campos de precio, existencias y nombre de los primeros `max_hits` (3 por defecto, de 1 a 5) resultados de `PlayStation 5 Consola` y `Nintendo Switch Consola` (la segunda es el control sano). **Sin peticiones nuevas** (reutiliza las 15 consultas maestras), sin tocar `_normalize_algolia_hit`, `cex_catalog_mirror` ni la cuarentena; los valores largos se recortan y un fallo al guardar nunca afecta a la sincronización. Solo actúa con la lista maestra de producción (no con listas propias de las pruebas).
+
+**Pruebas:** 942 → **955** (13 nuevas en `tests/unit/test_cex_raw_sample.py`), todas OK en el contenedor aislado; sin diferencias de comportamiento con el interruptor apagado.
+
+**Para activarla:** integrar la rama en `main`, `tools/deploy.sh <etiqueta>` y `config_diff.py --apply` (solo añade `cex_raw_sample`). La muestra aparece tras la siguiente completa (cada 12 h). Lectura (solo lectura, sobre la copia aislada): `SELECT query, total_hits, keys_json, hits_json FROM cex_raw_samples`. **Cómo leerla:** si PS5 trae `cashBuyPrice`/`cashPrice`/`exchangePrice` con valores distintos de los «calculados», el arreglo es preferirlos cuando el par calculado sea exactamente 0,8 × venta; si solo trae los calculados, CeX no publica una oferta online real de PS5 y su efectivo debe quedar como desconocido; si el control Switch muestra campos que PS5 no tiene, ahí está la causa. **Vuelta atrás:** `cex_raw_sample.enabled: false` (sin desplegar) o no integrar la rama; la tabla la ignora el código anterior.
+
 ### 17/12/2026 · Mínimos de aviso sonoro: 40/25 € → 25/20 € (solo configuración)
 
 `notifications.push_min_profit_eur` 40 → **25** y `push_top_deal_min_profit_eur` 25 → **20**, con aprobación del propietario. Motivo: el nivel 2 ya exige 25 € de beneficio P2P, así que las alertas de 25 a 40 € se aceptaban como chollo pero llegaban calladas. Simulación con los radares activos (18/11–17/12): de 2,5 a 3,1 avisos al día, 18 más en el mes, 15 de ellos ya no disponibles. Con valoración de confianza baja el mínimo es 37,5 € (×1,5). Sin cambios en regateo (80 €), vendedores sin valoraciones ni alto riesgo. **Vuelta atrás:** revertir el commit (incluye dos tests) y `config_diff.py --apply`.
