@@ -1784,6 +1784,16 @@ def ensure_schema(conn):
         conn.execute("ALTER TABLE bundle_items ADD COLUMN provenance_json TEXT")
 
 
+def inventory_complete_flag(ev):
+    """6C.6 · Valor de la columna `bundle_evaluations.inventory_complete`: el mismo criterio que `summary["incomplete"]`
+    (inventario cerrado Y todos los artículos contables valorados), para que la columna y el resumen no se contradigan.
+    Una evaluación sin ese campo en el resumen cae al inventario."""
+    s = ev.get("summary") or {}
+    if "incomplete" in s:
+        return 0 if s.get("incomplete") else 1
+    return 1 if (ev.get("inventory") or {}).get("complete") else 0
+
+
 def save_evaluation(conn, ev, source="shadow", deal_id=None, status="shadow"):
     """Guarda (o sustituye) la evaluación de un anuncio para esta versión y origen, con sus artículos, en UNA
     transacción. Devuelve el id. No toca `deals` ni ninguna tabla existente: el vínculo es `deal_id`."""
@@ -1792,6 +1802,7 @@ def save_evaluation(conn, ev, source="shadow", deal_id=None, status="shadow"):
     det = ev.get("detection") or {}
     s = ev.get("summary") or {}
     with conn:
+        complete = inventory_complete_flag(ev)
         conn.execute("DELETE FROM bundle_items WHERE evaluation_id IN (SELECT id FROM bundle_evaluations WHERE "
                      "platform=? AND item_id=? AND engine_version=? AND source=?)",
                      (li.get("platform"), li.get("item_id"), ev.get("engine_version"), source))
@@ -1804,7 +1815,7 @@ def save_evaluation(conn, ev, source="shadow", deal_id=None, status="shadow"):
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (li.get("platform"), li.get("item_id"), li.get("radar_id"), deal_id, ev.get("engine_version"), source,
              li.get("price"), li.get("landed_cost"), det.get("type"), det.get("mode"),
-             1 if (ev.get("inventory") or {}).get("complete") else 0, ev.get("best_strategy"),
+             complete, ev.get("best_strategy"),
              s.get("conservative_net"), s.get("expected_net"), s.get("max_purchase_price"),
              json.dumps(det, ensure_ascii=False), json.dumps(ev.get("strategies"), ensure_ascii=False),
              json.dumps(s, ensure_ascii=False), status))

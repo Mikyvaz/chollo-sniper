@@ -251,5 +251,45 @@ class TestColaDelCatalogo(unittest.TestCase):
         self.assertEqual(st, {"console:psp:1000": "resolved", "game:splatoon3-switch": "negative"})
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# BUG 3 · inventory_complete coherente con summary.incomplete
+# ---------------------------------------------------------------------------------------------------------------------
+class TestInventarioCompleto(unittest.TestCase):
+    def save(self, items, complete=True):
+        conn = mirror()
+        inv = be.inventory_from_structured("t", items, source="owner")
+        inv.complete = complete
+        ev = be.evaluate({"platform": "TEST", "item_id": "x", "price": 50.0, "landed_cost": 50.0}, inv,
+                         lambda it: be.cex_quotes_from_db(conn, it))
+        eid = be.save_evaluation(conn, ev)
+        col = conn.execute("SELECT inventory_complete FROM bundle_evaluations WHERE id=?", (eid,)).fetchone()[0]
+        return ev, col
+
+    def test_inventario_cerrado_con_articulo_sin_valorar_es_incompleto(self):
+        # Lote 4 de la auditoría: inventario cerrado, pero dos artículos sin ficha → resumen incompleto; antes la
+        # columna decía 1
+        ev, col = self.save([{"category": "game", "product": "Mario Kart 8 Deluxe", "platform": "switch"},
+                             {"category": "game", "product": "Juego inventado que no existe", "platform": "switch"}])
+        self.assertTrue(ev["inventory"]["complete"])
+        self.assertTrue(ev["summary"]["incomplete"])
+        self.assertEqual(col, 0)
+        self.assertEqual(col, 0 if ev["summary"]["incomplete"] else 1)
+
+    def test_todo_valorado_es_completo(self):
+        ev, col = self.save([{"category": "game", "product": "Mario Kart 8 Deluxe", "platform": "switch"}])
+        self.assertFalse(ev["summary"]["incomplete"])
+        self.assertEqual(col, 1)
+
+    def test_inventario_abierto_es_incompleto(self):
+        ev, col = self.save([{"category": "game", "product": "Mario Kart 8 Deluxe", "platform": "switch"}],
+                            complete=False)
+        self.assertEqual((ev["summary"]["incomplete"], col), (True, 0))
+
+    def test_flag_sin_resumen_cae_al_inventario(self):
+        self.assertEqual(be.inventory_complete_flag({"inventory": {"complete": True}}), 1)
+        self.assertEqual(be.inventory_complete_flag({"inventory": {"complete": True}, "summary": {"incomplete": True}}),
+                         0)
+
+
 if __name__ == "__main__":
     unittest.main()
