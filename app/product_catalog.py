@@ -174,7 +174,7 @@ def cex_box_variant(platform, box_name):
             return "3000"
         if re.search(r"\b200[04]\b", t):
             return "2000"
-        if re.search(r"\b(basic pack|value pack|1 5 2 0|100[04])\b", t):
+        if re.search(r"\b(basic pack|value pack|giga pack|1 5 2 0|100[04])\b", t):
             return "1000"
         return None
     if platform == "ps vita":

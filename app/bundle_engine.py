@@ -35,7 +35,7 @@ from listing_classifier import (classify, radar_kind, _prepare, _LOT_WORD, _QUAN
                                 _STRONG_CONSOLE, _ACCESSORY_RE, _PIRATE, _HEAD_LOT, _GAME_WORD, _starts_with_product,
                                 _identity_tokens)
 
-ENGINE_VERSION = "bundle-2026.12.13.1"
+ENGINE_VERSION = "bundle-2026.12.18.1"
 
 # Estados de conocimiento de un dato (identificación, inclusión, cantidad)
 CONFIRMED, PROBABLE, UNKNOWN, CONTRADICTORY = "confirmed", "probable", "unknown", "contradictory"
@@ -88,7 +88,7 @@ CONSOLE_COMPLETE_PARTS = {
     "switch 2": ("joy con", "dock", "cargador", "hdmi", "grip joy con"),
     "switch oled": ("joy con", "dock", "cargador", "hdmi", "grip joy con"),
     "switch lite": ("cargador",),
-    "3ds": ("cargador", "stylus"),
+    "3ds": ("cargador", "stylus", "tarjetas ar"),
     "ds": ("cargador", "stylus"),
     "ps vita": ("cargador", "cable usb"),
     "psp": ("cargador", "bateria"),
@@ -1101,6 +1101,9 @@ def _is_console_part(console, acc):
     parts = CONSOLE_COMPLETE_PARTS.get(_console_parts_key(console), ())
     p = norm(acc.product)
     p = re.sub(r"\b[jy]oy[\s\-]?cons?\b", "joy con", p)
+    # 6C.6: el dock con otros nombres («Estación de acoplamiento», «Base de Nintendo Switch», «docking station»)
+    p = re.sub(r"\b(estacion de acoplamiento|docking station|docking|station d accueil|base(?: de carga)?(?= |$))",
+               "dock", p)
     if re.search(r"\b(pro controller|mando pro|amiibo|funda|estuche|protector|tarjeta|micro ?sd)\b", p):
         return False
     if re.search(r"\b(original|oficial)\b", p) is None and "joy con" in p and acc.quantity > 2:
@@ -1294,6 +1297,9 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
             vm = _console_variant_match(item, box)
             if plat != item.platform:
                 continue
+            if vm == "mismatch" and (item.attributes or {}).get("color") and \
+                    _console_variant_match(item, box, use_color=False) != "mismatch":
+                vm = "color_only"   # se decide abajo, cuando se sabe si alguna ficha tiene el color
         stale = False
         try:
             age = now - calendar.timegm(time.strptime(as_of[:19], "%Y-%m-%d %H:%M:%S"))  # last_synced: UTC
@@ -1310,6 +1316,14 @@ def cex_quotes_from_db(conn, item, max_age_days=7):
                               as_of=as_of, ref={"box_id": box.get("box_id"), "box_name": box.get("box_name"),
                                                 "category": box.get("category")},
                               variant_match=vm, stale=stale, note=note))
+    # 6C.6: el color que ve la visión («negro» es el cuerpo de cualquier Switch; «turquesa» no figura en las fichas
+    # 3DS) no es un modelo. Si ninguna ficha del mismo modelo, grado y edición tiene ese color, valen todas ellas como
+    # `compatible` (rango y, en el conservador, la más baja); si alguna lo tiene, las de otro color quedan fuera.
+    if item.category == "console":
+        fallback = not any(q.variant_match in ("exact", "compatible") for q in out)
+        for q in out:
+            if q.variant_match == "color_only":
+                q.variant_match = "compatible" if fallback else "mismatch"
     return out
 
 
@@ -1372,12 +1386,17 @@ def _canonical_game_quotes(conn, item, cid, max_age_days=7):
 _SPECIAL_EDITION = re.compile(
     r"\b(limited|limitada|especial|special|coleccionista|collector|aniversario|anniversary|30th|animal crossing|"
     r"pokemon|fortnite|zelda|mario|monster hunter|splatoon|xenoblade|kirby|super smash|lobenzo|god of war|"
-    r"spider ?man|call of duty|fifa|fc ?2\d|gta|astro bot|horizon|gran turismo|ratchet|minecraft|dlc|bundle|pack)\b")
+    r"spider ?man|call of duty|fifa|fc ?2\d|gta|astro bot|horizon|gran turismo|ratchet|minecraft|dlc|bundle|pack|"
+    r"lets go|let s go|pikachu|eevee)\b")
+# 6C.6: frases de ficha CeX que nombran el modelo base, no una edición: «(Sin DLC)» de la Switch 2 de serie y los
+# packs de modelo de la PSP-1000 («Basic Pack», «Value Pack», «Giga Pack»). Se quitan antes de buscar ediciones.
+_BASE_MODEL_PHRASES = re.compile(r"\bsin dlc\b|\b(?:basic|value|giga) pack\b")
 
 
-def _console_variant_match(item, box):
+def _console_variant_match(item, box, use_color=True):
     """Compatibilidad de una ficha CeX de consola con la consola del lote: modelo (OLED/Lite/V2), grado de caja
-    (Caja / Sin Caja; «Rebajada» es otro estado) y color si consta. Variante pendiente = `compatible` (no exacta)."""
+    (Caja / Sin Caja; «Rebajada» es otro estado) y color si consta. Variante pendiente = `compatible` (no exacta).
+    `use_color=False`: la misma comprobación sin el color (respaldo de `cex_quotes_from_db`)."""
     raw = box.get("box_name", "") or ""
     b = re.sub(r"[^\w\s]", " ", norm(raw))
     v = re.sub(r"[^\w\s]", " ", norm(item.variant or ""))
@@ -1392,9 +1411,9 @@ def _console_variant_match(item, box):
         return "mismatch"
     # Ediciones especiales (Animal Crossing, Pokémon, packs con juego o DLC): solo si el artículo dice esa edición.
     # «Edición Digital», «Estándar» o «Slim» son modelos, no ediciones especiales.
-    if _SPECIAL_EDITION.search(b) and not item.edition:
+    if _SPECIAL_EDITION.search(_BASE_MODEL_PHRASES.sub(" ", b)) and not item.edition:
         return "mismatch"
-    color = (item.attributes or {}).get("color")
+    color = (item.attributes or {}).get("color") if use_color else None
     if color:
         box_colors = set(colors_in(raw))
         if box_colors and color not in box_colors:

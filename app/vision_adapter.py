@@ -633,6 +633,21 @@ def _note_contradictions(inv, inv_t, inv_v):
         for it in inv.items:
             if it.category == "game" and "texto_y_fotos_no_coinciden" not in it.uncertainty:
                 it.uncertainty.append("texto_y_fotos_no_coinciden")
+    # 6C.6: consola cambiada (el título dice «Switch 2» y la foto muestra una Switch): es la misma unidad, no dos. Solo
+    # cuenta la que se ve; la que solo afirma el texto queda como contradictoria (fuera de todos los escenarios) y el
+    # inventario, incompleto. Sin esto, valorar las dos fichas inventaba un lote de dos consolas.
+    cons_t = {i.platform for i in inv_t.items if i.category == "console" and i.inclusion != be.EXCLUDED and i.platform}
+    cons_v = {i.platform for i in inv_v.items if i.category == "console" and i.platform}
+    only_t, only_v = cons_t - cons_v, cons_v - cons_t
+    if only_t and only_v:
+        inv.notes.append(f"texto y fotos no coinciden en la consola ({', '.join(sorted(only_t))} en el texto, "
+                         f"{', '.join(sorted(only_v))} en las fotos): solo cuenta la que se ve")
+        inv.complete = False
+        for it in inv.items:
+            if it.category == "console" and it.platform in only_t and be.OBSERVED not in be.origins(it, "identification"):
+                it.inclusion = be.CONTRADICTORY
+                if "texto_y_fotos_no_coinciden" not in it.uncertainty:
+                    it.uncertainty.append("texto_y_fotos_no_coinciden")
     n_claim = sum(c.get("claimed") or 0 for c in inv_t.claims if c.get("category") == "game")
     if n_claim and len(games_v) > n_claim:
         inv.notes.append(f"las fotos muestran {len(games_v)} juegos y el texto afirma {n_claim}: posibles juegos de "
