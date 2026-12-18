@@ -17,17 +17,17 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | **cerrada** (60 de 60, `20261212-442a6d`, 17/12): decisión del propietario, `gemini-3.5-flash-lite` como modelo único de producción y de inventario de lotes; Ronda 2 pospuesta |
 | **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado** | sí, 13/12 (`v2026.12.13-iteracion6b`) | decisiones de la lista de 6B (sincronización CeX con el gancho apagado validada el 13/12) |
 | **6C, Fase 1** lotes con visión v2 en sombra, cola CeX y origen de los precios | sí | sí, 17/12 (`v2026.12.17-iteracion6c1`); configuración aplicada a las 20:26 | auditada el 18/12 (8 lotes, 3 fallos) |
-| **6C.5 + 6C.6** muestra cruda CeX de PS5 y arreglo de los 3 fallos de la auditoría | sí (6C.5 en `main`; 6C.6 en la rama `iteracion-6c-calidad`) | no | revisión de 6C.6, integración en `main` y despliegue (decisión del propietario) |
+| **6C.5 + 6C.6** muestra cruda CeX de PS5 y arreglo de los 3 fallos de la auditoría | sí, en `main` (`5109e6f`) | no | despliegue (decisión del propietario) y `config_diff.py --apply` para `cex_raw_sample` |
 
 - **Producción:** etiqueta `v2026.12.17-iteracion6c1` (`a629a82`, 17/12 20:17 Madrid), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`).
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
-- **Desarrollo:** `main` lleva 6C Fase 1 (rama `iteracion-6c-fase1`, integrada por avance rápido el 17/12 con aprobación del propietario) y está desplegada. Después: 6C.5 en `main` (`a687186`, sin desplegar) y 6C.6 en la rama `iteracion-6c-calidad` (worktree `/home/miky/wallapop-sniper-6c-calidad`), sin integrar. Vuelta atrás: `tools/deploy.sh v2026.12.13-iteracion6b --skip-tests`.
+- **Desarrollo:** `main` lleva 6C Fase 1 (rama `iteracion-6c-fase1`, integrada por avance rápido el 17/12 con aprobación del propietario) y está desplegada. Después: 6C.5 (`a687186`) y 6C.6 (rama `iteracion-6c-calidad`, integrada por avance rápido el 18/12 con aprobación del propietario) en `main`, sin desplegar. Vuelta atrás: `tools/deploy.sh v2026.12.13-iteracion6b --skip-tests`.
 - **Presupuestos aprobados por el propietario (10/12/2026):** 5 USD/mes, en compose y confirmado por el propietario en `/costes`; 0,25 USD/día, que fija él en `AI_DAILY_BUDGET_USD` de `.env` (no lo lee Claude; mientras no esté, rige 0,10 USD por defecto); límite externo de Gemini sin cambios. Objetivo futuro: 1–2 EUR/mes.
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
 
-### 18/12/2026 · 6C.6: arreglo de los 3 fallos de la auditoría de 6C Fase 1 (rama `iteracion-6c-calidad`, sin integrar ni desplegar)
+### 18/12/2026 · 6C.6: arreglo de los 3 fallos de la auditoría de 6C Fase 1 (integrada en `main` el 18/12, `5109e6f`; sin desplegar)
 
 Rama `iteracion-6c-calidad` desde `main` (`a687186`, que ya lleva 6C.5). Sin llamadas de IA, sin peticiones a CeX ni a los marketplaces, sin tocar producción ni `data/config.json`. `config.json` no cambia. Pruebas: 955 → **975** (20 nuevas en `tests/unit/test_6c6_calidad.py`, 15 de ellas fallan con el código anterior; dos pruebas de `test_catalog_intel.py` se adaptan porque fijaban justo el comportamiento corregido). `ENGINE_VERSION` `bundle-2026.12.18.1` e `INTEL_VERSION` `cintel-2026.12.18.1`: las evaluaciones nuevas no sustituyen a las anteriores.
 
@@ -51,7 +51,7 @@ Rama `iteracion-6c-calidad` desde `main` (`a687186`, que ya lleva 6C.5). Sin lla
 
 Ningún lote pasa a tener beneficio: no habría cambiado ningún aviso (y la sombra no avisa). En la cola, de 19 entradas a 5, todas juegos.
 
-**Para activarlo:** integrar la rama en `main` (junto con 6C.5) y `tools/deploy.sh <etiqueta>`; no hay configuración nueva. Opcional, con aprobación del propietario: `retire_unworthy(conn, apply=True)` para limpiar la cola (`plan_expansion` ya las salta sin esto). **Vuelta atrás:** `tools/deploy.sh v2026.12.17-iteracion6c1 --skip-tests`; el código anterior ignora el estado `retired` (no lo planifica) y lee las evaluaciones nuevas como cualquier otra.
+**Para activarlo:** `tools/deploy.sh <etiqueta>` (con 6C.5); no hay configuración nueva. Opcional, con aprobación del propietario: `retire_unworthy(conn, apply=True)` para limpiar la cola (`plan_expansion` ya las salta sin esto). **Vuelta atrás:** `tools/deploy.sh v2026.12.17-iteracion6c1 --skip-tests`; el código anterior ignora el estado `retired` (no lo planifica) y lee las evaluaciones nuevas como cualquier otra.
 
 **Pendiente:** «Juego e-sport» (nombre genérico de la visión) aún entra en la cola como juego; `lot_search` sigue informando `inventory_complete` del inventario, no del resumen.
 
