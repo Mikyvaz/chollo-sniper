@@ -20,7 +20,7 @@ import time
 
 import product_catalog as _pc
 
-INTEL_VERSION = "cintel-2026.12.13.1"
+INTEL_VERSION = "cintel-2026.12.18.1"
 
 # --- 1. Clasificación de fichas ------------------------------------------------------------------------------------
 # CeX paga siempre menos en efectivo que en vale. En el espejo del 12/12/2026 la proporción vale/efectivo va de 1,06 a
@@ -200,7 +200,7 @@ QUEUE_SQL = (
         error TEXT
     )""",
 )
-QUEUE_STATUSES = ("pending", "review", "resolved", "negative", "exhausted", "paused", "error")
+QUEUE_STATUSES = ("pending", "review", "resolved", "negative", "exhausted", "paused", "error", "retired")
 MAX_LOTS_KEPT = 50
 VALUE_HINT = {"console": 3.0, "game": 1.0, "accessory": 0.5}
 MISSING_WEIGHT = {"sin_ficha": 2.0, "variante_sin_ficha": 1.5}
@@ -236,10 +236,50 @@ def queue_key(item):
     return f"{item.get('category')}:{plat}:{_pc._canon(item.get('product') or '')}"
 
 
+# 6C.6 · Qué merece una consulta al catálogo. Las piezas que trae la consola (dock, cargador, cables, correas, stylus,
+# tarjetas AR, manuales) y los accesorios genéricos o de bajo valor (fundas, bolsas, protectores, grips…, en cualquier
+# idioma) no tienen ficha CeX útil ni cambian la valoración del lote: nunca entran en la cola ni se consultan. Un
+# accesorio solo se cataloga si `product_catalog.accessory_info` le reconoce valor de reventa propio (mandos oficiales,
+# Amiibo, Memory Stick…).
+LOW_VALUE_ACCESSORY = re.compile(
+    r"\b(fundas?|housses?|custodias?|estuches?|pochettes?|bolsas?|bolsos?|bags?|pouch(?:es)?|covers?|sleeves?|cases?|"
+    r"carcasas?|etuis?|taschen?|protector(?:es)?|protections?|cristal templado|screen protector|pellicolas?|grips?|"
+    r"correas?|straps?|dragonnes?|cables?|cavos?|cargador(?:es)?|chargers?|chargeurs?|caricabatterie|alimentador|"
+    r"adaptador de corriente|dock|base|estacion de acoplamiento|docking|station d accueil|stylus|lapiz|lapices|"
+    r"punteros?|tarjetas? ar|ar cards?|cartes? ar|manual(?:es)?|instrucciones|documentos?|documentacion|folletos?|"
+    r"cajas? vacias?|soportes?|stands?|pegatinas?|stickers?|skins?)\b")
+
+
+def worth_cataloging(kind, name="", variant=None, reason=None):
+    """¿Arreglaría algo consultar este producto en CeX? Juegos: sí. Consolas: sí, salvo «variante sin ficha» sin variante
+    (las fichas de la plataforma existen; lo que falta es saber cuál es, y eso no lo arregla una consulta genérica).
+    Accesorios: solo los de valor propio y nunca las piezas incluidas ni los genéricos de `LOW_VALUE_ACCESSORY`."""
+    if kind == "game":
+        return True
+    if kind == "console":
+        return bool(variant) or reason != "variante_sin_ficha"
+    if kind == "accessory":
+        if LOW_VALUE_ACCESSORY.search(_pc._canon(name or "")):
+            return False
+        return bool(_pc.accessory_info(name or "").get("value"))
+    return False
+
+
 def missing_reason(valuation, item):
     """Por qué falta la ficha y si catalogar lo arreglaría. None: no es un problema de catálogo."""
     if (valuation or {}).get("status") not in ("unknown",) or item.get("counts_as") != "standalone":
         return None
+    reason = _missing_reason(valuation, item)
+    if reason is None:
+        return None
+    variant = _pc.console_variant(item.get("platform"), item.get("variant") or item.get("product") or "") \
+        if item.get("category") == "console" else None
+    if not worth_cataloging(item.get("category"), item.get("product"), variant, reason):
+        return None   # 6C.6: pieza incluida, accesorio de bajo valor o consola sin variante que fijar
+    return reason
+
+
+def _missing_reason(valuation, item):
     unc = " ".join(item.get("uncertainty") or [])
     if "solo_franquicia" in unc or item.get("identification") == "unknown" or item.get("digital"):
         return None   # falta identificar el artículo, no catalogarlo
@@ -406,7 +446,8 @@ def expansion_policy(config):
 
 
 def plan_expansion(conn, config, now=None, exclude=()):
-    """Consultas extra para la próxima sincronización completa: [(key, query)]. Apagada: []. Sin red."""
+    """Consultas extra para la próxima sincronización completa: [(key, query)]. Apagada: []. Sin red.
+    6C.6: las entradas que ya no merecen una consulta (`worth_cataloging`) se saltan aunque sigan en la cola."""
     pol = expansion_policy(config)
     if not pol["enabled"] or not _table_exists(conn, "catalog_queue"):
         return []
@@ -418,14 +459,17 @@ def plan_expansion(conn, config, now=None, exclude=()):
     refresh_cut = now - float(pol["refresh_after_days"]) * 86400
     seen_cut = now - float(pol["refresh_only_if_seen_days"]) * 86400
     rows = conn.execute(
-        "SELECT key, query FROM catalog_queue WHERE priority >= ? AND query IS NOT NULL AND query != '' AND ("
+        "SELECT key, query, kind, display, variant, reason FROM catalog_queue WHERE priority >= ? AND query IS NOT NULL "
+        "AND query != '' AND ("
         " (status = 'pending') OR (status IN ('negative','error') AND COALESCE(next_attempt_at,0) <= ?)"
         " OR (status = 'resolved' AND COALESCE(last_attempt_at,0) <= ? AND last_seen >= ?))"
         " ORDER BY status = 'resolved', priority DESC, first_seen LIMIT ?",
         (float(pol["min_priority"]), now, refresh_cut, seen_cut, budget * 4)).fetchall()
     # una consulta maestra ya se pide en cada completa: repetirla no trae nada nuevo
     seen, out = {_pc._canon(q) for q in exclude}, []
-    for key, q in rows:
+    for key, q, kind, display, variant, reason in rows:
+        if not worth_cataloging(kind, display, variant, reason):
+            continue
         qn = _pc._canon(q)
         if qn not in seen:   # dos productos con la misma consulta: una sola petición
             seen.add(qn)
@@ -450,7 +494,8 @@ def _hit_matches(entry, box):
 def record_expansion(conn, key, query, rows, error="", now=None, config=None):
     """Resultado de una consulta de ampliación: filas del analizador (box_id, name, category, cash, voucher, sell, …)
     o None si falló. Actualiza la cola (resuelto / caché negativa / error con espera) y el registro. Devuelve las
-    filas que encajan con el producto (las demás también se guardan en el espejo: son fichas reales de CeX)."""
+    filas que encajan con el producto: las únicas que pasan al espejo (6C.6; antes se guardaban todas y una consulta
+    negativa llenaba `cex_catalog_mirror` de fichas ajenas, como «Móviles Accesorios»)."""
     now = now or time.time()
     pol = expansion_policy(config)
     e = conn.execute("SELECT kind, platform, canonical_id, variant, attempts FROM catalog_queue WHERE key=?",
@@ -486,14 +531,34 @@ def record_expansion(conn, key, query, rows, error="", now=None, config=None):
 
 def run_expansion(conn, config, fetch, now=None, exclude=()):
     """Para `sync_cex_catalog_mirror` (solo completas): pide las consultas planificadas con `fetch(query)` →
-    (filas, error), sin transacción abierta durante la red, y devuelve las filas para el espejo. Apagada: []."""
+    (filas, error), sin transacción abierta durante la red, y devuelve las filas para el espejo: SOLO las que encajan
+    con el producto y la categoría (mismo criterio que decide «resuelto» o «negativo»); una consulta negativa no escribe
+    nada. Apagada: []."""
     plan = plan_expansion(conn, config, now, exclude)
     out = []
     for key, q in plan:
         rows, err = fetch(q)
-        record_expansion(conn, key, q, rows, err, now=now, config=config)
+        matched = record_expansion(conn, key, q, rows, err, now=now, config=config)
         conn.commit()
-        out.extend(rows or [])
+        out.extend(matched or [])
+    return out
+
+
+def retire_unworthy(conn, apply=False, now=None):
+    """6C.6 · Entradas de la cola que ya no merecen consulta (`worth_cataloging`): piezas incluidas, accesorios de bajo
+    valor y consolas «variante sin ficha» sin variante. Devuelve [(key, display, status)]. Con `apply=False` (por
+    defecto) solo las lista; con `apply=True` las marca `retired` (no se borra nada: el historial y los lotes siguen) en
+    una transacción. `plan_expansion` ya las salta sin esto: retirarlas solo limpia la cola. Ejecutarlo en producción
+    es decisión del propietario (p. ej. `tools/run_isolated.sh` sobre la copia para ver la lista antes)."""
+    if not _table_exists(conn, "catalog_queue"):
+        return []
+    rows = conn.execute("SELECT key, kind, display, variant, reason, status FROM catalog_queue "
+                        "WHERE status != 'retired' ORDER BY priority DESC").fetchall()
+    out = [(k, d, st) for k, kind, d, v, r, st in rows if not worth_cataloging(kind, d, v, r)]
+    if apply and out:
+        with conn:
+            conn.executemany("UPDATE catalog_queue SET status='retired', next_attempt_at=NULL, last_result=? "
+                             "WHERE key=?", [(f"retirado:{INTEL_VERSION}", k) for k, _d, _s in out])
     return out
 
 

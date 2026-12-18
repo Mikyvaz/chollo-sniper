@@ -125,7 +125,7 @@ class TestCola(unittest.TestCase):
         st = dict(self.conn.execute("SELECT key, status FROM catalog_queue").fetchall())
         self.assertEqual(st["game:mk7-3ds"], "pending")
         self.assertEqual(st["game:ps5:fifa 23"], "paused")           # PS5 en pausa
-        self.assertEqual(st["accessory:?:funda rara"], "review")     # sin plataforma: sin consulta fiable
+        self.assertNotIn("accessory:?:funda rara", st)              # 6C.6: una funda no se cataloga nunca
         comp = json.loads(self.conn.execute("SELECT priority_json FROM catalog_queue WHERE key='game:mk7-3ds'")
                           .fetchone()[0])
         self.assertIn("radares_activos", comp)
@@ -265,7 +265,9 @@ class TestEngancheSincronizacion(unittest.TestCase):
         self.assertEqual(self.calls[0], "Nintendo 3DS Consola")
         self.assertEqual(len(self.calls), 3)
         self.assertIn("New 3DS XL Consola", self.calls)
-        self.assertEqual(written, 3)
+        self.assertEqual(written, 2)   # 6C.6: maestra + la ficha que encaja; la consulta negativa no escribe nada
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM cex_catalog_mirror WHERE category_name='Otros' AND "
+                                            "box_id != 'M-Nintendo 3DS Consola'").fetchone())
         self.assertEqual(self.conn.execute("SELECT cash_src, voucher_src FROM cex_catalog_mirror WHERE box_id='N1'")
                          .fetchone(), ("cashPriceCalculated", "exchangePriceCalculated"))
         run = self.conn.execute("SELECT status, queries_ok, queries_total FROM cex_sync_runs").fetchone()

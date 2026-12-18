@@ -149,5 +149,107 @@ class TestConsolasEnLotes(unittest.TestCase):
         self.assertFalse(any(i.inclusion == be.CONTRADICTORY for i in inv.items if i.category == "console"))
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# BUG 2 · cola del catálogo y ampliación
+# ---------------------------------------------------------------------------------------------------------------------
+JUNK = ("Tarjetas AR", "Base de Nintendo Switch", "Cable USB", "Housse de transport", "Custodia rigida",
+        "Funda protectora", "Funda para consola con diseño de perro", "Estación de acoplamiento", "Pouch",
+        "Grip para Joy-Con", "Protector de pantalla", "Carrying case", "Cargador", "Stylus", "Correas",
+        "Manuales y documentos", "Tarjeta de memoria 2 GB", "Funda Pro Controller")
+
+
+class TestColaDelCatalogo(unittest.TestCase):
+    def test_basura_y_piezas_incluidas_no_se_catalogan(self):
+        for name in JUNK:
+            self.assertFalse(ci.worth_cataloging("accessory", name), name)
+        for name in ("Pro Controller", "Amiibo Mario", "Memory Stick Pro Duo 4GB", "Joy-Con Neon"):
+            self.assertTrue(ci.worth_cataloging("accessory", name), name)
+        self.assertTrue(ci.worth_cataloging("game", "Ape Escape P"))
+        self.assertTrue(ci.worth_cataloging("console", "Sony PSP", "1000", "variante_sin_ficha"))
+        self.assertFalse(ci.worth_cataloging("console", "Nintendo Switch 2", None, "variante_sin_ficha"))
+
+    def test_consola_sin_variante_no_va_a_revision(self):
+        item = {"uid": "u", "category": "console", "product": "Nintendo Switch", "platform": "switch", "variant": None,
+                "counts_as": "standalone", "identification": "probable", "uncertainty": []}
+        val = {"uid": "u", "status": "unknown", "rejected": [{"reason": "variante_incompatible"}]}
+        self.assertIsNone(ci.missing_reason(val, item))               # las fichas existen: no es cosa del catálogo
+        item_v = dict(item, variant="OLED")
+        self.assertEqual(ci.missing_reason(val, item_v), "variante_sin_ficha")
+
+    def _ev(self, items):
+        inv, vals = [], []
+        for i, (cat, name) in enumerate(items):
+            inv.append({"uid": f"u{i}", "category": cat, "product": name, "platform": "switch", "quantity": 1,
+                        "counts_as": "standalone", "identification": "probable", "uncertainty": [], "attributes": {}})
+            vals.append({"uid": f"u{i}", "status": "unknown", "rejected": []})
+        return {"listing": {"platform": "VINTED", "item_id": "1", "radar_id": "switch_oled"},
+                "inventory": {"items": inv}, "valuations": vals}
+
+    def test_collect_missing_solo_juegos_y_accesorios_con_valor(self):
+        ev = self._ev([("accessory", n) for n in JUNK] + [("game", "Splatoon 3"), ("accessory", "Pro Controller")])
+        got = sorted(e["display"] for e in ci.collect_missing([ev]))
+        self.assertEqual(got, ["Pro Controller", "Splatoon 3"])
+
+    def _queue_with_junk(self, conn):
+        ci.ensure_queue(conn)
+        now = time.time()
+        rows = [("accessory:3ds:tarjetas ar", "accessory", "3ds", "Tarjetas AR", "Tarjetas AR 3DS", 15.6),
+                ("accessory:switch:base de nintendo switch", "accessory", "switch", "Base de Nintendo Switch",
+                 "Base de Nintendo Switch", 14.0),
+                ("accessory:switch 2:housse de transport", "accessory", "switch 2", "Housse de transport",
+                 "Housse de transport Switch 2", 13.0),
+                ("accessory:psp:custodia rigida", "accessory", "psp", "Custodia rigida", "Custodia rigida PSP", 12.5),
+                ("game:splatoon3-switch", "game", "switch", "Splatoon 3", "Splatoon 3 Switch", 9.0)]
+        for key, kind, plat, disp, q, prio in rows:
+            conn.execute("INSERT INTO catalog_queue (key, kind, platform, display, query, reason, priority, status, "
+                         "first_seen, last_seen) VALUES (?,?,?,?,?,'sin_ficha',?,'pending',?,?)",
+                         (key, kind, plat, disp, q, prio, now, now))
+        conn.execute("INSERT INTO catalog_queue (key, kind, platform, display, query, reason, priority, status, "
+                     "first_seen, last_seen) VALUES ('console:switch 2:', 'console', 'switch 2', 'Nintendo Switch 2', "
+                     "NULL, 'variante_sin_ficha', 10, 'review', ?, ?)", (now, now))
+        conn.commit()
+
+    def test_plan_expansion_salta_la_basura_que_ya_estaba_en_la_cola(self):
+        conn = sqlite3.connect(":memory:")
+        self._queue_with_junk(conn)
+        plan = ci.plan_expansion(conn, {"cex_catalog_expansion": {"enabled": True, "max_queries_per_run": 5}})
+        self.assertEqual(plan, [("game:splatoon3-switch", "Splatoon 3 Switch")])
+
+    def test_retirar_basura_es_opcional_y_por_defecto_solo_lista(self):
+        conn = sqlite3.connect(":memory:")
+        self._queue_with_junk(conn)
+        listed = ci.retire_unworthy(conn)
+        self.assertEqual(len(listed), 5)                                # 4 accesorios + la Switch 2 sin variante
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM catalog_queue WHERE status='retired'").fetchone()[0], 0)
+        ci.retire_unworthy(conn, apply=True)
+        st = dict(conn.execute("SELECT key, status FROM catalog_queue").fetchall())
+        self.assertEqual(st["game:splatoon3-switch"], "pending")
+        self.assertEqual(sum(1 for v in st.values() if v == "retired"), 5)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM catalog_queue").fetchone()[0], 6)   # nada borrado
+
+    def test_expansion_solo_devuelve_lo_que_encaja(self):
+        conn = sqlite3.connect(":memory:")
+        ci.ensure_queue(conn)
+        now = time.time()
+        for key, kind, plat, var, q in (("console:psp:1000", "console", "psp", "1000", "Sony PSP 1000 Consola"),
+                                        ("game:splatoon3-switch", "game", "switch", None, "Splatoon 3 Switch")):
+            conn.execute("INSERT INTO catalog_queue (key, kind, platform, variant, display, query, reason, priority, "
+                         "status, first_seen, last_seen) VALUES (?,?,?,?,?,?,'sin_ficha',20,'pending',?,?)",
+                         (key, kind, plat, var, q, q, now, now))
+        conn.commit()
+        hits = {
+            "Sony PSP 1000 Consola": [("P1", "PSP Basic Pack Negra, Sin Caja", "PSP Consolas", 52.0, 74.0, 110.0),
+                                      ("P3", "PSP Slim & Lite 3000 Blanca, Caja", "PSP Consolas", 92.0, 130.0, 190.0),
+                                      ("M1", "Funda movil PSP", "Moviles Accesorios", 1.0, 2.0, 5.0)],
+            # consulta negativa: solo fichas ajenas
+            "Splatoon 3 Switch": [("X1", "Funda Splatoon", "Moviles Accesorios", 1.0, 2.0, 5.0),
+                                  ("X2", "Splatoon 3 Camiseta", "Merchandising", 3.0, 5.0, 12.0)],
+        }
+        rows = ci.run_expansion(conn, {"cex_catalog_expansion": {"enabled": True}}, lambda q: (hits[q], ""), now=now)
+        self.assertEqual([r[0] for r in rows], ["P1"])                 # ni la 3000 ni el accesorio de móvil
+        st = dict(conn.execute("SELECT key, status FROM catalog_queue").fetchall())
+        self.assertEqual(st, {"console:psp:1000": "resolved", "game:splatoon3-switch": "negative"})
+
+
 if __name__ == "__main__":
     unittest.main()
