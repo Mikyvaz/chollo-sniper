@@ -17,7 +17,7 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 | **5B.2** piloto de Vision Evals para lotes | sí | sí (`v2026.12.12-iteracion5b2`, 12/12) | **cerrada** (60 de 60, `20261212-442a6d`, 17/12): decisión del propietario, `gemini-3.5-flash-lite` como modelo único de producción y de inventario de lotes; Ronda 2 pospuesta |
 | **6B** Bundle Intelligence: catálogo, visión v2, CeX, P2P y preparación de 6C | sí, **todo apagado** | sí, 13/12 (`v2026.12.13-iteracion6b`) | decisiones de la lista de 6B (sincronización CeX con el gancho apagado validada el 13/12) |
 | **6C, Fase 1** lotes con visión v2 en sombra, cola CeX y origen de los precios | sí | sí, 17/12 (`v2026.12.17-iteracion6c1`); configuración aplicada a las 20:26 | auditada el 18/12 (8 lotes, 3 fallos) |
-| **6C.5 + 6C.6** muestra cruda CeX de PS5 y arreglo de los 3 fallos de la auditoría | sí | sí, 18/12 19:41 (`v2026.12.18-iteracion6c6`) | configuración aplicada a las 19:43; leer `cex_raw_samples` tras la próxima completa y revisar las primeras evaluaciones con `bundle-2026.12.18.1` |
+| **6C.5 + 6C.6** muestra cruda CeX de PS5 y arreglo de los 3 fallos de la auditoría | sí | sí, 18/12 19:41 (`v2026.12.18-iteracion6c6`) | configuración aplicada a las 19:43; `cex_raw_samples` leída tras la completa de las 19:56 (diagnóstico cerrado, muestra apagada); revisar las primeras evaluaciones con `bundle-2026.12.18.1` |
 
 - **Producción:** etiqueta `v2026.12.18-iteracion6c6` (`aba8f1d`, 18/12 19:41 Madrid), con cuatro servicios sanos (`wallapop-sniper`, `vinted-sniper`, `relister-bot`, `outcome-tracker`). Vuelta atrás: `tools/deploy.sh v2026.12.17-iteracion6c1 --skip-tests`.
 - **Plataformas:** Wallapop y Vinted. eBay, Milanuncios, Cash Converters y TodoColección se retiraron del código (18 de 1.052 alertas, ninguna calificada).
@@ -26,6 +26,14 @@ Estado del trabajo y siguientes pasos. El detalle de cada tarea (evidencia, arch
 - **Radares:** 26 en `config.json`, 11 activos (aplicado en producción el 10/12; el bloque `stores` y las plataformas retiradas ya no están en `data/config.json`). `pokemon_ds_gba` sigue solo en Wallapop. La PS5 está en pausa desde el 26/11 (53 % de las alertas, ninguna calificada como buena).
 
 ## Hecho
+
+### 18/12/2026 · Cierre de 6C.5/6C.6 y prueba controlada de `enforce_reject` en 2 radares (solo configuración, sin despliegue)
+
+- **PS5 de CeX, diagnóstico definitivo** (`cex_raw_samples`, completa de las 19:56): en las 50 PS5 en cuarentena `webShowBuyPrice = 0` y `buyPerc = exchangePerc = 80` (porcentaje por defecto que la web no publica); `cashBuyPrice` y `exchangePrice` valen 0 y `cashPriceCalculated` es venta × `buyPerc`. El control Switch trae `webShowBuyPrice = 1` y 44 % / 62,33 %. `cex_raw_sample.enabled` pasa a `false` en `config.json` (la definición de la muestra se conserva). **Pendiente (fix futuro del parser):** ignorar el precio de compra de las fichas con `webShowBuyPrice == 0`.
+- **Ampliación 6C.6 validada** en la completa de las 19:56 (613 filas escritas, espejo de 788): 4 de 5 consultas resueltas (`console:switch:oled` 19 fichas, `acnl-3ds`, `nsmb2-3ds`, `splat3-sw`) y 1 negativa (`console:ds:dsi xl`, 0 de 50) sin fichas ajenas en `cex_catalog_mirror`; la basura de `catalog_queue` no se lanzó.
+- **Auditoría real de 4B en sombra** (11/12 04:57 a 18/12 20:07, 7,6 días): 2.561 filas de Puerta 1, 98,3 % de acuerdo (99,4 % en `switch_std_lite`, 99,6 % en `psp_consoles`), 17 desacuerdos (`clf=reject` con Puerta 1 en `proceed`/`unsure`; 14 rechazados en visión, 2 en valoración con margen negativo y 1 por fraude) y **0 pérdidas reales** (ninguno llegó a alerta ni a `deals`). Ahorro potencial total ~0,21 USD/semana.
+- **Activación controlada durante 1 semana** (hasta el 25/12, con revisión): `classifier = {shadow: true, enforce_reject: true, bypass_prescreen: false, flash_filter: false, radars: [switch_std_lite, psp_consoles]}`. El propietario sustituye la revisión manual de la muestra estática de 164 casos por esta auditoría real. Ahorro esperado ~0,17 USD/semana. **Vuelta atrás inmediata por configuración:** `enforce_reject: false` (o `radars: []` con `enforce_reject` apagado). Vigilar `apple_high_liquidity` (74 % de acuerdo) antes de ampliarlo. Tests actualizados: `test_cex_raw_sample`, `test_listing_classifier` (2).
+- **`reuse_shadow` cerrado:** 0 casos con valor en 420 evaluaciones con la clave (1 solo `ident_key` repetido de 401 en `ai_eval_cache` en 7 días): impacto nulo, descartado.
 
 ### 18/12/2026 · 6C.6: arreglo de los 3 fallos de la auditoría de 6C Fase 1 (desplegada el 18/12 en `v2026.12.18-iteracion6c6`)
 

@@ -61,8 +61,15 @@
     "refresh_after_days": 6,
     "refresh_only_if_seen_days": 14
   },
+  "classifier": {
+    "shadow": true,
+    "enforce_reject": true,
+    "bypass_prescreen": false,
+    "flash_filter": false,
+    "radars": ["switch_std_lite", "psp_consoles"]
+  },
   "cex_raw_sample": {
-    "enabled": true,
+    "enabled": false,
     "queries": ["PlayStation 5 Consola", "Nintendo Switch Consola"],
     "max_hits": 3
   },

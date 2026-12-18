@@ -176,8 +176,11 @@ class TestSync(unittest.TestCase):
 
 class TestRepoConfig(unittest.TestCase):
     def test_config_del_repo_define_la_muestra(self):
-        s = ce.cex_raw_sample_settings(ce.load_raw_config())
-        self.assertEqual(s, {"queries": [PS5, SWITCH], "max_hits": 3})
+        # diagnóstico de PS5 completado (18/12): la muestra queda apagada en el repositorio, con su definición intacta
+        cfg = ce.load_raw_config()
+        self.assertIsNone(ce.cex_raw_sample_settings(cfg))
+        on = dict(cfg, cex_raw_sample=dict(cfg["cex_raw_sample"], enabled=True))
+        self.assertEqual(ce.cex_raw_sample_settings(on), {"queries": [PS5, SWITCH], "max_hits": 3})
 
 
 if __name__ == "__main__":

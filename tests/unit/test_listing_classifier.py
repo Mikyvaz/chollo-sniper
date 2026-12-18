@@ -136,7 +136,7 @@ class TestRevision5A(unittest.TestCase):
 
     def test_politica_sigue_apagada(self):
         pol = lc.policy(CFG)
-        self.assertFalse(pol["enforce_reject"] or pol["bypass_prescreen"])
+        self.assertFalse(pol["bypass_prescreen"] or pol["flash_filter"])
         g = lc.scanner_gate("Funda PSP", "Incluye consola PSP 3000 y 5 juegos.", T["psp_consoles"], CFG)
         self.assertEqual(g["clf"]["action"], "ask_ai")
         self.assertFalse(g["reject"] or g["bypass"])
@@ -189,10 +189,18 @@ class TestContract(unittest.TestCase):
             self.assertIn(c.reason, REJECT_REASONS, title)
 
     def test_politica_apagada_por_defecto(self):
+        # prueba controlada de 1 semana (desde 18/12): enforce_reject solo en dos radares; el resto, apagado
         pol = lc.policy(CFG)
         self.assertTrue(pol["shadow"])
-        self.assertFalse(pol["enforce_reject"] or pol["bypass_prescreen"] or pol["flash_filter"])
+        self.assertTrue(pol["enforce_reject"])
+        self.assertEqual(pol["radars"], ["switch_std_lite", "psp_consoles"])
+        self.assertFalse(pol["bypass_prescreen"] or pol["flash_filter"])
         g = lc.scanner_gate("Funda Nintendo Switch Lite", "", T["switch_std_lite"], CFG)
+        self.assertEqual(g["clf"]["action"], "reject")
+        self.assertTrue(g["reject"])
+        self.assertFalse(g["bypass"] or g["flash_filter"])
+        # fuera de los dos radares el clasificador solo registra
+        g = lc.scanner_gate("Caja vacía Nintendo Switch OLED", "", T["switch_oled"], CFG)
         self.assertEqual(g["clf"]["action"], "reject")
         self.assertFalse(g["reject"] or g["bypass"] or g["flash_filter"])
 
